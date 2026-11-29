@@ -134,4 +134,26 @@ describe('approval template v2: YAGO by channel and the Mix sheet', () => {
     // Headers follow the month: DEC stays DEC, FY 2025 -> FY 2026, YTD Nov stays Nov.
     expect(strFromU8(z['xl/sharedStrings.xml']!)).toContain('<t>FY 2026 Sales</t>');
   });
+
+  it('adds the Water and LRB rows of By Manager to a CSD-only YAGO sheet, and points every "vs YAGO" % at its row', () => {
+    const bm = ws(`<row r="1"><c r="B1" ${s(0)}</c><c r="C1" ${s(8)}</c><c r="D1" ${s(9)}</c><c r="E1" ${s(10)}</c></row>`
+      + `<row r="2"><c r="B2" ${s(5)}</c><c r="C2"><v>1</v></c><c r="F2"><f>IFERROR(C2/'YAGO CSD Sales'!C6-1,0)</f></c></row>`
+      + `<row r="3"><c r="B3" ${s(7)}</c><c r="C3"><f>SUM(C2:C2)</f></c><c r="F3"><f>IFERROR(C3/'YAGO CSD Sales'!C7-1,0)</f></c></row>`
+      + `<row r="4"><c r="B4" ${s(6)}</c><c r="C4"><v>1</v></c><c r="F4"><f>IFERROR(C4/'YAGO CSD Sales'!#REF!-1,0)</f></c></row>`);
+    const t2 = unzipSync(tpl);
+    t2['xl/worksheets/byMgr.xml'] = strToU8(bm);
+    const codes = new Map([['CSD_CANS150', 'CSD_CANS150'], ['Water_500', 'Water_500']]);
+    const r = fillApprovalTemplate(zipSync(t2), {
+      period: '2027-12', target: { CSD_CANS150: 100, Water_500: 50 }, yago: {}, pago: {}, plan: {},
+      channels: [{ label: 'TT DMM', g: { CSD_CANS150: 60, Water_500: 50 }, sales: { '2026-12': { CSD_CANS150: 30, Water_500: 7 } } }],
+      codeOf: (n) => codes.get(n) ?? null,
+    });
+    const z = unzipSync(r.data);
+    const y = strFromU8(z['xl/worksheets/yago.xml']!);
+    expect(y).toContain('<c r="B8" t="inlineStr"><is><t>Water_500</t></is></c>');
+    expect(y).toContain('<c r="C8" s="1"><v>7</v></c>');
+    const b = strFromU8(z['xl/worksheets/byMgr.xml']!);
+    expect(b).toContain(`<c r="F4"><f>IFERROR(C4/'YAGO CSD Sales'!C8-1,0)</f></c>`);
+    expect(b).toContain(`<c r="F2"><f>IFERROR(C2/'YAGO CSD Sales'!C6-1,0)</f></c>`);
+  });
 });

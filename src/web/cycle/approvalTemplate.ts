@@ -388,6 +388,36 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
     }).filter((x) => x.h);
     if (h) {
       const nameOfRow = (sh: Sheet, hh: { pack: string }, row: Sheet['rows'][number]) => norm(cellText(row.cells.find((c) => c.col === hh.pack), shared));
+      // A YAGO sheet with the CSD packs only: the rows of By Manager after its last row found here (Water, LRB-Others and their
+      // totals) are added at the bottom, so every pack of By Manager has YAGO sales and a "vs YAGO" %.
+      const bm = sources.find((x) => !x.isFirst);
+      if (bm?.h) {
+        const have = new Set(s.rows.slice(h.at + 1).map((row) => nameOfRow(s, h, row)).filter(Boolean));
+        const bmRows = bm.sheet.rows.slice(bm.h.at + 1).map((row) => ({ row, n: nameOfRow(bm.sheet, bm.h!, row), raw: cellText(row.cells.find((c) => c.col === bm.h!.pack), shared).trim() })).filter((x) => x.n);
+        let lastHit = -1;
+        bmRows.forEach((x, i) => { if (have.has(x.n)) lastHit = i; });
+        const tail = lastHit >= 0 ? bmRows.slice(lastHit + 1).filter((x) => !/^(som|pack mix)$/i.test(x.n)) : [];
+        const stop = tail.findIndex((x) => /^(som|pack mix)$/i.test(x.n));
+        const add = stop >= 0 ? tail.slice(0, stop) : tail;
+        if (add.length) {
+          const data = s.rows.slice(h.at + 1).filter((row) => nameOfRow(s, h, row));
+          const packStyle = [...data].reverse().find((row) => !isTotal(nameOfRow(s, h, row)));
+          const totalStyle = [...data].reverse().find((row) => isTotal(nameOfRow(s, h, row)));
+          const cols = [h.pack, ...h.cols.values()].sort((a, b) => colIndex(a) - colIndex(b));
+          let r = Math.max(...s.rows.map((x) => x.r));
+          for (const x of add) {
+            r += 1;
+            const like = (isTotal(x.n) ? totalStyle : packStyle) ?? packStyle ?? totalStyle;
+            const styleOf = (col: string) => / s="\d+"/.exec(like?.cells.find((c) => c.col === col)?.attrs ?? '')?.[0] ?? '';
+            const open = ` r="${r}"${/ ht="[^"]*"/.exec(like?.open ?? '')?.[0] ?? ''}${/ customHeight="[^"]*"/.exec(like?.open ?? '')?.[0] ?? ''}`;
+            const cells: Cell[] = cols.map((col) => (col === h.pack
+              ? { col, row: r, attrs: ` r="${col}${r}"${styleOf(col)} t="inlineStr"`, inner: `<is><t>${esc(x.raw)}</t></is>` }
+              : { col, row: r, attrs: ` r="${col}${r}"${styleOf(col)}`, inner: null }));
+            s.rows.push({ r, open, cells });
+          }
+          s.before = s.before.replace(/(<dimension\b[^>]*\bref="[A-Z]+\d+:[A-Z]+)(\d+)(")/, (_m, a: string, _n: string, z: string) => `${a}${r}${z}`);
+        }
+      }
       const myRows = new Map<string, number>();
       for (const row of s.rows.slice(h.at + 1)) { const n = nameOfRow(s, h, row); if (n && !myRows.has(n)) myRows.set(n, row.r); }
       const chanCol = new Map<string, { g: Record<string, Grid> | undefined }>();
@@ -435,6 +465,39 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
     if (h) rebuildTotals(s, h, shared, chanKeys, firstSrc(), codesOf);
     dropResults(s);
     put(yagoSheet.path, writeSheet(s));
+
+    // By Manager's "vs YAGO" %: each formula that points at the YAGO sheet (or at #REF!) reads the YAGO row of the same pack
+    // and the column with the same header as the target cell it divides.
+    const bmx = h && byMgr && byMgr !== first ? text(byMgr.path) : undefined;
+    if (h && bmx) {
+      const b = parseSheet(bmx);
+      unshare(b);
+      const bh = header(b, shared);
+      if (bh) {
+        const yRow = new Map<string, number>();
+        for (const row of s.rows.slice(h.at + 1)) { const n = norm(cellText(row.cells.find((c) => c.col === h.pack), shared)); if (n && !yRow.has(n)) yRow.set(n, row.r); }
+        const headOf = new Map([...bh.cols.entries()].map(([n, c]) => [c, n]));
+        const q = yagoSheet.name.replace(/'/g, "''");
+        const ref = new RegExp(`(?:'${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'|${/^[A-Za-z_][\w.]*$/.test(yagoSheet.name) ? yagoSheet.name : '\\u0000'})!(?:#REF!|\\$?[A-Z]{1,3}\\$?\\d+)`, 'g');
+        for (const row of b.rows.slice(bh.at + 1)) {
+          const n = norm(cellText(row.cells.find((c) => c.col === bh.pack), shared));
+          const yr = n ? yRow.get(n) : undefined;
+          if (!yr) continue;
+          for (const c of row.cells) {
+            const f = formulaOf(c);
+            if (!f || !ref.test(f)) { ref.lastIndex = 0; continue; }
+            ref.lastIndex = 0;
+            // The column divided: the first plain reference of the formula (G28 in G28/'YAGO'!G27-1).
+            const num = /(?<![A-Za-z0-9_.!'])\$?([A-Z]{1,3})\$?\d+/.exec(f.replace(ref, ''))?.[1];
+            const ycol = num ? h.cols.get(headOf.get(num) ?? '') : undefined;
+            if (!ycol) continue;
+            setFormula(row, c.col, f.replace(ref, `'${q}'!${ycol}${yr}`));
+          }
+        }
+        dropResults(b);
+        put(byMgr!.path, writeSheet(b));
+      }
+    }
   }
 
   // ----- Mix: CSD share of market (SOM %), PAGO, YAGO and target by department -----
