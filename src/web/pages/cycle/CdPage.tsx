@@ -45,6 +45,8 @@ type Bench = {
   under: Record<string, string>;
   /** The factor already applied to the PAGO month's sales (the Admin's forecast closing; 1 = the file's sales). */
   fcK: number;
+  /** PAGO and YAGO sales of the people the Admin assigned to a channel (MT SSV: KAMs, MT Bulk: virtual codes): month -> "dept\u0000channel" -> pack. */
+  attr: Record<string, Record<string, Grid>>;
 };
 
 type Loaded = { cycle: CycleDto; org: OrgDto; bench: Bench };
@@ -89,10 +91,26 @@ async function loadAll(ws: Workspace, period: string): Promise<Loaded> {
   if (fcK !== 1 && sales.data[pm]) {
     sales.data = { ...sales.data, [pm]: Object.fromEntries(Object.entries(sales.data[pm]!).map(([r, g]) => [r, Object.fromEntries(Object.entries(g).map(([p, n]) => [p, n * fcK]))])) };
   }
+  // Sales attribution (Cycle setup): the assigned people's sales count in their channel on the by-department view.
+  const attr: Record<string, Record<string, Grid>> = {};
+  if (ws === 'ops') {
+    const chansOf = (d: number) => org.depts.find((x) => x.id === d)?.channels.map((c) => c.channel) ?? [];
+    const pidx0 = packIndex(org.packs.map((p) => p.code));
+    await Promise.all([pm, ym].map(async (m) => {
+      const r = await api<{ list: { deptId: number; channel: string; v: Grid }[] }>('GET', `/api/data/ops/attr-sales?month=${m}`).catch(() => ({ list: [] }));
+      const k = m === pm ? fcK : 1;
+      for (const a of r.list) {
+        const ch = chansOf(a.deptId).find((c) => c.toLowerCase() === a.channel.trim().toLowerCase());
+        if (!ch) continue;
+        const t = ((attr[m] ??= {})[`${a.deptId}\u0000${ch}`] ??= {});
+        for (const [p, n] of Object.entries(a.v)) { const code = pidx0.get(packKey(p)) ?? p; t[code] = (t[code] ?? 0) + n * k; }
+      }
+    }));
+  }
   return {
     cycle, org,
     bench: {
-      sales: sales.data, deptChannel: dc, upload, fcK,
+      sales: sales.data, deptChannel: dc, upload, fcK, attr,
       yagoSales: companyMonth(sales.data, ym), pagoSales: companyMonth(sales.data, pm), aopNow,
       uploaded: upload ? Object.fromEntries(Object.entries(upload.byPack).map(([p, n]) => [p, Math.round(n)])) : { ...(cycle.cd?.nt ?? {}) },
       available, layout, under: place.place,
@@ -346,6 +364,15 @@ function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: L
   const ym = yagoOf(cycle.period);
   const idx = routeIndex(org);
   const byChan = useMemo(() => groupSales(bench.sales, salesChannelKey(org)), [bench.sales]);
+  // The by-department cells also count the assigned people (MT SSV, MT Bulk); the Head and Target columns stay the file's sales.
+  const byChanDept = useMemo(() => {
+    const g = structuredClone(byChan);
+    for (const [m, keys] of Object.entries(bench.attr)) for (const [k, grid] of Object.entries(keys)) {
+      const t = ((g[m] ??= {})[k] ??= {});
+      for (const [p, n] of Object.entries(grid)) t[p] = (t[p] ?? 0) + n;
+    }
+    return g;
+  }, [byChan, bench.attr]);
   const salesPacks = useMemo(() => [...new Set(Object.values(bench.sales).flatMap((rs) => Object.values(rs).flatMap((g) => Object.keys(g))))], [bench.sales]);
   const companyByMonth = useMemo(() => Object.fromEntries(Object.keys(bench.sales).map((m) => [m, companyMonth(bench.sales, m)])), [bench.sales]);
   if (!work.ntOk) return <p class="card muted">{tc('splitNeedsNt')}</p>;
@@ -371,7 +398,7 @@ function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: L
     pago: bench.pagoSales[p] ?? 0, yago: bench.yagoSales[p] ?? 0,
   });
   const cell = (d: string, c: string, list: string[]) => list.reduce((s, p) => s + (work.dm[d]?.[c]?.[p] ?? 0), 0);
-  const salesOf = (m: string, d: string, c: string, list: string[]) => list.reduce((s, p) => s + (byChan[m]?.[`${d}\u0000${c}`]?.[p] ?? 0), 0);
+  const salesOf = (m: string, d: string, c: string, list: string[]) => list.reduce((s, p) => s + (byChanDept[m]?.[`${d}\u0000${c}`]?.[p] ?? 0), 0);
   const bench2 = (d: string, c: string, list: string[]) => salesOf(view === 'pago' ? pm : ym, d, c, list);
   const show = (v: number, d: string, c: string, list: string[]) => {
     if (view === 'cases') return fmtNum(v);
