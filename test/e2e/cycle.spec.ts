@@ -119,7 +119,7 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await cd.getByTestId('uplift-pct').fill('10');
   await cd.getByTestId('uplift-apply').click();
   await expect(cell).toHaveValue(/550/);
-  // Reset uplift undoes it; Reset on a category goes back to the split as opened.
+  // Reset uplift undoes it; Reset on a category goes back to the split as last saved (here: as first made).
   await cd.getByTestId('uplift-reset').click();
   await expect(cell).toHaveValue(/^500$/);
   await expect(cd.getByTestId('uplift-reset')).toBeDisabled();
@@ -138,6 +138,12 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await cell.press('Tab');
   await cd.getByTestId('uplift-pct').fill('10');
   await cd.getByTestId('uplift-apply').click();
+  await expect(cell).toHaveValue(/550/);
+  // Saved, then changed: Reset on the category goes back to the saved numbers.
+  await cd.getByRole('button', { name: 'Save', exact: true }).click();
+  await cell.fill('700');
+  await cell.press('Tab');
+  await cd.getByTestId('cat-reset-CSD').click();
   await expect(cell).toHaveValue(/550/);
   // Avg sales / PAGO / YAGO columns can be hidden and shown again.
   const catTable = cd.getByTestId('cd-by-category');

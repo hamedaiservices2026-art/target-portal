@@ -373,7 +373,7 @@ function GmTab({ work, edit, l, setWork, onApproved }: { work: CdWork; edit: boo
 
 type View = 'cases' | 'pago' | 'yago';
 
-function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: Loaded; setWork: (w: CdWork) => void }) {
+function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWork; edit: boolean; l: Loaded; setWork: (w: CdWork) => void }) {
   useLang();
   const [view, setView] = useState<View>('cases');
   const [hideZero, setHideZero] = useState(true);
@@ -446,6 +446,14 @@ function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: L
   }
   /** Back to the starting split for one pack (by the average sales, or the uploaded split it came from). */
   function resetPack(p: string) {
+    // A pack in the saved target: back to its saved target and split.
+    if (p in saved.nt && Object.values(saved.dm).some((ch) => Object.values(ch).some((g) => p in g))) {
+      const dm = structuredClone(work.dm);
+      for (const d of Object.keys(dm)) for (const c of Object.keys(dm[d]!)) delete dm[d]![c]![p];
+      for (const [d, ch] of Object.entries(saved.dm)) for (const [c, g] of Object.entries(ch)) if (p in g) ((dm[d] ??= {})[c] ??= {})[p] = g[p]!;
+      const v = saved.nt[p] ?? 0;
+      return setWork({ ...work, dm, nt: { ...work.nt, [p]: v }, splitNt: { ...work.splitNt, [p]: v } });
+    }
     const b = work.basis[p] ?? '';
     const how: How = b.startsWith('uploaded') ? 'uploaded' : b === 'prev_target' ? 'prev' : 'sales';
     const r = splitFor(work, l, { [p]: work.nt[p] ?? 0 }, how);
@@ -495,7 +503,7 @@ function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: L
           <label class="small"><input type="radio" name="cd-dist" checked={!byCat} onChange={() => setByCat(false)} data-testid="cd-dist-pack" /> {tc('cdDistPack')}</label>
         </div>
       )}
-      {hasSplit && byCat && <CdByCategory baseKey={`${cycle.ws}-${cycle.period}`} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} setWork={setWork} />}
+      {hasSplit && byCat && <CdByCategory saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} setWork={setWork} />}
       <Section title={tc('deptTitle', { period: cycle.period })} right={
         <div class="toolbar">
           {edit && calcOn && prevOk && <button type="button" class="btn primary" data-testid="split-prev" onClick={() => split('prev')}>{tc('splitByPrev')}</button>}
@@ -724,6 +732,8 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
   const [tab, setTab] = useState<TabId>('gm');
   const loaded = useAsync(() => loadAll(ws, period), [ws, period]);
   const [work, setWorkState] = useState<CdWork | null>(null);
+  /** The target as last saved: what Reset goes back to. */
+  const [saved, setSaved] = useState<CdWork | null>(null);
   const [dirty, setDirty] = useState(false);
   const [version, setVersion] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -739,7 +749,9 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
     if (!l || dirty) return;
     // A shift between departments: the New Target per pack stays approved, the CD works on the split by department.
     const shifting = !!l.cycle.shift && l.cycle.cdStatus === 'with_cd';
-    setWorkState(withSold(shifting && l.cycle.cd ? { ...l.cycle.cd, ntOk: true } : l.cycle.cd, l));
+    const w = withSold(shifting && l.cycle.cd ? { ...l.cycle.cd, ntOk: true } : l.cycle.cd, l);
+    setWorkState(w);
+    setSaved(w);
     setVersion(l.cycle.version);
     if (shifting) setTab('dept');
   }, [l]);
@@ -758,6 +770,7 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
       const r = await api<{ version: number }>('PUT', `/api/cycle/${ws}/${period}/cd`, { version, cd: work });
       setVersion(r.version);
       setDirty(false);
+      setSaved(work);
       setMsg(tc('saved'));
       return true;
     } catch (x) {
@@ -857,7 +870,7 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
             { id: 'gm', label: `1 · ${tc('tabGm')}` }, { id: 'dept', label: `2 · ${tc('tabDept')}${work.ntOk ? '' : ' 🔒'}` },
           ]} />
           {tab === 'gm' && <GmTab work={work} edit={edit} l={l} setWork={setWork} onApproved={() => setTab('dept')} />}
-          {tab === 'dept' && <DeptTab work={work} edit={edit} l={l} setWork={setWork} />}
+          {tab === 'dept' && <DeptTab work={work} saved={saved ?? work} edit={edit} l={l} setWork={setWork} />}
           {edit && (
             <Section title={tc('returnToAdmin')}>
               <textarea rows={3} value={comment} aria-label={tc('comment')} placeholder={tc('returnHelp')} onInput={(e) => setComment(e.currentTarget.value)} />

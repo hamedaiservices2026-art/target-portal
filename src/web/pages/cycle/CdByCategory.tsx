@@ -27,8 +27,9 @@ function spread(cur: Record<string, Grid>, chans: string[], p: string, v: number
   return Object.fromEntries(chans.map((c) => [c, r[c] ?? 0]));
 }
 
-export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPacks = [], chanBench, editable, setWork, baseKey, uploaded }: {
-  baseKey: string; uploaded: Grid; work: CdWork; heads: CdHead[]; cats: Map<string, Category>; subOf: (p: string) => string;
+export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPacks = [], chanBench, editable, setWork, saved, uploaded }: {
+  /** The target as last saved (what Reset goes back to). */
+  saved: CdWork; uploaded: Grid; work: CdWork; heads: CdHead[]; cats: Map<string, Category>; subOf: (p: string) => string;
   bench: (p: string, head: CdHead) => Bench;
   /** The whole company's sales of a pack (every route, also routes no longer in the hierarchy): the Target column's benchmark. */
   company?: (p: string) => Bench;
@@ -45,14 +46,9 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
   const [upScope, setUpScope] = useState<'all' | Category>('all');
   const [showB, setShowB] = useState(() => { try { return localStorage.getItem('cd-cat-bench') !== '0'; } catch { return true; } });
   const toggleB = (on: boolean) => { setShowB(on); try { localStorage.setItem('cd-cat-bench', on ? '1' : '0'); } catch { /* ignore */ } };
-  // The starting point for Reset: the target and split as first opened (kept for this month while this browser tab is open).
-  const [base] = useState<Snap>(() => {
-    const k = `cd-cat-base-${baseKey}`;
-    try { const v = sessionStorage.getItem(k); if (v) return JSON.parse(v) as Snap; } catch { /* ignore */ }
-    const snap = { nt: { ...work.nt }, dm: structuredClone(work.dm) };
-    try { sessionStorage.setItem(k, JSON.stringify(snap)); } catch { /* ignore */ }
-    return snap;
-  });
+  // What Reset goes back to: the target and split as last saved (before the first save: the split as first made).
+  const [first] = useState<Snap>(() => ({ nt: { ...work.nt }, dm: structuredClone(work.dm) }));
+  const base: Snap = Object.keys(saved.dm).length ? { nt: saved.nt, dm: saved.dm } : first;
   // Before the first uplift (since the last Reset uplift): what Reset uplift goes back to.
   const [preUp, setPreUp] = useState<{ snap: Snap; packs: string[] } | null>(null);
   const packs = Object.keys(work.nt).filter((p) => (work.nt[p] ?? 0) > 0 || (base.nt[p] ?? 0) > 0);
