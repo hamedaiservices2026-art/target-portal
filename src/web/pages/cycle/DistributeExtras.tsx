@@ -3,7 +3,8 @@
 // sales, YAGO and PAGO" benchmarks per team member, and the supervisor's
 // salesman corrections.
 import { useMemo, useState } from 'preact/hooks';
-import { CATEGORIES, RebalanceError, rebalanceGroup, type Category } from '../../../shared/calc';
+import { largestRemainder } from '../../../shared/rounding';
+import { CATEGORIES, type Category } from '../../../shared/calc';
 import { subCategoryByName, subsOf } from '../../../shared/calc/packs';
 import { addMonths } from '../../../shared/calc/periods';
 import type { Workspace } from '../../../worker/services/distribution';
@@ -135,24 +136,29 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench }
   if (people.length === 0) return null;
   const inCat = (c: Category) => codes.filter((p) => (cat.get(p) ?? 'LRB-Others') === c && (totals[p] ?? 0) > 0);
 
+  /**
+   * A new total for one person on a row: only that person's cells change (spread over the row's packs by
+   * their current cases); the others stay. The Remaining column shows what is left to give, and the
+   * threshold (cap) checks of each pack still apply.
+   */
   function change(packs: string[], who: number, n: number) {
     setErr(null);
-    const vals = packs.map((p) => info(p).nums.map(fin));
-    try {
-      const next = rebalanceGroup(packs.map((p) => totals[p] ?? 0), vals, who, n);
-      onApply(Object.fromEntries(packs.map((p, i) => [p, next[i]!.map(fmtNum)])));
-    } catch (e) {
-      setErr(e instanceof RebalanceError ? e.message : errText(e));
-    }
+    const cur = packs.map((p) => fin(info(p).nums[who]));
+    const tw = packs.map((p) => totals[p] ?? 0);
+    const w = cur.some((x) => x > 0) ? cur : tw.some((x) => x > 0) ? tw : packs.map(() => 1);
+    const per = largestRemainder(packs.map((p, i) => ({ key: p, value: w[i]! })), Math.max(0, Math.round(n)));
+    onApply(Object.fromEntries(packs.map((p) => [p, info(p).nums.map((x, i) => fmtNum(i === who ? per[p] ?? 0 : fin(x)))])));
   }
 
   const row = (key: string, label: preact.ComponentChild, packs: string[], cls: string) => {
-    const canEdit = editable && people.length > 1;
+    const canEdit = editable;
     const tgt = packs.reduce((s, p) => s + (totals[p] ?? 0), 0);
+    const rem = tgt - packs.reduce((s, p) => s + info(p).nums.reduce((t, x) => t + fin(x), 0), 0);
     return (
       <tr key={key} class={cls}>
         <td>{label}</td>
         <td class="num">{fmtNum(tgt)}</td>
+        <td class={`num cd-rem${rem ? ' bad' : ''}`} data-testid={`cat-rem-${key}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>
         {bench && <BenchCells v={tgt} b={sumBench(packs.flatMap((p) => people.map((_c, i) => bench(p, i))))} team />}
         {people.map((c, i) => {
           const v = packs.reduce((s, p) => s + fin(info(p).nums[i]), 0);
@@ -175,7 +181,7 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench }
       </div>
       {err && <div class="alert" role="alert">{err}</div>}
       <div class="tablewrap"><table class="ad-table cy-table">
-        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th>{bench && <BenchHead team />}{people.map((c) => [<th key={c.key} class="num"><bdi>{c.label}</bdi>{c.sub && <div class="muted small">{c.sub}</div>}</th>, bench ? <BenchHead key={`b${c.key}`} /> : null])}</tr></thead>
+        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>{bench && <BenchHead team />}{people.map((c) => [<th key={c.key} class="num"><bdi>{c.label}</bdi>{c.sub && <div class="muted small">{c.sub}</div>}</th>, bench ? <BenchHead key={`b${c.key}`} /> : null])}</tr></thead>
         <tbody>{CATEGORIES.flatMap((c) => {
           const packs = inCat(c);
           if (!packs.length) return [];

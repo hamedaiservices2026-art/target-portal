@@ -404,7 +404,7 @@ export const CY = {
   wfHFinal: ['Final', 'نهائي'],
   showBench: ['Show average sales, YAGO and PAGO', 'عرض متوسط المبيعات والعام السابق والشهر السابق'],
   distByCategory: ['Distribute by category', 'التوزيع حسب الفئة'],
-  distByCategoryHelp: ['Open a category to see its sub categories. Type a new total for one person; the packs of that row are rebalanced across the team.', 'افتح الفئة لرؤية فئاتها الفرعية. اكتب إجمالياً جديداً لشخص؛ تتم موازنة عبوات هذا الصف على الفريق.'],
+  distByCategoryHelp: ['Open a category to see its sub categories. Type a new number for one person: only that cell changes (the others stay) and the Remaining column shows what is left to give. The threshold still applies to every pack.', 'افتح الفئة لرؤية فئاتها الفرعية. اكتب رقماً جديداً لشخص: تتغير هذه الخلية فقط (يبقى الآخرون) ويعرض عمود المتبقي ما بقي للتوزيع. يبقى الحد المسموح مطبقاً على كل عبوة.'],
   distByPack: ['Distribute by pack', 'التوزيع حسب العبوة'],
   prevMonth: ['Previous month', 'الشهر السابق'],
   nextMonth: ['Next month', 'الشهر التالي'],
