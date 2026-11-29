@@ -346,14 +346,15 @@ export function rescalePack(dm: Record<string, Record<string, Grid>>, pack: stri
  * The packs of a row (category, sub category or all) balanced in place: each pack adds up to its target and
  * each column (Head & channel) keeps its total over the packs, the cells in proportion to the cases they have
  * (iterative proportional fitting, then whole cases). Only when the columns add up to the targets (Remaining
- * 0); returns false (and changes nothing) otherwise.
+ * 0); returns false (and changes nothing) otherwise. With `want`: the columns are brought to those totals.
  */
-export function balancePacks(dm: Record<string, Record<string, Grid>>, packs: string[], cols: [string, string][], nt: Grid): boolean {
+export function balancePacks(dm: Record<string, Record<string, Grid>>, packs: string[], cols: [string, string][], nt: Grid, want?: number[]): boolean {
   const rowT = packs.map((p) => Math.max(0, Math.round(nt[p] ?? 0)));
-  const colT = cols.map(([d, c]) => packs.reduce((s, p) => s + Math.max(0, Math.round(dm[d]?.[c]?.[p] ?? 0)), 0));
+  // The column totals to keep: given (another split's), else the cells' own.
+  const colT = want ?? cols.map(([d, c]) => packs.reduce((s, p) => s + Math.max(0, Math.round(dm[d]?.[c]?.[p] ?? 0)), 0));
   const T = rowT.reduce((a, b) => a + b, 0);
   if (T !== colT.reduce((a, b) => a + b, 0) || !cols.length) return false;
-  if (packs.every((p, i) => cols.reduce((s, [d, c]) => s + Math.round(dm[d]?.[c]?.[p] ?? 0), 0) === rowT[i])) return true;
+  if (!want && packs.every((p, i) => cols.reduce((s, [d, c]) => s + Math.round(dm[d]?.[c]?.[p] ?? 0), 0) === rowT[i])) return true;
   // The current cases, with a small share everywhere both a pack and a column have cases (so a fit always exists).
   const m = packs.map((p, i) => cols.map(([d, c], j) => Math.max(0, dm[d]?.[c]?.[p] ?? 0) + (T ? (1e-3 * rowT[i]! * colT[j]!) / T : 0)));
   for (let it = 0; it < 500; it++) {
@@ -384,6 +385,25 @@ export function balancePacks(dm: Record<string, Record<string, Grid>>, packs: st
   }
   packs.forEach((p, i) => cols.forEach(([d, c], j) => { const v = out[i]![j]!; if (v || dm[d]?.[c]?.[p] !== undefined) ((dm[d] ??= {})[c] ??= {})[p] = v; }));
   return true;
+}
+
+/**
+ * A new split (by previous targets or by sales) that keeps the category table: per sub category (else per
+ * category) each Head & channel keeps its total of `old`, the packs are spread as in `next` and each adds up
+ * to its target. Groups whose totals don't add up to their targets take `next` as it is.
+ */
+export function keepCategoryTotals(next: Record<string, Record<string, Grid>>, old: Record<string, Record<string, Grid>>, nt: Grid, cols: [string, string][], catOf: (p: string) => string, subOf: (p: string) => string): void {
+  if (!Object.keys(old).length) return;
+  const tot = (list: string[]) => cols.map(([d, c]) => list.reduce((s, p) => s + Math.max(0, Math.round(old[d]?.[c]?.[p] ?? 0)), 0));
+  const ok = (list: string[]) => tot(list).reduce((a, b) => a + b, 0) === list.reduce((s, p) => s + Math.max(0, Math.round(nt[p] ?? 0)), 0);
+  const byCat = new Map<string, string[]>();
+  for (const p of Object.keys(nt)) { const c = catOf(p); byCat.set(c, [...(byCat.get(c) ?? []), p]); }
+  for (const list of byCat.values()) {
+    const subs = new Map<string, string[]>();
+    for (const p of list) { const s = subOf(p); subs.set(s, [...(subs.get(s) ?? []), p]); }
+    const groups = [...subs.values()].every(ok) ? [...subs.values()] : [list];
+    for (const g of groups) if (ok(g)) balancePacks(next, g, cols, nt, tot(g));
+  }
 }
 
 // ---------- CD Tab 3: share of mix ----------

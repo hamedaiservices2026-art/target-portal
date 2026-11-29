@@ -19,7 +19,7 @@ import { errText, PageHead } from '../../components/AdminBits';
 import { fmtNum, useLang } from '../../i18n';
 import { useSession } from '../../session';
 import {
-  catMap, companyMonth, salesChannelKey, subMap, withSalesPacks, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, segmentAdjust, sumCat,
+  catMap, companyMonth, salesChannelKey, subMap, withSalesPacks, keepCategoryTotals, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, segmentAdjust, sumCat,
   type CdRow, type ChannelHist, type Grid,
 } from '../../cycle/compute';
 import { deptColumns, orderedDeptCols } from '../../cycle/deptOrder';
@@ -459,6 +459,8 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
   }
   function split(how: How) {
     const r = splitFor(work, l, work.nt, how);
+    // The category table stays: each Head & channel keeps its category (sub category) totals; only the packs move.
+    if (how !== 'uploaded') keepCategoryTotals(r.dm, work.dm, work.nt, cols.flatMap((d) => d.chans.map((c): [string, string] => [d.id, c])), (p) => cats.get(p) ?? 'LRB-Others', subOf);
     setWork({ ...work, dm: r.dm, basis: r.basis, splitNt: { ...work.nt } });
   }
   /** Back to the starting split for one pack (by the average sales, or the uploaded split it came from). */
@@ -484,6 +486,7 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
     const next = { ...work, avgMonths: m };
     if (!m.length) return setWork(next);
     const r = splitFor(next, l, work.nt, hasPrev(next, l) ? 'prev' : 'sales');
+    keepCategoryTotals(r.dm, work.dm, work.nt, cols.flatMap((d) => d.chans.map((c): [string, string] => [d.id, c])), (p) => cats.get(p) ?? 'LRB-Others', subOf);
     setWork({ ...next, dm: r.dm, basis: r.basis, splitNt: { ...work.nt } });
   }
   const badPacks = packs.filter((p) => org.depts.reduce((s, d) => s + deptPack(work.dm, String(d.id), p), 0) !== work.nt[p]);

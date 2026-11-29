@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, segmentChannel, withSalesPacks, balancePacks, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
+import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, segmentChannel, withSalesPacks, balancePacks, keepCategoryTotals, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
 import { packIndex, parseAop, parseChannelGrid, parseNewTargetByPack, parsePrevTargets, parseSales, sheetMonth } from '../../src/web/cycle/parsers';
 
 const idx = packIndex(['CSD_CANS150', 'CSD_PET2250', 'AquafinA_330', 'LIT_PET500']);
@@ -242,5 +242,21 @@ describe('balancePacks', () => {
     expect(dm['1']!.TT!.A! + dm['2']!.MT!.A! + (dm['2']!['MT SSV']!.A ?? 0)).toBe(300);
     expect(dm['1']!.TT!.B! + (dm['2']!.MT!.B ?? 0) + (dm['2']!['MT SSV']!.B ?? 0)).toBe(200);
     expect(dm['1']!.TT!.A! + dm['1']!.TT!.B!).toBe(400);
+  });
+});
+
+describe('keepCategoryTotals', () => {
+  it('a new split moves only the packs: each column keeps its category total', () => {
+    const cols: [string, string][] = [['1', 'TT'], ['2', 'MT']];
+    const old = { '1': { TT: { A: 600, B: 100, W: 50 } }, '2': { MT: { A: 100, B: 200, W: 50 } } }; // CSD: TT 700, MT 300
+    const next = { '1': { TT: { A: 300, B: 250, W: 80 } }, '2': { MT: { A: 400, B: 50, W: 20 } } };
+    const nt = { A: 700, B: 300, W: 100 };
+    keepCategoryTotals(next, old, nt, cols, (p) => (p === 'W' ? 'Water' : 'CSD'), (p) => (p === 'W' ? 'Water' : 'CSD'));
+    expect(next['1'].TT.A + next['1'].TT.B).toBe(700);
+    expect(next['2'].MT.A + next['2'].MT.B).toBe(300);
+    expect(next['1'].TT.A + next['2'].MT.A).toBe(700);
+    expect(next['1'].TT.B + next['2'].MT.B).toBe(300);
+    expect(next['1'].TT.W).toBe(50);
+    expect(next['2'].MT.W).toBe(50);
   });
 });
