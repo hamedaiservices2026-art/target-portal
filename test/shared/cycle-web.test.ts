@@ -276,3 +276,24 @@ describe('keepCategoryTotals twice', () => {
     expect(twice).toEqual(once);
   });
 });
+
+describe('keepCategoryTotals from a category-level change', () => {
+  it('the second press gives the same numbers when the sub categories did not add up before', () => {
+    const cols: [string, string][] = [['1', 'TT'], ['2', 'MT'], ['2', 'MT SSV']];
+    const seed = { '1': { TT: { A: 330, B: 120, C: 51 } }, '2': { MT: { A: 210, B: 95, C: 17 }, 'MT SSV': { A: 160, B: 85, C: 32 } } };
+    // Category totals add up (1,100) but the sub categories don't (C typed off).
+    const old = { '1': { TT: { A: 420, B: 100, C: 30 } }, '2': { MT: { A: 200, B: 100, C: 0 }, 'MT SSV': { A: 100, B: 100, C: 50 } } };
+    const nt = { A: 700, B: 300, C: 100 };
+    const cat = () => 'CSD';
+    const sub = (p: string) => (p === 'C' ? 'PMIX' : 'SSNR');
+    const once = structuredClone(seed);
+    keepCategoryTotals(once, old, nt, cols, cat, sub);
+    expect(once['1'].TT.A + once['1'].TT.B + once['1'].TT.C).toBe(550);
+    const twice = structuredClone(seed);
+    keepCategoryTotals(twice, once, nt, cols, cat, sub);
+    expect(twice).toEqual(once);
+    const thrice = structuredClone(seed);
+    keepCategoryTotals(thrice, twice, nt, cols, cat, sub);
+    expect(thrice).toEqual(once);
+  });
+});

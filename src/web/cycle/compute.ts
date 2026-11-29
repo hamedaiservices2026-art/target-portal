@@ -401,8 +401,24 @@ export function keepCategoryTotals(next: Record<string, Record<string, Grid>>, o
   for (const list of byCat.values()) {
     const subs = new Map<string, string[]>();
     for (const p of list) { const s = subOf(p); subs.set(s, [...(subs.get(s) ?? []), p]); }
-    const groups = [...subs.values()].every(ok) ? [...subs.values()] : [list];
-    for (const g of groups) if (ok(g)) balancePacks(next, g, cols, nt, tot(g));
+    const parts = [...subs.values()];
+    const seed = structuredClone(next);
+    // By sub category, from the split as given (seed) to the totals wanted: the same every time for the same totals.
+    const bySub = (from: Record<string, Record<string, Grid>>) => {
+      const want = new Map(parts.map((g) => [g, cols.map(([d, c]) => g.reduce((s, p) => s + Math.max(0, Math.round(from[d]?.[c]?.[p] ?? 0)), 0))]));
+      for (const g of parts) {
+        const t = structuredClone(seed);
+        if (!balancePacks(t, g, cols, nt, want.get(g)!)) continue;
+        for (const [d, c] of cols) for (const p of g) ((next[d] ??= {})[c] ??= {})[p] = t[d]?.[c]?.[p] ?? 0;
+      }
+    };
+    if (parts.every(ok)) { bySub(old); continue; }
+    if (!ok(list)) continue;
+    // The sub categories don't add up on their own: the category first, then its sub categories as that left them
+    // (so a second press, which finds them adding up, gives the same numbers).
+    const t = structuredClone(seed);
+    if (!balancePacks(t, list, cols, nt, tot(list))) continue;
+    bySub(t);
   }
 }
 
