@@ -226,7 +226,7 @@ export function downloadCsv(file: string, columns: string[], rows: (string | num
 }
 
 /** Several sheets in one .xlsx (the CD workbook, the calculator, the templates). `head` rows go above the column row. */
-export async function writeWorkbook(file: string, sheets: { name: string; columns: string[]; rows: (string | number | null)[][]; head?: (string | number | null)[][] }[]): Promise<void> {
+export async function writeWorkbook(file: string, sheets: { name: string; columns: string[]; rows: (string | number | null)[][]; head?: (string | number | null)[][] }[], opts: { pre?: unknown[]; features?: unknown[] } = {}): Promise<void> {
   const { default: write } = await import('write-excel-file/browser');
   const data = sheets.map((s) => ({
     sheet: s.name.slice(0, 31),
@@ -236,7 +236,7 @@ export async function writeWorkbook(file: string, sheets: { name: string; column
       ...s.rows.map((r) => r.map((v) => (v === null || v === undefined ? null : { value: v }))),
     ],
   }));
-  await (write as unknown as (d: unknown) => { toFile: (f: string) => Promise<void> })(data).toFile(file);
+  await (write as unknown as (d: unknown, o?: unknown) => { toFile: (f: string) => Promise<void> })([...(opts.pre ?? []), ...data], opts.features ? { features: opts.features } : undefined).toFile(file);
 }
 
 

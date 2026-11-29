@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import write from 'write-excel-file/node';
-import { approvalSheets, orderSheetXml, PRINT_FEATURE } from '../../src/web/cycle/approval';
+import { approvalSheets, managerSheets, orderSheetXml, PRINT_FEATURE } from '../../src/web/cycle/approval';
 
 // Excel empties a sheet whose top-level elements are out of the required
 // order (LibreOffice does not), so the print setup must come after every
@@ -50,6 +50,34 @@ describe('approval workbook xml', () => {
     const s1 = strFromU8(files['xl/worksheets/sheet1.xml']!);
     expect(s1).toContain('<v>100</v>');
     expect(tops(s1).filter((x) => x === 'conditionalFormatting').length).toBeGreaterThan(0);
+  });
+});
+
+describe('CD workbook By Manager', () => {
+  it('has the target by channel with Head totals, ABC and a vs YAGO block on a YAGO Sales sheet', async () => {
+    const g = (v: number) => ({ CSD_CANS150: v, AquafinA_330: v / 2 });
+    const inp = {
+      period: '2026-12',
+      layout: [{ p: 'CSD_CANS150' }, { t: 'Total CSD', of: ['CSD_CANS150'] }, { p: 'AquafinA_330' }, { t: 'Total Water', of: ['AquafinA_330'] }],
+      catOf: (p: string) => (p.startsWith('CSD') ? 'CSD' : 'Water'),
+      target: g(100),
+      heads: [{ name: 'MT', chans: [{ label: 'MT', g: g(60) }, { label: 'MT SSV', g: g(30) }, { label: 'MT Bulk', g: g(10) }] }, { name: 'WS', chans: [{ label: 'WS', g: g(8) }] }],
+      yagoHeads: [{ name: 'MT', chans: [{ label: 'MT', g: g(50) }, { label: 'MT SSV', g: g(20) }, { label: 'MT Bulk', g: g(5) }] }, { name: 'WS', chans: [{ label: 'WS', g: g(4) }] }],
+    };
+    const buf = await (write as unknown as (d: unknown, o: unknown) => { toBuffer: () => Promise<Buffer> })(managerSheets(inp as never), { features: [PRINT_FEATURE] }).toBuffer();
+    const files = unzipSync(new Uint8Array(buf));
+    expect(strFromU8(files['xl/workbook.xml']!)).toMatch(/By Manager[\s\S]*YAGO Sales/);
+    const s1 = strFromU8(files['xl/worksheets/sheet1.xml']!);
+    const strs = strFromU8(files['xl/sharedStrings.xml']!);
+    for (const h of ['Total MT', 'MT SSV', 'MT Bulk', 'ABC', 'vs YAGO']) expect(strs).toContain(h);
+    // Row 5 = CSD_CANS150: C..E channels, F Total MT, G WS, H ABC; vs YAGO from K.
+    expect(s1).toContain('<f>SUM(C5,D5,E5)</f>');
+    expect(s1).toContain('<f>SUM(F5,G5)</f>');
+    expect(s1).toMatch(/<c r="K5"[^>]*><f>IFERROR\(C5\/'YAGO Sales'!C5-1,0\)<\/f>/);
+    expect(s1).toMatch(/<c r="P5"[^>]*><f>IFERROR\(H5\/'YAGO Sales'!H5-1,0\)<\/f>/);
+    const s2 = strFromU8(files['xl/worksheets/sheet2.xml']!);
+    expect(s2).toMatch(/<c r="C5"[^>]*><v>50<\/v>/);
+    expect(s2).not.toContain('IFERROR');
   });
 });
 

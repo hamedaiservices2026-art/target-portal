@@ -152,14 +152,114 @@ function logoImages(inp: ApprovalInput): { images?: unknown[] } {
   return { images: [{ content: l.data, contentType: l.type, width: w, height: h, dpi: 96, anchor: { row: 1, column: 3 }, offsetX: Math.max(0, 115 - w), offsetY: 15, title: 'Logo' }] };
 }
 
-/** The two sheets for write-excel-file. */
-export function approvalSheets(inp: ApprovalInput): unknown[] {
+/** The packs and Total rows in the file's order (the CSD total named "Total CSD"). */
+function linesOf(inp: Pick<ApprovalInput, 'target' | 'layout' | 'catOf' | 'under'>): Line[] {
   const packs = Object.keys(inp.target).filter((p) => (inp.target[p] ?? 0) !== 0 || inp.layout.some((r) => 'p' in r && r.p === p));
   // The AOP file calls the CSD total "Total ABC"; the template calls it "Total CSD".
   // The CSD total of the file may be named after the sheet ("Total ABC", "Total TT DMM"): the template calls it "Total CSD".
   const csdSet = new Set(packs.filter((p) => inp.catOf(p) === 'CSD'));
   const isCsdTotal = (l: Line) => !l.pack && (/^total\s+(abc|csd)$/i.test(l.label.trim()) || (csdSet.size > 0 && [...csdSet].every((p) => l.of.includes(p)) && l.of.every((p) => csdSet.has(p) || !packs.includes(p))));
   const lines = approvalLines(inp.layout, packs, inp.catOf, inp.under).map((l) => (isCsdTotal(l) ? { ...l, label: 'Total CSD' } : l));
+  return lines;
+}
+
+type MgrCol = { label: string; g?: Grid; sumOf?: number[]; total?: boolean };
+const BASE = { fontFamily: 'Calibri', fontSize: 11, alignVertical: 'center' };
+const borderOf = (c: number, last: number, st: RowStyle, isHead = false) => ({
+  leftBorderStyle: c === 1 ? 'medium' : 'hair', rightBorderStyle: c === last ? 'medium' : 'hair',
+  topBorderStyle: isHead || st.strong ? 'medium' : 'hair', bottomBorderStyle: st.strong ? 'medium' : 'hair',
+});
+
+/**
+ * The "By Manager" sheet: the target by pack and channel, a total per Head with
+ * several channels and the grand total (ABC). With `vs`, a "vs YAGO" block on
+ * the right (two columns apart, as in the template) divides each cell by the
+ * same cell of the `vs` sheet (the same layout with the YAGO sales).
+ */
+function managerSheet(period: string, lines: Line[], heads: ApprovalInput['heads'], opts: { vs?: { sheet: string; title: string }; title?: string } = {}) {
+  const cols: MgrCol[] = [];
+  const grand: number[] = [];
+  for (const h of heads) {
+    const first = cols.length;
+    for (const c of h.chans) cols.push({ label: c.label, g: c.g });
+    if (h.chans.length > 1) {
+      cols.push({ label: `Total ${h.name}`, sumOf: Array.from({ length: h.chans.length }, (_, k) => first + k), total: true });
+      grand.push(cols.length - 1);
+    } else if (h.chans.length === 1) grand.push(first);
+  }
+  cols.push({ label: 'ABC', sumOf: grand, total: true });
+  const last = cols.length + 1; // column index of ABC (B = 1)
+  const base2 = { ...BASE, fontSize: 10 };
+  const head2 = (value: string, c: number, from = 1, to = last) => ({
+    ...base2, value, fontWeight: 'bold', textColor: '#FFFFFF', backgroundColor: BLUE, align: c === from ? 'left' : 'center', wrap: c !== from, ...borderOf(c - from + 1, to - from + 1, {}, true),
+  });
+  const top2 = 5;
+  const row2 = new Map<string, number>();
+  lines.forEach((l, i) => { if (l.pack) row2.set(l.pack, top2 + i); });
+  // The vs YAGO block: columns last+3 .. last+2+cols.length (no Pack column).
+  const vs0 = last + 3;
+  const vsLast = vs0 + cols.length - 1;
+  const banner = (value: unknown, span: number, extra: Record<string, unknown> = {}) => ({ ...base2, fontSize: 11, value, fontWeight: 'bold', backgroundColor: '#FFFF00', align: 'center', borderStyle: 'medium', columnSpan: span, ...extra });
+  const date = { value: new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5)) - 1, 1)), type: Date, format: 'mmm-yy' };
+  const titleRow: Cell[] = [null, opts.title ? banner(opts.title, last) : banner(date.value, last, { type: date.type, format: date.format }), ...Array.from({ length: last - 1 }, () => null)];
+  const headRow: Cell[] = [null, { ...head2('Pack', 1), fontSize: 10 }, ...cols.map((c, i) => head2(c.label, i + 2))];
+  if (opts.vs) {
+    titleRow.push(null, null, banner(opts.vs.title, cols.length), ...Array.from({ length: cols.length - 1 }, () => null));
+    headRow.push(null, null, ...cols.map((c, i) => head2(c.label, vs0 + i, vs0, vsLast)));
+  }
+  const s2: Cell[][] = [[], [], titleRow, headRow];
+  const q = (name: string) => `'${name.replace(/'/g, "''")}'`;
+  lines.forEach((l, i) => {
+    const r = top2 + i;
+    const st = styleOf(l.label);
+    const look = { ...base2, ...(st.bg ? { backgroundColor: st.bg } : {}), ...(st.fg ? { textColor: st.fg } : {}), ...(st.bold ? { fontWeight: 'bold' } : {}) };
+    const row: Cell[] = [null, { ...look, ...borderOf(1, last, st), align: 'left', value: l.label },
+      ...cols.map((c, k) => {
+        const col = colName(k + 2);
+        const cell = { ...look, ...borderOf(k + 2, last, st), align: 'right', format: '#,##0' };
+        if (c.sumOf) return { ...cell, type: 'Formula', value: `SUM(${c.sumOf.map((j) => `${colName(j + 2)}${r}`).join(',')})` };
+        if (!l.pack) return { ...cell, type: 'Formula', value: `SUM(${refList(col, l.of.map((p) => row2.get(p)!).filter(Boolean))})` };
+        return { ...cell, type: Number, value: n(c.g?.[l.pack]) };
+      })];
+    if (opts.vs) {
+      const vs = opts.vs;
+      row.push(null, null, ...cols.map((_, k) => {
+        const col = colName(k + 2);
+        return { ...look, ...borderOf(k + 1, cols.length, st), align: 'right', format: '0.0%', type: 'Formula', value: `IFERROR(${col}${r}/${q(vs.sheet)}!${col}${r}-1,0)` };
+      }));
+    }
+    s2.push(row);
+  });
+  // Green above 0, dark red below, on the rows without a fill (a filled Total row keeps its own font colour).
+  const plain = lines.map((l, i) => (styleOf(l.label).bg ? -1 : top2 + i)).filter((r) => r > 0);
+  const runs: [number, number][] = [];
+  for (const r of plain) { const t = runs[runs.length - 1]; if (t && t[1] === r - 1) t[1] = r; else runs.push([r, r]); }
+  const conditionalFormatting = opts.vs ? Array.from({ length: cols.length }, (_, k) => vs0 + k + 1).flatMap((column) => runs.flatMap(([a, b]) => [
+    { cellRange: { from: { row: a, column }, to: { row: b, column } }, condition: { operator: '>', value: 0 }, style: { textColor: '#00B050' } },
+    { cellRange: { from: { row: a, column }, to: { row: b, column } }, condition: { operator: '<', value: 0 }, style: { textColor: '#9C0006' } },
+  ])) : undefined;
+  const widths = [{ width: 1.5 }, { width: 22.5 }, ...cols.map((c) => ({ width: c.total ? 11.5 : 10.3 })), ...(opts.vs ? [{ width: 3 }, { width: 3 }, ...cols.map(() => ({ width: 9.5 }))] : [])];
+  return { data: s2, cols, widths, conditionalFormatting };
+}
+
+/**
+ * The CD's workbook "By Manager" (as in the approval template): the target by
+ * Head and channel with a "vs YAGO" block, and a "YAGO Sales" sheet in the
+ * same layout that the % divide by.
+ */
+export function managerSheets(inp: Pick<ApprovalInput, 'period' | 'target' | 'layout' | 'catOf' | 'under' | 'heads'> & { yagoHeads: ApprovalInput['heads'] }): unknown[] {
+  const lines = linesOf(inp);
+  const ym = `${Number(inp.period.slice(0, 4)) - 1}-${inp.period.slice(5)}`;
+  const mon = (MONTHS[Number(inp.period.slice(5)) - 1] ?? '').slice(0, 3);
+  const t = managerSheet(inp.period, lines, inp.heads, { vs: { sheet: 'YAGO Sales', title: 'vs YAGO' } });
+  const y = managerSheet(ym, lines, inp.yagoHeads, { title: `YAGO Sales ${mon}-${ym.slice(2, 4)}` });
+  const sheet = (name: string, m: typeof t) => ({ sheet: name, data: m.data, print: { orientation: 'landscape' }, showGridLines: false, stickyRowsCount: 4, stickyColumnsCount: 2, columns: m.widths, ...(m.conditionalFormatting ? { conditionalFormatting: m.conditionalFormatting } : {}) });
+  return [sheet('By Manager', t), sheet('YAGO Sales', y)];
+}
+
+/** The two sheets for write-excel-file. */
+export function approvalSheets(inp: ApprovalInput): unknown[] {
+  const lines = linesOf(inp);
   const month = MONTHS[Number(inp.period.slice(5)) - 1] ?? inp.period;
 
   // ----- sheet 1: target vs YAGO, PAGO and PLAN -----
@@ -217,39 +317,7 @@ export function approvalSheets(inp: ApprovalInput): unknown[] {
   s1.push([null, { ...base, fontWeight: 'bold', value: ' BM _________________________ CD _________________________ FD ________________________ GM _________________________' }]);
 
   // ----- sheet 2: by Head and channel -----
-  type Col = { label: string; g?: Grid; sumOf?: number[]; total?: boolean };
-  const cols: Col[] = [];
-  const grand: number[] = [];
-  for (const h of inp.heads) {
-    const first = cols.length;
-    for (const c of h.chans) cols.push({ label: c.label, g: c.g });
-    if (h.chans.length > 1) {
-      cols.push({ label: `Total ${h.name}`, sumOf: Array.from({ length: h.chans.length }, (_, k) => first + k), total: true });
-      grand.push(cols.length - 1);
-    } else if (h.chans.length === 1) grand.push(first);
-  }
-  cols.push({ label: 'ABC', sumOf: grand, total: true });
-  const last = cols.length + 1; // column index of ABC (B = 1)
-  const base2 = { ...base, fontSize: 10 };
-  const head2 = (value: string, c: number) => ({ ...head(value, c, last), fontSize: 10 });
-  const top2 = 5;
-  const row2 = new Map<string, number>();
-  lines.forEach((l, i) => { if (l.pack) row2.set(l.pack, top2 + i); });
-  const s2: Cell[][] = [[], [], [null, { ...base2, fontSize: 11, value: new Date(Date.UTC(Number(inp.period.slice(0, 4)), Number(inp.period.slice(5)) - 1, 1)), type: Date, format: 'mmm-yy', fontWeight: 'bold', backgroundColor: '#FFFF00', align: 'center', borderStyle: 'medium', columnSpan: last }],
-    [null, head2('Pack', 1), ...cols.map((c, i) => head2(c.label, i + 2))]];
-  lines.forEach((l, i) => {
-    const r = top2 + i;
-    const st = styleOf(l.label);
-    const look = { ...base2, ...(st.bg ? { backgroundColor: st.bg } : {}), ...(st.fg ? { textColor: st.fg } : {}), ...(st.bold ? { fontWeight: 'bold' } : {}) };
-    s2.push([null, { ...look, ...border(1, last, st), align: 'left', value: l.label },
-      ...cols.map((c, k) => {
-        const col = colName(k + 2);
-        const cell = { ...look, ...border(k + 2, last, st), align: 'right', format: '#,##0' };
-        if (c.sumOf) return { ...cell, type: 'Formula', value: `SUM(${c.sumOf.map((j) => `${colName(j + 2)}${r}`).join(',')})` };
-        if (!l.pack) return { ...cell, type: 'Formula', value: `SUM(${refList(col, l.of.map((p) => row2.get(p)!).filter(Boolean))})` };
-        return { ...cell, type: Number, value: n(c.g?.[l.pack]) };
-      })]);
-  });
+  const { data: s2, cols } = managerSheet(inp.period, lines, inp.heads);
 
   return [
     { sheet: month, data: s1, print: { orientation: 'portrait' }, ...logoImages(inp), conditionalFormatting: pctRules(top, top + lines.length - 1), showGridLines: false, stickyRowsCount: 6, stickyColumnsCount: 2, columns: [{ width: 9 }, { width: 27.5 }, ...Array.from({ length: 7 }, () => ({ width: 15.7 }))] },

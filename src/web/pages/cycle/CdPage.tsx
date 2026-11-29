@@ -553,26 +553,35 @@ export function cdDashboard(work: CdWork, l: Loaded) {
 
 // ---------- the whole CD workbook ----------
 
-function downloadWorkbook(work: CdWork, l: Loaded) {
+async function downloadWorkbook(work: CdWork, l: Loaded) {
   const { org, bench, cycle } = l;
   const cats = catMap(org);
   const packs = orderPacks(Object.keys(work.nt), (p) => cats.get(p) ?? 'LRB-Others', bench.layout, bench.under);
-  const chans = orderedDeptCols(org.depts, NO_CHANNEL).flatMap((d) => d.chans.map((c) => ({ d: d.id, c, label: c === NO_CHANNEL ? d.name : c })));
   const r = (n: number) => Math.round(n);
-  void writeWorkbook(`cd_${cycle.ws}_${cycle.period}.xlsx`, [
+  // By Manager, as in the approval template: the target by Head and channel, vs the YAGO sales of each channel.
+  const ym = yagoOf(cycle.period);
+  const yChan = groupSales(bench.sales, salesChannelKey(org))[ym] ?? {};
+  for (const [k, g] of Object.entries(bench.attr[ym] ?? {})) {
+    const t = (yChan[k] ??= {});
+    for (const [p, n] of Object.entries(g)) t[p] = (t[p] ?? 0) + n;
+  }
+  const deptCols = orderedDeptCols(org.depts, NO_CHANNEL);
+  const headsOf = (g: (d: string, c: string) => Grid) => deptCols.map((d) => {
+    const dept = org.depts.find((x) => String(x.id) === d.id);
+    return { name: dept?.code || dept?.name || d.id, chans: d.chans.map((c) => ({ label: c === NO_CHANNEL ? dept?.name ?? c : c, g: g(d.id, c) })) };
+  });
+  const { managerSheets, PRINT_FEATURE } = await import('../../cycle/approval');
+  const pre = managerSheets({
+    period: cycle.period, target: work.nt, layout: bench.layout, under: bench.under, catOf: (p) => cats.get(p) ?? 'LRB-Others',
+    heads: headsOf((d, c) => work.dm[d]?.[c] ?? {}),
+    yagoHeads: headsOf((d, c) => Object.fromEntries(Object.entries(yChan[`${d}\u0000${c}`] ?? {}).map(([p, n]) => [p, Math.round(n)]))),
+  });
+  await writeWorkbook(`cd_${cycle.ws}_${cycle.period}.xlsx`, [
     {
       name: 'GM Adjustment', columns: ['Pack', 'Category', 'New Target', 'YAGO Sales', 'Target vs YAGO', 'PAGO Sales', 'Target vs PAGO', 'AOP', 'Target vs AOP', 'Uploaded'],
       rows: packs.map((p) => {
         const nt = work.nt[p] ?? 0;
         return [p, cats.get(p) ?? '', nt, r(bench.yagoSales[p] ?? 0), gap(nt, bench.yagoSales[p]), r(bench.pagoSales[p] ?? 0), gap(nt, bench.pagoSales[p]), bench.aopNow[p] ?? 0, gap(nt, bench.aopNow[p]), bench.uploaded[p] ?? 0];
-      }),
-    },
-    {
-      name: 'Target by department', head: [[null, ...chans.map((x) => org.depts.find((d) => String(d.id) === x.d)?.name ?? ''), null, null]],
-      columns: ['Pack', ...chans.map((x) => x.label), 'ABC', 'New Target'],
-      rows: packs.map((p) => {
-        const vals = chans.map((x) => work.dm[x.d]?.[x.c]?.[p] ?? 0);
-        return [p, ...vals, vals.reduce((s, v) => s + v, 0), work.nt[p] ?? 0];
       }),
     },
     {
@@ -587,7 +596,7 @@ function downloadWorkbook(work: CdWork, l: Loaded) {
       name: 'Summary', columns: ['Category', 'New Target', 'YAGO Sales', 'vs YAGO', 'PAGO Sales', 'vs PAGO', 'AOP', 'vs AOP'],
       rows: cdDashboard(work, l).map((c) => [c.label, c.nt, r(c.yago), c.vsYago, r(c.pago), c.vsPago, c.aop, c.vsAop]),
     },
-  ]);
+  ], { pre, features: [PRINT_FEATURE] });
 }
 
 // ---------- the approval workbook for signing ----------
@@ -810,7 +819,7 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
             <span>{tc('cdStatus')}: <b data-testid="cd-status">{tc(`cd_${l.cycle.cdStatus}` as 'cd_draft')}</b></span>
             {dirty && <span class="pill warn">{tc('unsaved')}</span>}
             <span class="spacer" />
-            <button type="button" class="btn" onClick={() => downloadWorkbook(work, l)}>{tc('downloadExcel')}</button>
+            <button type="button" class="btn" onClick={() => void downloadWorkbook(work, l).catch((x) => setErr(errText(x)))}>{tc('downloadExcel')}</button>
             <button type="button" class="btn" data-testid="approval-download" onClick={() => void downloadApprovalOf(work, l, fc).then((m) => { if (m) setErr(m); }).catch((x) => setErr(errText(x)))}>{tc('approvalDownload')}</button>
             {edit && <button type="button" class="btn" disabled={busy || !dirty} onClick={() => void save()}>{tc('save')}</button>}
             {edit && <button type="button" class="btn primary" disabled={busy || problems.length > 0} title={problems.join('; ')} onClick={() => void submit()}>{tc('approveReturnAdmin')}</button>}
