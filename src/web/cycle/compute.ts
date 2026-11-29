@@ -233,14 +233,23 @@ export function defaultDeptSplit(args: {
   const dm: DeptSplitResult['dm'] = Object.fromEntries(depts.map((d) => [d, {}]));
   const basis: Record<string, string> = {};
   const cs = (d: string, c: string) => args.chanSales?.[`${d}\u0000${c}`];
-  /** The Head's channels split by their PAGO sales, when the history left out a channel that sells the category. */
-  const bySales = (d: string, chans: string[], pack: string, cat: Category, histCat: (c: string) => number): Record<string, number> | null => {
-    if (!args.chanSales || chans.length < 2 || chans[0] === NO_CHANNEL) return null;
-    if (!chans.some((c) => histCat(c) <= 0 && sumCat(cs(d, c), cats, cat) > 0)) return null;
-    const pw = Object.fromEntries(chans.map((c) => [c, cs(d, c)?.[pack] ?? 0]));
-    return Object.values(pw).some((v) => v > 0) ? pw : Object.fromEntries(chans.map((c) => [c, sumCat(cs(d, c), cats, cat)]));
+  /**
+   * A Head's channel with no history in the category (MT SSV, MT Bulk in Water): the Head's cases of the
+   * category split by the channels' sales of it when every channel sells it, else by the channels' shares
+   * of the whole history (as in CSD). Null when every channel has history in the category.
+   */
+  const bySales = (d: string, chans: string[], pack: string, cat: Category, histCat: (c: string) => number, histAll: (c: string) => number): Record<string, number> | null => {
+    if (chans.length < 2 || chans[0] === NO_CHANNEL) return null;
+    if (!chans.some((c) => histCat(c) <= 0 && histAll(c) > 0) && !chans.some((c) => histCat(c) <= 0 && sumCat(cs(d, c), cats, cat) > 0)) return null;
+    if (chans.every((c) => sumCat(cs(d, c), cats, cat) > 0)) {
+      const pw = Object.fromEntries(chans.map((c) => [c, cs(d, c)?.[pack] ?? 0]));
+      return chans.every((c) => (pw[c] ?? 0) > 0) ? pw : Object.fromEntries(chans.map((c) => [c, sumCat(cs(d, c), cats, cat)]));
+    }
+    const aw = Object.fromEntries(chans.map((c) => [c, histAll(c)]));
+    return Object.values(aw).some((v) => v > 0) ? aw : null;
   };
   const prevCat = (c: string, cat: Category) => (prevMonths.length ? prevMonths.reduce((s2, m) => s2 + sumCat(deptChannel[m]?.[c], cats, cat), 0) / prevMonths.length : 0);
+  const prevAll = (c: string) => (prevMonths.length ? prevMonths.reduce((s2, m) => s2 + total(deptChannel[m]?.[c]), 0) / prevMonths.length : 0);
   for (const [pack, target] of Object.entries(nt)) {
     const cat = cats.get(pack) ?? 'LRB-Others';
     const w = (f: (d: string) => number) => Object.fromEntries(depts.map((d) => [d, f(d)]));
@@ -253,7 +262,7 @@ export function defaultDeptSplit(args: {
         for (const d of depts) {
           const chans = chansOf(d);
           const amount = alloc[d] ?? 0;
-          const cw = bySales(d, chans, pack, cat, (c) => prevCat(c, cat)) ?? Object.fromEntries(chans.map((c) => [c, prevChan(c, pack)]));
+          const cw = bySales(d, chans, pack, cat, (c) => prevCat(c, cat), prevAll) ?? Object.fromEntries(chans.map((c) => [c, prevChan(c, pack)]));
           const byChan = chans[0] === NO_CHANNEL ? { [NO_CHANNEL]: amount }
             : chans.some((c) => (cw[c] ?? 0) > 0) ? splitByWeights(amount, chans, cw) : { [chans[0]!]: amount };
           for (const [c, n] of Object.entries(byChan)) (dm[d]![c] ??= {})[pack] = n;
@@ -281,12 +290,14 @@ export function defaultDeptSplit(args: {
       const chans = channelsOf(org, Number(d));
       const amount = split.alloc[d] ?? 0;
       let alloc: Grid;
+      const upW = split.basis.startsWith('uploaded') ? bySales(d, chans, pack, cat, (c) => sumCat(uploaded?.[c], cats, cat), (c) => total(uploaded?.[c])) : null;
+      const histW = bySales(d, chans, pack, cat, (c) => sumCat(pagoHist[c], cats, cat), (c) => total(pagoHist[c]));
       if (split.basis.startsWith('uploaded') && chans[0] !== NO_CHANNEL) {
-        alloc = splitByWeights(amount, chans, Object.fromEntries(chans.map((c) => [c, uploaded?.[c]?.[pack] ?? 0])));
+        alloc = splitByWeights(amount, chans, upW ?? Object.fromEntries(chans.map((c) => [c, uploaded?.[c]?.[pack] ?? 0])));
       } else if (chans[0] === NO_CHANNEL) {
         alloc = { [NO_CHANNEL]: amount };
-      } else if (amount > 0 && bySales(d, chans, pack, cat, (c) => sumCat(pagoHist[c], cats, cat))) {
-        alloc = splitByWeights(amount, chans, bySales(d, chans, pack, cat, (c) => sumCat(pagoHist[c], cats, cat))!);
+      } else if (amount > 0 && histW) {
+        alloc = splitByWeights(amount, chans, histW);
       } else {
         alloc = channelSplit({
           total: amount, channels: chans,
