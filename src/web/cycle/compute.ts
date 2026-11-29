@@ -53,6 +53,27 @@ export function routeIndex(org: Org): Map<string, RouteInfo> {
   return out;
 }
 
+/**
+ * Route -> "dept\u0000channel" for sales views. Like routeIndex, but a route whose
+ * delivery system names none of its department's channels exactly ("Presell- MT"
+ * in a department with MT, MT SSV and MT Bulk) goes to the channel whose words
+ * all appear in it (MT). Routes that still match none keep NO_CHANNEL.
+ */
+export function salesChannelKey(org: Org): (route: string) => string | null {
+  const idx = routeIndex(org);
+  const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const chans = new Map(org.depts.map((d) => [d.id, d.channels.map((c) => ({ c: c.channel, w: words(c.channel) }))]));
+  const ds = new Map(org.leaves.map((l) => [l.routeCode, l.deliverySystem]));
+  return (route) => {
+    const i = idx.get(route);
+    if (!i) return null;
+    if (i.channel !== NO_CHANNEL) return `${i.deptId}\u0000${i.channel}`;
+    const have = new Set(words(ds.get(route) ?? ''));
+    const fit = (chans.get(i.deptId) ?? []).filter((x) => x.w.length > 0 && x.w.every((w) => have.has(w))).sort((a, b) => b.w.length - a.w.length)[0];
+    return `${i.deptId}\u0000${fit ? fit.c : NO_CHANNEL}`;
+  };
+}
+
 export function channelsOf(org: Org, deptId: number): string[] {
   const d = org.depts.find((x) => x.id === deptId);
   return d && d.channels.length ? d.channels.map((c) => c.channel) : [NO_CHANNEL];

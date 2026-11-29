@@ -19,7 +19,7 @@ import { errText, PageHead } from '../../components/AdminBits';
 import { fmtNum, useLang } from '../../i18n';
 import { useSession } from '../../session';
 import {
-  catMap, companyMonth, subMap, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, sumCat,
+  catMap, companyMonth, salesChannelKey, subMap, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, sumCat,
   type CdRow, type ChannelHist, type Grid,
 } from '../../cycle/compute';
 import { deptColumns, orderedDeptCols } from '../../cycle/deptOrder';
@@ -345,7 +345,7 @@ function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: L
   const pm = pagoOf(cycle.period);
   const ym = yagoOf(cycle.period);
   const idx = routeIndex(org);
-  const byChan = useMemo(() => groupSales(bench.sales, (r) => { const i = idx.get(r); return i ? `${i.deptId}\u0000${i.channel}` : null; }), [bench.sales]);
+  const byChan = useMemo(() => groupSales(bench.sales, salesChannelKey(org)), [bench.sales]);
   const salesPacks = useMemo(() => [...new Set(Object.values(bench.sales).flatMap((rs) => Object.values(rs).flatMap((g) => Object.keys(g))))], [bench.sales]);
   const companyByMonth = useMemo(() => Object.fromEntries(Object.keys(bench.sales).map((m) => [m, companyMonth(bench.sales, m)])), [bench.sales]);
   if (!work.ntOk) return <p class="card muted">{tc('splitNeedsNt')}</p>;
@@ -587,7 +587,7 @@ export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc |
     const { fillApprovalTemplate } = await import('../../cycle/approvalTemplate');
     const pidx = packIndex(org.packs.map((p) => p.code));
     const idx = routeIndex(org);
-    const byChan = groupSales(bench.sales, (rc) => { const i = idx.get(rc); return i ? `${i.deptId}\u0000${i.channel}` : null; });
+    const byChan = groupSales(bench.sales, salesChannelKey(org));
     // YAGO only: the people the Admin assigned to a channel (Modern Trade, Modern Bulk) add their sales to it.
     const ymo = yagoOf(cycle.period);
     const attr = cycle.ws === 'ops' ? await api<{ list: { deptId: number; channel: string; v: Grid }[] }>('GET', `/api/data/ops/attr-sales?month=${ymo}`).catch(() => ({ list: [] })) : { list: [] };

@@ -311,7 +311,7 @@ export const CY = {
   contribHelp: ['Each level gets its share of the department target by its average sales of {months}. Type a number to fix it; the rest re-split.', 'يحصل كل مستوى على حصته من هدف القسم حسب متوسط مبيعاته في {months}. اكتب رقماً لتثبيته ويعاد توزيع الباقي.'],
   contribTitle: ['Contribution', 'المساهمة'],
   deptFoot: ['You can increase or decrease any cell as you like: the pack\'s New Target (ABC) follows the cells.', 'يمكنك زيادة أو إنقاص أي خلية كما تريد: يتبع الهدف الجديد للعبوة (ABC) الخلايا.'],
-  deptFootGap: ['No sales by channel loaded for {m}.', 'لا توجد مبيعات حسب القناة محمّلة لـ {m}.'],
+  deptFootGap: ['% vs the {m} sales of the routes in each channel; — = no sales of that pack in the channel that month.', '٪ مقارنة بمبيعات {m} لخطوط كل قناة؛ — = لا مبيعات لهذه العبوة في القناة ذلك الشهر.'],
   deptFromUpload: ['Use the uploaded split by department', 'استخدم التوزيع المرفوع حسب القسم'],
   deptTargetCd: ['Dept target (CD)', 'هدف القسم (المدير التجاري)'],
   deptTitle: ['Target by department · {period}', 'الهدف حسب القسم · {period}'],

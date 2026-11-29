@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
+import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
 import { packIndex, parseAop, parseChannelGrid, parseNewTargetByPack, parsePrevTargets, parseSales, sheetMonth } from '../../src/web/cycle/parsers';
 
 const idx = packIndex(['CSD_CANS150', 'CSD_PET2250', 'AquafinA_330', 'LIT_PET500']);
@@ -83,6 +83,20 @@ const sales = {
 describe('cycle compute', () => {
   it('maps routes to channels by delivery system', () => {
     expect(routeIndex(org).get('M2')).toEqual({ deptId: 2, nodeId: 20, channel: 'MT SSV' });
+  });
+
+  it('sales views: "Presell- MT" goes to the MT channel; a delivery system naming no channel stays unassigned', () => {
+    const o: Org = { ...org, leaves: [...org.leaves,
+      { id: 5, deptId: 2, nodeId: 20, routeCode: 'M3', deliverySystem: 'Presell- MT', label: 'M3' },
+      { id: 6, deptId: 2, nodeId: 20, routeCode: 'M4', deliverySystem: 'Presell - MT SSV', label: 'M4' },
+      { id: 7, deptId: 2, nodeId: 20, routeCode: 'M5', deliverySystem: 'Wholesale', label: 'M5' }] };
+    const key = salesChannelKey(o);
+    expect(key('M3')).toBe('2\u0000MT');
+    expect(key('M4')).toBe('2\u0000MT SSV');
+    expect(key('M1')).toBe('2\u0000MT');
+    expect(key('M5')?.startsWith('2\u0000')).toBe(true);
+    expect(key('M5')).not.toMatch(/MT/);
+    expect(key('nope')).toBeNull();
   });
 
   it('starting New Target: first source found wins', () => {
