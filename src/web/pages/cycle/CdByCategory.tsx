@@ -27,13 +27,15 @@ function spread(cur: Record<string, Grid>, chans: string[], p: string, v: number
   return Object.fromEntries(chans.map((c) => [c, r[c] ?? 0]));
 }
 
-export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPacks = [], editable, setWork, baseKey, uploaded }: {
+export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPacks = [], chanBench, editable, setWork, baseKey, uploaded }: {
   baseKey: string; uploaded: Grid; work: CdWork; heads: CdHead[]; cats: Map<string, Category>; subOf: (p: string) => string;
   bench: (p: string, head: CdHead) => Bench;
   /** The whole company's sales of a pack (every route, also routes no longer in the hierarchy): the Target column's benchmark. */
   company?: (p: string) => Bench;
   /** Every pack with sales: packs with no target this month still count in the sales columns. */
   salesPacks?: string[];
+  /** One channel's sales of a pack (a Head with several channels shows each, e.g. MT, MT SSV, MT Bulk, beside its total). */
+  chanBench?: (p: string, headId: string, channel: string) => Bench;
   editable: boolean; setWork: (w: CdWork) => void;
 }) {
   useLang();
@@ -63,6 +65,9 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
     return [...list, ...extra.filter((p) => (cats.get(p) ?? 'LRB-Others') === c && (sub === undefined || subOf(p) === sub))];
   };
   const val = (p: string, h: CdHead) => deptPack(work.dm, h.id, p);
+  // Heads with several channels: their channels show beside the Head's total (Total MT = MT + MT SSV + MT Bulk).
+  const split = (h: CdHead) => !!chanBench && h.chans.length > 1;
+  const headBench = (p: string, h: CdHead) => (split(h) ? sumBench(h.chans.map((c) => chanBench!(p, h.id, c))) : bench(p, h));
 
   function change(list: string[], who: number, n: number) {
     setErr(null);
@@ -157,7 +162,14 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
             <td key={h.id} class="num">
               {editable && heads.length > 1 ? <NumCell value={v} label={`${key} ${h.name}`} onChange={(n) => change(list, i, n)} /> : fmtNum(v)}
             </td>,
-            showB ? <BenchCells key={`b${h.id}`} v={v} b={sumBench(bl.map((p) => bench(p, h)))} /> : null,
+            showB ? <BenchCells key={`b${h.id}`} v={v} b={sumBench(bl.map((p) => headBench(p, h)))} /> : null,
+            ...(split(h) ? h.chans.flatMap((c) => {
+              const cv = list.reduce((s, p) => s + (work.dm[h.id]?.[c]?.[p] ?? 0), 0);
+              return [
+                <td key={`${h.id}-${c}`} class="num cd-chan">{fmtNum(cv)}</td>,
+                showB ? <BenchCells key={`b${h.id}-${c}`} v={cv} b={sumBench(bl.map((p) => chanBench!(p, h.id, c)))} /> : null,
+              ];
+            }) : []),
           ];
         })}
         {editable && <td>{reset && <button type="button" class="btn link" data-testid={`cat-reset-${key}`} title={tc('catResetHelp')} disabled={!changed(list)} onClick={() => restore(list, base)}>{tc('catReset')}</button>}</td>}
@@ -192,13 +204,14 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
       {showB && company && (() => {
         const all = [...packs, ...extra];
         const tot = sumBench(all.map(company));
-        const mine = sumBench(all.flatMap((p) => heads.map((h) => bench(p, h))));
+        const mine = sumBench(all.flatMap((p) => heads.map((h) => headBench(p, h))));
         const py = Math.round(tot.pago - mine.pago), yy = Math.round(tot.yago - mine.yago);
         return (py > 0 || yy > 0) && <p class="muted small" data-testid="cd-cat-unassigned">{tc('cdUnassigned', { pago: fmtNum(Math.max(0, py)), yago: fmtNum(Math.max(0, yy)) })}</p>;
       })()}
       {err && <div class="alert" role="alert">{err}</div>}
       <div class="tablewrap"><table class="ad-table cy-table">
-        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th>{showB && <BenchHead team />}{heads.map((h) => [<th key={h.id} class="num"><bdi>{h.name}</bdi></th>, showB ? <BenchHead key={`b${h.id}`} /> : null])}{editable && <th><span class="visually-hidden">{tc('catReset')}</span></th>}</tr></thead>
+        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th>{showB && <BenchHead team />}{heads.map((h) => [<th key={h.id} class="num"><bdi>{split(h) ? tc('totalOf', { name: h.name }) : h.name}</bdi></th>, showB ? <BenchHead key={`b${h.id}`} /> : null,
+          ...(split(h) ? h.chans.flatMap((c) => [<th key={`${h.id}-${c}`} class="num cd-chan"><bdi>{c}</bdi></th>, showB ? <BenchHead key={`b${h.id}-${c}`} /> : null]) : [])])}{editable && <th><span class="visually-hidden">{tc('catReset')}</span></th>}</tr></thead>
         <tbody>{CATEGORIES.flatMap((c) => {
           const list = inCat(c);
           if (!list.length) return [];

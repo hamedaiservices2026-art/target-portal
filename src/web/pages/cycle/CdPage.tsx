@@ -392,6 +392,9 @@ function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: L
   const chansOf = (h: { chans: string[] }) => (h.chans.includes(NO_CHANNEL) ? h.chans : [...h.chans, NO_CHANNEL]);
   const avgOf = (h: { id: string; chans: string[] }, p: string, ms: string[]) => (ms.length ? ms.reduce((s, m) => s + chansOf(h).reduce((t, c) => t + (byChan[m]?.[`${h.id}\u0000${c}`]?.[p] ?? 0), 0), 0) / ms.length : 0);
   const headBench = (p: string, h: { id: string; chans: string[] }) => ({ avg: avgOf(h, p, months), pago: avgOf(h, p, [pm]), yago: avgOf(h, p, [ym]) });
+  // One channel of a Head (MT, MT SSV, MT Bulk): its routes plus the people the Admin assigned to it.
+  const chanAvg = (d: string, c: string, p: string, ms: string[]) => (ms.length ? ms.reduce((s, m) => s + (byChanDept[m]?.[`${d}\u0000${c}`]?.[p] ?? 0), 0) / ms.length : 0);
+  const chanBench = (p: string, d: string, c: string) => ({ avg: chanAvg(d, c, p, months), pago: chanAvg(d, c, p, [pm]), yago: chanAvg(d, c, p, [ym]) });
   // The Target column: every route's sales, as on the Target by pack tab (routes closed since then count too).
   const companyBench = (p: string) => ({
     avg: months.length ? months.reduce((s, m) => s + (companyByMonth[m]?.[p] ?? 0), 0) / months.length : 0,
@@ -470,7 +473,7 @@ function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: L
           <label class="small"><input type="radio" name="cd-dist" checked={!byCat} onChange={() => setByCat(false)} data-testid="cd-dist-pack" /> {tc('cdDistPack')}</label>
         </div>
       )}
-      {hasSplit && byCat && <CdByCategory baseKey={`${cycle.ws}-${cycle.period}`} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} editable={edit} setWork={setWork} />}
+      {hasSplit && byCat && <CdByCategory baseKey={`${cycle.ws}-${cycle.period}`} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} setWork={setWork} />}
       <Section title={tc('deptTitle', { period: cycle.period })} right={
         <div class="toolbar">
           {edit && calcOn && prevOk && <button type="button" class="btn primary" data-testid="split-prev" onClick={() => split('prev')}>{tc('splitByPrev')}</button>}
