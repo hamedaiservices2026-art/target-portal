@@ -3,7 +3,7 @@
 // sales, PAGO and YAGO. Typing a Head's (or a channel's) total for a row
 // changes only that cell (over the row's packs, by their current cases); the
 // Target stays and the Remaining column shows what is left to give.
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { CATEGORIES, type Category } from '../../../shared/calc';
 import { subsOf } from '../../../shared/calc/packs';
 import { largestRemainder } from '../../../shared/rounding';
@@ -105,6 +105,16 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
   }
   const catRem = (list: string[]) => list.reduce((s, p) => s + (work.nt[p] ?? 0) - heads.reduce((t, h) => t + val(p, h), 0), 0);
   const fixable = CATEGORIES.some((c) => { const list = inCat(c); return list.some(packOff) && catRem(list) === 0; });
+  // The category table leads: a category whose Heads add up to its Target has its packs matched to their
+  // targets straight away (also a split typed before this rule), so the table by pack shows no variance.
+  const tried = useRef('');
+  useEffect(() => {
+    if (!editable || !fixable) return;
+    const sig = JSON.stringify(work.dm);
+    if (tried.current === sig) return;
+    tried.current = sig;
+    balanceAll();
+  });
 
   /** A new total for a group of packs: spread over its packs (by their target), each pack keeps its split by Head and channel. */
   function setTotal(list: string[], n: number) {
