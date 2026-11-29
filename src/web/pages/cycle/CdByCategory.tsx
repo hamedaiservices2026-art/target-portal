@@ -85,6 +85,28 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
     }
   }
 
+  // The editable columns: a Head with several channels gives one per channel, else the Head itself.
+  const units = heads.flatMap((h) => (split(h) ? h.chans.map((c) => ({ h, c: c as string | null })) : [{ h, c: null as string | null }]));
+  const unitVal = (p: string, u: { h: CdHead; c: string | null }) => (u.c === null ? val(p, u.h) : (work.dm[u.h.id]?.[u.c]?.[p] ?? 0));
+  /** A new total for one channel of a row: the row's packs are rebalanced across every channel and Head (each pack keeps its New Target). */
+  function changeChan(list: string[], hId: string, c: string, n: number) {
+    setErr(null);
+    try {
+      const who = units.findIndex((u) => u.h.id === hId && u.c === c);
+      const next = rebalanceGroup(list.map((p) => work.nt[p] ?? 0), list.map((p) => units.map((u) => unitVal(p, u))), who, n);
+      const dm = structuredClone(work.dm);
+      list.forEach((p, i) => units.forEach((u, j) => {
+        const x = next[i]![j]!;
+        if (x === unitVal(p, u)) return;
+        if (u.c !== null) { ((dm[u.h.id] ??= {})[u.c] ??= {})[p] = x; return; }
+        for (const [ch, v] of Object.entries(spread(dm[u.h.id] ?? {}, u.h.chans, p, x))) ((dm[u.h.id] ??= {})[ch] ??= {})[p] = v;
+      }));
+      setWork({ ...work, dm });
+    } catch (e) {
+      setErr(e instanceof RebalanceError ? e.message : errText(e));
+    }
+  }
+
   /** A new total for a group of packs: spread over its packs (by their target), each pack keeps its split by Head and channel. */
   function setTotal(list: string[], n: number) {
     setErr(null);
@@ -166,7 +188,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
             ...(split(h) ? h.chans.flatMap((c) => {
               const cv = list.reduce((s, p) => s + (work.dm[h.id]?.[c]?.[p] ?? 0), 0);
               return [
-                <td key={`${h.id}-${c}`} class="num cd-chan">{fmtNum(cv)}</td>,
+                <td key={`${h.id}-${c}`} class="num cd-chan">{editable && units.length > 1 ? <NumCell value={cv} label={`${key} ${h.name} ${c}`} onChange={(n) => changeChan(list, h.id, c, n)} /> : fmtNum(cv)}</td>,
                 showB ? <BenchCells key={`b${h.id}-${c}`} v={cv} b={sumBench(bl.map((p) => chanBench!(p, h.id, c)))} /> : null,
               ];
             }) : []),
