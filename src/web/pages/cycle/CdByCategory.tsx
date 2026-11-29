@@ -27,11 +27,13 @@ function spread(cur: Record<string, Grid>, chans: string[], p: string, v: number
   return Object.fromEntries(chans.map((c) => [c, r[c] ?? 0]));
 }
 
-export function CdByCategory({ work, heads, cats, subOf, bench, company, editable, setWork, baseKey, uploaded }: {
+export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPacks = [], editable, setWork, baseKey, uploaded }: {
   baseKey: string; uploaded: Grid; work: CdWork; heads: CdHead[]; cats: Map<string, Category>; subOf: (p: string) => string;
   bench: (p: string, head: CdHead) => Bench;
   /** The whole company's sales of a pack (every route, also routes no longer in the hierarchy): the Target column's benchmark. */
   company?: (p: string) => Bench;
+  /** Every pack with sales: packs with no target this month still count in the sales columns. */
+  salesPacks?: string[];
   editable: boolean; setWork: (w: CdWork) => void;
 }) {
   useLang();
@@ -53,6 +55,13 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, editabl
   const [preUp, setPreUp] = useState<{ snap: Snap; packs: string[] } | null>(null);
   const packs = Object.keys(work.nt).filter((p) => (work.nt[p] ?? 0) > 0 || (base.nt[p] ?? 0) > 0);
   const inCat = (c: Category) => packs.filter((p) => (cats.get(p) ?? 'LRB-Others') === c);
+  // The sales columns: the row's packs plus the packs of the same group that sold but have no target now.
+  const extra = salesPacks.filter((p) => !packs.includes(p));
+  const withSales = (list: string[], key: string) => {
+    if (key === 'all') return [...list, ...extra];
+    const [c, sub] = key.split('/');
+    return [...list, ...extra.filter((p) => (cats.get(p) ?? 'LRB-Others') === c && (sub === undefined || subOf(p) === sub))];
+  };
   const val = (p: string, h: CdHead) => deptPack(work.dm, h.id, p);
 
   function change(list: string[], who: number, n: number) {
@@ -136,18 +145,19 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, editabl
 
   const row = (key: string, label: preact.ComponentChild, list: string[], cls: string, reset = false) => {
     const tgt = list.reduce((s, p) => s + (work.nt[p] ?? 0), 0);
+    const bl = withSales(list, key);
     return (
       <tr key={key} class={cls}>
         <td>{label}</td>
         <td class="num">{editable ? <NumCell value={tgt} label={`${key} ${tc('target')}`} onChange={(n) => setTotal(list, n)} /> : fmtNum(tgt)}</td>
-        {showB && <BenchCells v={tgt} b={company ? sumBench(list.map(company)) : sumBench(list.flatMap((p) => heads.map((h) => bench(p, h))))} team />}
+        {showB && <BenchCells v={tgt} b={company ? sumBench(bl.map(company)) : sumBench(bl.flatMap((p) => heads.map((h) => bench(p, h))))} team />}
         {heads.map((h, i) => {
           const v = list.reduce((s, p) => s + val(p, h), 0);
           return [
             <td key={h.id} class="num">
               {editable && heads.length > 1 ? <NumCell value={v} label={`${key} ${h.name}`} onChange={(n) => change(list, i, n)} /> : fmtNum(v)}
             </td>,
-            showB ? <BenchCells key={`b${h.id}`} v={v} b={sumBench(list.map((p) => bench(p, h)))} /> : null,
+            showB ? <BenchCells key={`b${h.id}`} v={v} b={sumBench(bl.map((p) => bench(p, h)))} /> : null,
           ];
         })}
         {editable && <td>{reset && <button type="button" class="btn link" data-testid={`cat-reset-${key}`} title={tc('catResetHelp')} disabled={!changed(list)} onClick={() => restore(list, base)}>{tc('catReset')}</button>}</td>}
@@ -180,7 +190,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, editabl
         <input type="checkbox" data-testid="cd-cat-bench" checked={showB} onChange={(e) => toggleB(e.currentTarget.checked)} />{' '}{tc('showBench')}
       </label>
       {showB && company && (() => {
-        const all = Object.keys(work.nt);
+        const all = [...packs, ...extra];
         const tot = sumBench(all.map(company));
         const mine = sumBench(all.flatMap((p) => heads.map((h) => bench(p, h))));
         const py = Math.round(tot.pago - mine.pago), yy = Math.round(tot.yago - mine.yago);

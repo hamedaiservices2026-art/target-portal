@@ -339,6 +339,7 @@ function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: L
   const ym = yagoOf(cycle.period);
   const idx = routeIndex(org);
   const byChan = useMemo(() => groupSales(bench.sales, (r) => { const i = idx.get(r); return i ? `${i.deptId}\u0000${i.channel}` : null; }), [bench.sales]);
+  const salesPacks = useMemo(() => [...new Set(Object.values(bench.sales).flatMap((rs) => Object.values(rs).flatMap((g) => Object.keys(g))))], [bench.sales]);
   const companyByMonth = useMemo(() => Object.fromEntries(Object.keys(bench.sales).map((m) => [m, companyMonth(bench.sales, m)])), [bench.sales]);
   if (!work.ntOk) return <p class="card muted">{tc('splitNeedsNt')}</p>;
   const months = cdMonths(work, l);
@@ -435,7 +436,7 @@ function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: L
           <label class="small"><input type="radio" name="cd-dist" checked={!byCat} onChange={() => setByCat(false)} data-testid="cd-dist-pack" /> {tc('cdDistPack')}</label>
         </div>
       )}
-      {hasSplit && byCat && <CdByCategory baseKey={`${cycle.ws}-${cycle.period}`} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} editable={edit} setWork={setWork} />}
+      {hasSplit && byCat && <CdByCategory baseKey={`${cycle.ws}-${cycle.period}`} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} editable={edit} setWork={setWork} />}
       <Section title={tc('deptTitle', { period: cycle.period })} right={
         <div class="toolbar">
           {edit && calcOn && prevOk && <button type="button" class="btn primary" data-testid="split-prev" onClick={() => split('prev')}>{tc('splitByPrev')}</button>}
@@ -499,17 +500,17 @@ function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: L
 
 export function cdDashboard(work: CdWork, l: Loaded) {
   const cats = catMap(l.org);
+  // Sales and AOP count every pack of the group, also packs with no target this month.
+  const all = [...new Set([...Object.keys(work.nt), ...Object.keys(l.bench.yagoSales), ...Object.keys(l.bench.pagoSales), ...Object.keys(l.bench.aopNow)])];
   const groups: { label: string; packs: string[] }[] = [
-    ...CATEGORIES.map((c) => ({ label: c, packs: Object.keys(work.nt).filter((p) => (cats.get(p) ?? 'LRB-Others') === c) })),
-    { label: 'Total LRB', packs: Object.keys(work.nt) },
+    ...CATEGORIES.map((c) => ({ label: c, packs: all.filter((p) => (cats.get(p) ?? 'LRB-Others') === c) })),
+    { label: 'Total LRB', packs: all },
   ];
   const sum = (g: Grid, list: string[]) => list.reduce((s, p) => s + (g[p] ?? 0), 0);
   return groups.map((g) => {
     const nt = sum(work.nt, g.packs);
-    return {
-      label: g.label, nt, yago: sum(l.bench.yagoSales, g.packs), pago: sum(l.bench.pagoSales, g.packs), aop: sum(l.bench.aopNow, g.packs),
-      vsYago: gap(nt, sum(l.bench.yagoSales, g.packs)), vsPago: gap(nt, sum(l.bench.pagoSales, g.packs)), vsAop: gap(nt, sum(l.bench.aopNow, g.packs)),
-    };
+    const yago = sum(l.bench.yagoSales, g.packs), pago = sum(l.bench.pagoSales, g.packs), aop = sum(l.bench.aopNow, g.packs);
+    return { label: g.label, nt, yago, pago, aop, vsYago: gap(nt, yago), vsPago: gap(nt, pago), vsAop: gap(nt, aop) };
   });
 }
 
