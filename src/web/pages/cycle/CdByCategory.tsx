@@ -10,7 +10,7 @@ import { largestRemainder } from '../../../shared/rounding';
 import type { CdWork } from '../../../shared/calc/cd';
 import { errText } from '../../components/AdminBits';
 import { fmtNum, useLang } from '../../i18n';
-import { balancePacks, deptPack, rescalePack, type Grid } from '../../cycle/compute';
+import { balancePacks, deptPack, keepCategoryTotals, rescalePack, type Grid } from '../../cycle/compute';
 import { tc } from '../../cycle/i18n';
 import { NumCell } from '../../cycle/ui';
 import { BenchCells, BenchHead, sumBench } from './DistributeExtras';
@@ -27,7 +27,9 @@ function spread(cur: Record<string, Grid>, chans: string[], p: string, v: number
   return Object.fromEntries(chans.map((c) => [c, r[c] ?? 0]));
 }
 
-export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPacks = [], chanBench, editable, setWork, saved, uploaded }: {
+export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPacks = [], chanBench, editable, setWork, saved, uploaded, salesSplit }: {
+  /** The split of some packs by the average sales of the months picked: how the packs of a row are spread. */
+  salesSplit?: (nt: Grid) => CdWork['dm'];
   /** The target as last saved (what Reset goes back to). */
   saved: CdWork; uploaded: Grid; work: CdWork; heads: CdHead[]; cats: Map<string, Category>; subOf: (p: string) => string;
   bench: (p: string, head: CdHead) => Bench;
@@ -85,10 +87,33 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
     }
     // Once the row's columns add up to its Target (Remaining 0): the packs are balanced so each keeps its target
     // (no variance in the table by pack) and every column keeps the total typed.
-    balancePacks(dm, list, cols, work.nt);
+    matchPacks(dm, list);
     setWork({ ...work, dm });
   }
 
+  /**
+   * A row whose Heads add up to its Target: its packs spread by the average sales of the months picked (the
+   * default split), each Head & channel keeping the row's total and each pack its target. The same numbers
+   * as "Split by average sales" (packs only), so pressing it again changes nothing.
+   */
+  function matchPacks(dm: CdWork['dm'], list: string[]) {
+    const want = cols.map(([d, c]) => list.reduce((s, p) => s + Math.max(0, Math.round(dm[d]?.[c]?.[p] ?? 0)), 0));
+    if (want.reduce((a, b) => a + b, 0) !== list.reduce((s, p) => s + Math.max(0, Math.round(work.nt[p] ?? 0)), 0)) return;
+    if (!salesSplit || !list.length) { balancePacks(dm, list, cols, work.nt); return; }
+    const put = (from: CdWork['dm'], packs: string[]) => {
+      for (const [d, c] of cols) for (const p of packs) { const v = from[d]?.[c]?.[p] ?? 0; if (v || dm[d]?.[c]?.[p] !== undefined) ((dm[d] ??= {})[c] ??= {})[p] = v; }
+    };
+    // The row: its packs by the average sales, each column keeping the row's total.
+    const seed = salesSplit(work.nt);
+    const row = structuredClone(seed);
+    if (!balancePacks(row, list, cols, work.nt, want)) return;
+    put(row, list);
+    // Then the whole category the way "Split by average sales" (packs only) does it, so that button changes nothing.
+    const catList = inCat(cats.get(list[0]!) ?? 'LRB-Others');
+    const next = structuredClone(seed);
+    keepCategoryTotals(next, dm, Object.fromEntries(catList.map((p) => [p, work.nt[p] ?? 0])), cols, (p) => cats.get(p) ?? 'LRB-Others', subOf);
+    put(next, catList);
+  }
   /** Every Head & channel cell column. */
   const cols: [string, string][] = heads.flatMap((h) => h.chans.map((c): [string, string] => [h.id, c]));
   const packOff = (p: string) => (work.nt[p] ?? 0) !== heads.reduce((t, h) => t + val(p, h), 0);
@@ -96,7 +121,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
   function balanceAll() {
     setErr(null);
     const dm = structuredClone(work.dm);
-    for (const c of CATEGORIES) { const list = inCat(c); if (list.some(packOff)) balancePacks(dm, list, cols, work.nt); }
+    for (const c of CATEGORIES) { const list = inCat(c); if (list.some(packOff)) matchPacks(dm, list); }
     setWork({ ...work, dm });
   }
   const catRem = (list: string[]) => list.reduce((s, p) => s + (work.nt[p] ?? 0) - heads.reduce((t, h) => t + val(p, h), 0), 0);

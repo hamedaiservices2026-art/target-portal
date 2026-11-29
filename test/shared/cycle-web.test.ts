@@ -260,3 +260,19 @@ describe('keepCategoryTotals', () => {
     expect(next['2'].MT.W).toBe(50);
   });
 });
+
+describe('keepCategoryTotals twice', () => {
+  it('gives the same numbers the second time (pressing the button again changes nothing)', () => {
+    const cols: [string, string][] = [['1', 'TT'], ['2', 'MT'], ['2', 'MT SSV']];
+    const seed = { '1': { TT: { A: 330, B: 120, C: 51 } }, '2': { MT: { A: 210, B: 95, C: 17 }, 'MT SSV': { A: 160, B: 85, C: 32 } } };
+    const old = { '1': { TT: { A: 400, B: 100, C: 50 } }, '2': { MT: { A: 200, B: 100, C: 0 }, 'MT SSV': { A: 100, B: 100, C: 50 } } };
+    const nt = { A: 700, B: 300, C: 100 };
+    const cat = () => 'CSD';
+    const sub = (p: string) => (p === 'C' ? 'PMIX' : 'SSNR');
+    const once = structuredClone(seed);
+    keepCategoryTotals(once, old, nt, cols, cat, sub);
+    const twice = structuredClone(seed);
+    keepCategoryTotals(twice, once, nt, cols, cat, sub);
+    expect(twice).toEqual(once);
+  });
+});

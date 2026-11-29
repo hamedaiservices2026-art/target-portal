@@ -259,7 +259,8 @@ function pagoChanSales(l: Loaded): Record<string, Grid> {
 
 /** Previous department targets uploaded for the months of the split: they lead the default split. */
 const hasPrev = (work: CdWork, l: Loaded) => prevTargetMonths(l.bench.deptChannel, cdMonths(work, l)).length > 0;
-const defaultHow = (work: CdWork, l: Loaded): How => (l.bench.upload?.mode === 'dept' ? 'uploaded' : hasPrev(work, l) ? 'prev' : 'sales');
+// The default split: by the average sales of the months picked (the CD can still choose the previous targets).
+const defaultHow = (_work: CdWork, l: Loaded): How => (l.bench.upload?.mode === 'dept' ? 'uploaded' : 'sales');
 
 function GmTab({ work, edit, l, setWork, onApproved }: { work: CdWork; edit: boolean; l: Loaded; setWork: (w: CdWork) => void; onApproved: () => void }) {
   useLang();
@@ -289,7 +290,7 @@ function GmTab({ work, edit, l, setWork, onApproved }: { work: CdWork; edit: boo
     for (const p of packs) if (p in work.splitNt && work.splitNt[p] !== work.nt[p]) rescalePack(dm, p, work.nt[p]!);
     const basis = { ...work.basis };
     if (fresh.length) {
-      const r = splitFor(work, l, Object.fromEntries(fresh.map((p) => [p, work.nt[p]!])), l.bench.upload?.mode === 'dept' ? 'uploaded' : hasPrev(work, l) ? 'prev' : 'sales');
+      const r = splitFor(work, l, Object.fromEntries(fresh.map((p) => [p, work.nt[p]!])), defaultHow(work, l));
       for (const [d, ch] of Object.entries(r.dm)) for (const [c, g] of Object.entries(ch)) Object.assign((dm[d] ??= {})[c] ??= {}, g);
       Object.assign(basis, r.basis);
     }
@@ -490,7 +491,7 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
     // New months: the split by sales is made again with them.
     const next = { ...work, avgMonths: m };
     if (!m.length) return setWork(next);
-    const r = splitFor(next, l, work.nt, hasPrev(next, l) ? 'prev' : 'sales');
+    const r = splitFor(next, l, work.nt, 'sales');
     keepCategoryTotals(r.dm, work.dm, work.nt, cols.flatMap((d) => d.chans.map((c): [string, string] => [d.id, c])), (p) => cats.get(p) ?? 'LRB-Others', subOf);
     setWork({ ...next, dm: r.dm, basis: r.basis, splitNt: { ...work.nt } });
   }
@@ -509,7 +510,7 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
           <label><input type="radio" name="cd-how" checked={!useCalc} disabled={!edit} data-testid="cd-how-uploaded"
             onChange={() => { setUseCalc(false); split('uploaded'); }} /> {tc('cdHowUploaded')}</label>
           <label><input type="radio" name="cd-how" checked={useCalc} disabled={!edit} data-testid="cd-how-calc"
-            onChange={() => { setUseCalc(true); split(prevOk ? 'prev' : 'sales'); }} /> {tc('cdHowCalc')}</label>
+            onChange={() => { setUseCalc(true); split('sales'); }} /> {tc('cdHowCalc')}</label>
           {!useCalc && <p class="small muted">{tc('cdUploadedHelp')}</p>}
         </div>
       )}
@@ -535,11 +536,11 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
           <button type="button" class="btn" data-testid="split-avg-cat" onClick={() => splitWhole('sales')}>{tc('splitAll')}</button>
         </div>
       )}
-      {hasSplit && byCat && <CdByCategory saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} setWork={setWork} />}
+      {hasSplit && byCat && <CdByCategory salesSplit={(nt) => splitFor(work, l, nt, 'sales').dm} saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} setWork={setWork} />}
       <Section title={tc('deptTitle', { period: cycle.period })} right={
         <div class="toolbar">
-          {edit && calcOn && prevOk && <button type="button" class="btn primary" data-testid="split-prev" onClick={() => split('prev')}>{tc('splitByPrev')}</button>}
-          {edit && calcOn && <button type="button" class={`btn${prevOk ? '' : ' primary'}`} data-testid="split-all" onClick={() => split('sales')}>{tc('splitAll')}</button>}
+          {edit && calcOn && prevOk && <button type="button" class={`btn${fromPrev ? ' primary' : ''}`} aria-pressed={fromPrev} data-testid="split-prev" onClick={() => split('prev')}>{tc('splitByPrev')}</button>}
+          {edit && calcOn && <button type="button" class={`btn${fromPrev || fromUpload ? '' : ' primary'}`} aria-pressed={!fromPrev && !fromUpload} data-testid="split-all" onClick={() => split('sales')}>{tc('splitAll')}</button>}
           {edit && uploadedSplit && !useCalc && <button type="button" class="btn" data-testid="split-uploaded" title={tc('backToUploadedHelp')} onClick={() => split('uploaded')}>{tc('backToUploaded')}</button>}
           <label class="small"><input type="checkbox" checked={hideZero} onChange={(e) => setHideZero(e.currentTarget.checked)} /> {tc('hideZero')}</label>
           <Tabs<View> value={view} onChange={setView} items={[{ id: 'cases', label: tc('viewSplit') }, { id: 'pago', label: tc('vsPagoSales') }, { id: 'yago', label: tc('vsYagoSales') }]} />
