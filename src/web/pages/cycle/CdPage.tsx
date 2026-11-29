@@ -232,7 +232,19 @@ function splitFor(work: CdWork, l: Loaded, nt: Grid, how: How) {
     period: l.cycle.period, nt, org: l.org, sales: l.bench.sales, avgMonths: cdMonths(work, l), deptChannel: l.bench.deptChannel,
     uploadedByChannel: how === 'uploaded' && l.bench.upload?.mode === 'dept' ? l.bench.upload.byChannel ?? null : null,
     byPrevTarget: how === 'prev',
+    chanSales: pagoChanSales(l),
   });
+}
+
+/** PAGO sales by Head and channel: the routes' sales plus the people assigned to a channel (MT SSV, MT Bulk). */
+function pagoChanSales(l: Loaded): Record<string, Grid> {
+  const pm = pagoOf(l.cycle.period);
+  const out = structuredClone(groupSales(l.bench.sales, salesChannelKey(l.org))[pm] ?? {});
+  for (const [k, g] of Object.entries(l.bench.attr[pm] ?? {})) {
+    const t = (out[k] ??= {});
+    for (const [p, n] of Object.entries(g)) t[p] = (t[p] ?? 0) + n;
+  }
+  return out;
 }
 
 /** Previous department targets uploaded for the months of the split: they lead the default split. */

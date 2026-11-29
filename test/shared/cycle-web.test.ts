@@ -124,6 +124,15 @@ describe('cycle compute', () => {
     expect(r.dm['2']).toMatchObject({ MT: { AquafinA_330: 12 }, 'MT SSV': { AquafinA_330: 38 } });
   });
 
+  it('a channel with no previous target in a category but with sales of it gets a share by the PAGO sales', () => {
+    const base = { period: '2026-10', nt: { AquafinA_330: 50 }, org, sales, avgMonths: ['2026-07', '2026-08', '2026-09'], deptChannel: { '2026-09': { MT: { AquafinA_330: 4 }, 'MT SSV': { CSD_CANS150: 3 } } } };
+    // Without channel sales: all Water to MT (MT SSV had no Water target).
+    expect(defaultDeptSplit(base).dm['2']).toMatchObject({ MT: { AquafinA_330: 50 } });
+    // MT SSV sold Water in PAGO (assigned people): the Water cases split by the channels' PAGO sales.
+    const r = defaultDeptSplit({ ...base, chanSales: { '2\u0000MT': { AquafinA_330: 30 }, '2\u0000MT SSV': { AquafinA_330: 20 } } });
+    expect(r.dm['2']).toMatchObject({ MT: { AquafinA_330: 30 }, 'MT SSV': { AquafinA_330: 20 } });
+  });
+
   it('share of mix rows per department with channel sub-rows', () => {
     const rows = somRows({ period: '2026-10', org, sales, avgMonths: ['2026-07', '2026-08', '2026-09'], cat: 'CSD' });
     expect(rows.map((r) => r.label)).toEqual(['TT', 'MT', 'MT', 'MT SSV']);

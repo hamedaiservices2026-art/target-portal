@@ -195,6 +195,12 @@ export function defaultDeptSplit(args: {
   period: Month; nt: Grid; org: Org; sales: RouteMonthData; avgMonths: Month[]; deptChannel: ChannelHist; uploadedByChannel?: Record<string, Grid> | null;
   /** Split by the average previous department & channel targets of the months (when uploaded), before the sales. */
   byPrevTarget?: boolean;
+  /**
+   * PAGO sales by Head and channel (key "deptId\u0000channel", with the people assigned to a channel).
+   * A channel with no previous target in a category but with sales of it (MT SSV, MT Bulk in Water)
+   * makes the Head's cases of that category split by these sales.
+   */
+  chanSales?: Record<string, Grid>;
 }): DeptSplitResult {
   const { period, nt, org, sales, avgMonths, deptChannel } = args;
   const prevMonths = args.byPrevTarget ? prevTargetMonths(deptChannel, avgMonths) : [];
@@ -226,6 +232,15 @@ export function defaultDeptSplit(args: {
   }
   const dm: DeptSplitResult['dm'] = Object.fromEntries(depts.map((d) => [d, {}]));
   const basis: Record<string, string> = {};
+  const cs = (d: string, c: string) => args.chanSales?.[`${d}\u0000${c}`];
+  /** The Head's channels split by their PAGO sales, when the history left out a channel that sells the category. */
+  const bySales = (d: string, chans: string[], pack: string, cat: Category, histCat: (c: string) => number): Record<string, number> | null => {
+    if (!args.chanSales || chans.length < 2 || chans[0] === NO_CHANNEL) return null;
+    if (!chans.some((c) => histCat(c) <= 0 && sumCat(cs(d, c), cats, cat) > 0)) return null;
+    const pw = Object.fromEntries(chans.map((c) => [c, cs(d, c)?.[pack] ?? 0]));
+    return Object.values(pw).some((v) => v > 0) ? pw : Object.fromEntries(chans.map((c) => [c, sumCat(cs(d, c), cats, cat)]));
+  };
+  const prevCat = (c: string, cat: Category) => (prevMonths.length ? prevMonths.reduce((s2, m) => s2 + sumCat(deptChannel[m]?.[c], cats, cat), 0) / prevMonths.length : 0);
   for (const [pack, target] of Object.entries(nt)) {
     const cat = cats.get(pack) ?? 'LRB-Others';
     const w = (f: (d: string) => number) => Object.fromEntries(depts.map((d) => [d, f(d)]));
@@ -238,7 +253,7 @@ export function defaultDeptSplit(args: {
         for (const d of depts) {
           const chans = chansOf(d);
           const amount = alloc[d] ?? 0;
-          const cw = Object.fromEntries(chans.map((c) => [c, prevChan(c, pack)]));
+          const cw = bySales(d, chans, pack, cat, (c) => prevCat(c, cat)) ?? Object.fromEntries(chans.map((c) => [c, prevChan(c, pack)]));
           const byChan = chans[0] === NO_CHANNEL ? { [NO_CHANNEL]: amount }
             : chans.some((c) => (cw[c] ?? 0) > 0) ? splitByWeights(amount, chans, cw) : { [chans[0]!]: amount };
           for (const [c, n] of Object.entries(byChan)) (dm[d]![c] ??= {})[pack] = n;
@@ -270,6 +285,8 @@ export function defaultDeptSplit(args: {
         alloc = splitByWeights(amount, chans, Object.fromEntries(chans.map((c) => [c, uploaded?.[c]?.[pack] ?? 0])));
       } else if (chans[0] === NO_CHANNEL) {
         alloc = { [NO_CHANNEL]: amount };
+      } else if (amount > 0 && bySales(d, chans, pack, cat, (c) => sumCat(pagoHist[c], cats, cat))) {
+        alloc = splitByWeights(amount, chans, bySales(d, chans, pack, cat, (c) => sumCat(pagoHist[c], cats, cat))!);
       } else {
         alloc = channelSplit({
           total: amount, channels: chans,
