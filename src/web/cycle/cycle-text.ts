@@ -897,6 +897,11 @@ export const CY = {
   shiftApply: ["Shift", "نقل"],
   shiftTooMany: ["Only {n} cases there", "يوجد {n} كرتونة فقط"],
   shiftHelp: ["Moves cases of one pack between departments or channels (TT Outer → TT DMM, MT SSV → MT Bulk…): the pack's New Target stays.", "ينقل كراتين عبوة بين الأقسام أو القنوات (TT Outer → TT DMM، MT SSV → MT Bulk…): يبقى الهدف الجديد للعبوة كما هو."],
+  splitAllTitle: ["Split the whole target again:", "إعادة توزيع الهدف بالكامل:"],
+  splitPacksTitle: ["Split the packs only (the category table stays):", "توزيع العبوات فقط (يبقى جدول الفئات كما هو):"],
+  splitNoPrev: ["No previous targets uploaded for the months ticked", "لا توجد أهداف سابقة مرفوعة للأشهر المحددة"],
+  splitNeedsBench: ["Tick \"Show average sales, YAGO and PAGO\" to use these.", "فعّل \"عرض متوسط المبيعات و YAGO و PAGO\" لاستخدام هذه الخيارات."],
+  shiftHelpTeam: ["Moves cases of one pack from one person to another: the pack's target stays.", "ينقل كراتين عبوة من شخص إلى آخر: يبقى هدف العبوة كما هو."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

@@ -15,10 +15,11 @@ import { fmtNum, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
 import { useAsync } from '../../cycle/load';
 import { fmtGap, gapClass, MonthPicker, NumCell } from '../../cycle/ui';
+import { balancePacks, keepCategoryTotals, type Grid } from '../../cycle/compute';
 
 type PackMeta = Record<string, { grp: string; sub: string | null }>;
-type Bench = { avg: number; pago: number; yago: number };
-type BenchRow = [string, string, number | null, number | null, number | null];
+type Bench = { avg: number; pago: number; yago: number; prev?: number };
+type BenchRow = [string, string, number | null, number | null, number | null, (number | null)?];
 /** A member's sales benchmark for a pack (or undefined when the benchmarks are off). */
 export type BenchFn = (pack: string, i: number) => Bench | undefined;
 
@@ -51,9 +52,9 @@ export function useBench(ws: Workspace | null, mid: string, nid: string) {
     if (!on || !data.data || !ws) return undefined;
     const idx = new Map<string, number>(ws.children.map((c, i) => [c.key, i]));
     const m = new Map<string, Bench>();
-    for (const [child, p, avg, pago, yago] of data.data) {
+    for (const [child, p, avg, pago, yago, prev] of data.data) {
       const i = idx.get(child);
-      if (i !== undefined) m.set(`${p}|${i}`, { avg: avg ?? 0, pago: pago ?? 0, yago: yago ?? 0 });
+      if (i !== undefined) m.set(`${p}|${i}`, { avg: avg ?? 0, pago: pago ?? 0, yago: yago ?? 0, prev: prev ?? 0 });
     }
     return (p, i) => m.get(`${p}|${i}`) ?? ZERO;
   }, [on, data.data, ws]);
@@ -119,6 +120,98 @@ export function BenchLine({ v, b }: { v: number; b: Bench }) {
   return <span class="cy-bench">{part(tc('avgSel'), b.avg)}{part('PAGO', b.pago)}{part('YAGO', b.yago)}</span>;
 }
 
+/** The team's cells as the CD's split shape (one "department" m, a "channel" per person): for balancePacks. */
+const memberCols = (n: number): [string, string][] => Array.from({ length: n }, (_x, i): [string, string] => ['m', String(i)]);
+function toMatrix(packs: string[], n: number, v: (p: string, i: number) => number): Record<string, Record<string, Grid>> {
+  const m: Record<string, Grid> = {};
+  for (let i = 0; i < n; i++) m[String(i)] = Object.fromEntries(packs.map((p) => [p, v(p, i)]));
+  return { m };
+}
+
+/**
+ * Split by average sales or by previous targets (the ticked months), as on the CD screen. Above the category
+ * table: everything is split again. Above the table by pack (keep): only the packs move, each person keeps
+ * their category (sub category) totals. Each pack adds up to its locked target.
+ */
+export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, keep }: {
+  ws: Workspace; codes: string[]; info: (p: string) => PackInfo; totals: Record<string, number>;
+  editable: boolean; onApply: (next: Record<string, string[]>) => void; bench?: BenchFn; keep?: boolean;
+}) {
+  useLang();
+  const { cat, sub } = usePackMeta(ws);
+  const people = ws.children;
+  if (!editable || people.length < 2) return null;
+  const packs = codes.filter((p) => (totals[p] ?? 0) > 0);
+  const hasPrev = !!bench && packs.some((p) => people.some((_c, i) => (bench(p, i)?.prev ?? 0) > 0));
+  function run(kind: 'avg' | 'prev') {
+    if (!bench) return;
+    const w = (p: string, i: number) => Math.max(0, bench(p, i)?.[kind] ?? 0);
+    // A pack nobody sold (or had a target in): the person's share of the pack's category, else their current cases.
+    const catW = (p: string, i: number) => packs.filter((x) => cat.get(x) === cat.get(p)).reduce((s, x) => s + w(x, i), 0);
+    const next: Record<string, Record<string, Grid>> = toMatrix(packs, people.length, () => 0);
+    for (const p of packs) {
+      const ws1 = people.map((_c, i) => w(p, i));
+      const ws2 = ws1.some((x) => x > 0) ? ws1 : people.map((_c, i) => catW(p, i));
+      const ws3 = ws2.some((x) => x > 0) ? ws2 : people.map((_c, i) => fin(info(p).nums[i]));
+      const ws4 = ws3.some((x) => x > 0) ? ws3 : people.map(() => 1);
+      const per = largestRemainder(ws4.map((v, i) => ({ key: String(i), value: v })), Math.round(totals[p] ?? 0));
+      people.forEach((_c, i) => { next.m![String(i)]![p] = per[String(i)] ?? 0; });
+    }
+    if (keep) {
+      const old = toMatrix(packs, people.length, (p, i) => fin(info(p).nums[i]));
+      keepCategoryTotals(next, old, Object.fromEntries(packs.map((p) => [p, totals[p] ?? 0])), memberCols(people.length), (p) => cat.get(p) ?? 'LRB-Others', sub);
+    }
+    onApply(Object.fromEntries(packs.map((p) => [p, people.map((_c, i) => fmtNum(next.m![String(i)]![p] ?? 0))])));
+  }
+  return (
+    <div class="toolbar cd-split-bar" data-testid={keep ? 'split-bar-packs' : 'split-bar-cat'}>
+      <b class="small">{tc(keep ? 'splitPacksTitle' : 'splitAllTitle')}</b>
+      <button type="button" class="btn" disabled={!bench || !hasPrev} title={hasPrev ? undefined : tc('splitNoPrev')} data-testid={keep ? 'split-prev-packs' : 'split-prev-cat'} onClick={() => run('prev')}>{tc('splitByPrev')}</button>
+      <button type="button" class="btn" disabled={!bench} data-testid={keep ? 'split-avg-packs' : 'split-avg-cat'} onClick={() => run('avg')}>{tc('splitAll')}</button>
+      {!bench && <span class="muted small">{tc('splitNeedsBench')}</span>}
+    </div>
+  );
+}
+
+/** Shift cases of one pack from one team member to another: the pack's total stays. */
+export function ShiftBar({ ws, codes, info, editable, onApply }: {
+  ws: Workspace; codes: string[]; info: (p: string) => PackInfo; editable: boolean; onApply: (next: Record<string, string[]>) => void;
+}) {
+  useLang();
+  const [sh, setSh] = useState<{ p: string; from: string; to: string; n: string }>({ p: '', from: '', to: '', n: '' });
+  const people = ws.children;
+  if (!editable || people.length < 2) return null;
+  const from = sh.from === '' ? -1 : Number(sh.from);
+  const to = sh.to === '' ? -1 : Number(sh.to);
+  const n = Math.round(Number(sh.n.replace(/,/g, '')));
+  const have = sh.p && from >= 0 ? fin(info(sh.p).nums[from]) : 0;
+  const ok = !!sh.p && from >= 0 && to >= 0 && from !== to && Number.isFinite(n) && n > 0 && n <= have;
+  const opt = (c: typeof people[number], i: number) => <option key={c.key} value={String(i)}>{c.label}{c.sub ? ` · ${c.sub}` : ''}{sh.p ? ` (${fmtNum(fin(info(sh.p).nums[i]))})` : ''}</option>;
+  return (
+    <div class="toolbar cd-pack-shift" data-testid="pack-shift">
+      <b class="small">{tc('shiftTitle')}</b>
+      <select value={sh.p} aria-label={tc('pack')} data-testid="shift-pack" onChange={(e) => setSh({ ...sh, p: e.currentTarget.value })}>
+        <option value="">{tc('pack')}…</option>
+        {codes.map((p) => <option key={p} value={p}>{p}</option>)}
+      </select>
+      <select value={sh.from} aria-label={tc('shiftFrom')} data-testid="shift-from" onChange={(e) => setSh({ ...sh, from: e.currentTarget.value })}>
+        <option value="">{tc('shiftFrom')}…</option>{people.map(opt)}
+      </select>
+      <span>→</span>
+      <select value={sh.to} aria-label={tc('shiftTo')} data-testid="shift-to" onChange={(e) => setSh({ ...sh, to: e.currentTarget.value })}>
+        <option value="">{tc('shiftTo')}…</option>{people.map(opt)}
+      </select>
+      <input type="text" inputMode="numeric" style={{ width: '7em' }} value={sh.n} placeholder={tc('shiftCases')} aria-label={tc('shiftCases')} data-testid="shift-n" onInput={(e) => setSh({ ...sh, n: e.currentTarget.value })} />
+      <button type="button" class="btn primary" data-testid="shift-apply" disabled={!ok} onClick={() => {
+        onApply({ [sh.p]: info(sh.p).nums.map((x, i) => fmtNum(i === from ? fin(x) - n : i === to ? fin(x) + n : fin(x))) });
+        setSh({ ...sh, n: '' });
+      }}>{tc('shiftApply')}</button>
+      {sh.p && from >= 0 && sh.n.trim() !== '' && n > have && <span class="small bad-text">{tc('shiftTooMany', { n: fmtNum(have) })}</span>}
+      <span class="muted small">{tc('shiftHelpTeam')}</span>
+    </div>
+  );
+}
+
 /**
  * Step 1 of the distribution: by category. Each category opens to its sub
  * categories; type a new total for one person and the packs of that row are
@@ -151,7 +244,12 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench }
     const tw = packs.map((p) => totals[p] ?? 0);
     const w = cur.some((x) => x > 0) ? cur : tw.some((x) => x > 0) ? tw : packs.map(() => 1);
     const per = largestRemainder(packs.map((p, i) => ({ key: p, value: w[i]! })), Math.max(0, Math.round(n)));
-    onApply(Object.fromEntries(packs.map((p) => [p, info(p).nums.map((x, i) => fmtNum(i === who ? per[p] ?? 0 : fin(x)))])));
+    const next = Object.fromEntries(packs.map((p) => [p, info(p).nums.map((x, i) => (i === who ? per[p] ?? 0 : fin(x)))]));
+    // Once the row adds up to its Target (Remaining 0): the packs are balanced so each pack keeps its target
+    // (no Remaining in the table by pack) and every person keeps the total typed.
+    const m = toMatrix(packs, people.length, (p, i) => next[p]![i]!);
+    if (balancePacks(m, packs, memberCols(people.length), totals)) for (const p of packs) next[p] = people.map((_c, i) => m.m![String(i)]![p] ?? 0);
+    onApply(Object.fromEntries(packs.map((p) => [p, next[p]!.map(fmtNum)])));
   }
 
   const row = (key: string, label: preact.ComponentChild, packs: string[], cls: string) => {

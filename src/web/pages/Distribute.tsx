@@ -19,7 +19,7 @@ import { statusText } from '../components/StatusBadge';
 import { StatusPill } from '../components/StatusPill';
 import { fmtDeadline, fmtPeriod } from '../format';
 import { fmtNum, t, tf, useLang, type TextKey } from '../i18n';
-import { BenchControls, ByCategory, SalesmanPanel, useBench } from './cycle/DistributeExtras';
+import { BenchControls, ByCategory, SalesmanPanel, ShiftBar, SplitBar, useBench } from './cycle/DistributeExtras';
 import { tc } from '../cycle/i18n';
 
 const GROUPS: PackGroup[] = ['CSD', 'Water', 'LRB-Others'];
@@ -222,10 +222,13 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       return { ...prev, [pack]: prev[pack]!.map((x, j) => (j === i ? fmtNum(n) : x)) };
     });
   }, []);
+  // Reset: back to the numbers as last saved (the server's).
   const onReset = useCallback((pack: string) => {
-    setRaw((prev) => ({ ...prev, [pack]: (starts[pack] ?? []).map(fmtNum) }));
+    if (!ws) return;
+    setRaw((prev) => ({ ...prev, [pack]: ws.children.map((c) => fmtNum(c.values[pack] ?? 0)) }));
     touched();
-  }, [starts]);
+  }, [ws]);
+  const apply = useCallback((next: Record<string, string[]>) => { setRaw((prev) => ({ ...prev, ...next })); touched(); }, []);
   const onToggle = useCallback((g: string) => {
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -494,10 +497,13 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       )}
 
       <BenchControls ws={ws} b={bench} />
+      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} />
       <ByCategory ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn}
-        onApply={(next) => { setRaw((prev) => ({ ...prev, ...next })); touched(); }} />
+        onApply={apply} />
       {ws.children.some((c) => c.key.startsWith('l:')) && <SalesmanPanel ws={ws} mid={mid} onChanged={() => void load()} />}
       <h2 class="cy-step-title"><span class="n">2</span> {tc('distByPack')}</h2>
+      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep />
+      <ShiftBar ws={ws} codes={codes.filter((p) => (totals[p] ?? 0) > 0)} info={info} editable={editable} onApply={apply} />
 
       <DistributionTable
         groups={groups} members={members} vis={vis} totals={totals} starts={starts} raw={raw} packIdx={packIdx}

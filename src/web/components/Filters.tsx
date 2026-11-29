@@ -84,9 +84,11 @@ function Box({ value, num, name, placeholder, onInput }: {
 }
 
 /** The `<tr>` of filters: Pack (text), target, each visible member and moved (numeric), status (select). */
-export function FilterRow({ f, vis, memberNames, labels, onChange, extra = 0 }: {
+export function FilterRow({ f, vis, memberNames, labels, onChange, extra = 0, remaining = false }: {
   /** Empty cells after the target and after each member (the sales benchmark columns). */
   extra?: number;
+  /** An empty cell for the Remaining column (after the members). */
+  remaining?: boolean;
   f: FilterState;
   vis: number[];
   memberNames: string[];
@@ -112,6 +114,7 @@ export function FilterRow({ f, vis, memberNames, labels, onChange, extra = 0 }: 
         </th>,
         ...Array.from({ length: extra }, (_x, k) => <th key={`e${i}-${k}`} />),
       ])}
+      {remaining && <th />}
       <th>
         <Box value={f.moved} num name={labels.label(labels.moved)} placeholder={labels.num} onInput={(moved) => set({ moved })} />
       </th>

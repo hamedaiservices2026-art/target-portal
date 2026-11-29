@@ -9,6 +9,7 @@ import { fmtNum, t, tf, type Lang, type TextKey } from '../i18n';
 import { FilterRow, type FilterLabels, type FilterState } from './Filters';
 import { StatusBadge } from './StatusBadge';
 import { BenchCells, BenchHead, sumBench, type BenchFn } from '../pages/cycle/DistributeExtras';
+import { tc } from '../cycle/i18n';
 
 /** A pack's live state, derived from its raw cell texts (cached per raw array). */
 export interface PackInfo {
@@ -111,6 +112,7 @@ class PackRow extends Component<RowProps> {
             bench ? <BenchCells key={`b${i}`} v={Number.isFinite(info.nums[i]) ? info.nums[i]! : 0} b={sumBench([bench(pack, i)])} /> : null,
           ];
         })}
+        {(() => { const rem = total - info.nums.reduce((a, n) => a + (Number.isFinite(n) ? n : 0), 0); return <td class={`cd-rem${rem ? ' bad' : ''}`} data-testid={`rem-${pack}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>; })()}
         <td>
           <span class={`moved${check.moved > check.cap ? ' bad' : ''}`} data-testid={`moved-${pack}`}>
             {ltr(`${fmtNum(check.moved)} / ${fmtNum(check.cap)}`)}
@@ -160,7 +162,7 @@ export function DistributionTable(props: {
 }) {
   const { groups, members, vis, totals, starts, raw, info, collapsed, editable, lang } = props;
   const nb = props.bench ? 3 : 0;
-  const cols = vis.length * (1 + nb) + nb + 5;
+  const cols = vis.length * (1 + nb) + nb + 6;
   const rows = [];
   for (const g of groups) {
     if (!g.shown.length) continue;
@@ -198,6 +200,7 @@ export function DistributionTable(props: {
             props.bench ? <BenchCells key={`b${i}`} v={now} b={sumBench(g.all.map((p) => props.bench!(p, i)))} /> : null,
           ];
         })}
+        {(() => { const rem = g.all.reduce((a, p) => a + (totals[p] ?? 0) - info(p).nums.reduce((b, n) => b + (Number.isFinite(n) ? n : 0), 0), 0); return <td class={`cd-rem${rem ? ' bad' : ''}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>; })()}
         <td />
         <td class="s">
           <span class={`status ${okN === g.all.length ? 'ok' : 'bad'}`}>{tparts('dsGroupOk', { n: ltr(`${okN} / ${g.all.length}`) })}</span>
@@ -229,13 +232,14 @@ export function DistributionTable(props: {
               <th scope="col" key={i} class="mem"><span class="who">{members[i]?.title}</span><span class="sub">{members[i]?.sub}</span></th>,
               props.bench ? <BenchHead key={`b${i}`} /> : null,
             ])}
+            <th scope="col" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>
             <th scope="col">{t('dsColMoved')}</th>
             <th class="s" scope="col">{t('dsColStatus')}</th>
             <th scope="col"><span class="visually-hidden">{t('dsColReset')}</span></th>
           </tr>
           <FilterRow
             f={props.filters} vis={vis} memberNames={members.map((m) => m.title)} labels={props.filterLabels}
-            onChange={props.onFilters} extra={nb}
+            onChange={props.onFilters} extra={nb} remaining
           />
         </thead>
         <tbody>
