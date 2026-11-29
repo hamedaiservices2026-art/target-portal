@@ -259,7 +259,11 @@ export async function setEmployeeIds(db: D1Database, actorId: number, body: Obj)
        WHERE d.workspace = 'ka' AND l.route_code IN (SELECT value FROM json_each(?))`, JSON.stringify(routes));
     for (const r of rows) if (r.u !== null && !set.has(r.u)) set.set(r.u, r.route_code);
   }
-  const stmts = [...set.entries()].map(([id, emp]) => db.prepare(`UPDATE users SET employee_id = ? WHERE id = ?`).bind(emp, id));
+  // One statement for every account (a sales file names hundreds of people: one UPDATE each went over D1's per-request limit).
+  const pairs = JSON.stringify([...set.entries()].map(([i, e]) => ({ i, e })));
+  const stmts = set.size ? [db.prepare(
+    `UPDATE users SET employee_id = (SELECT json_extract(value, '$.e') FROM json_each(?1) WHERE json_extract(value, '$.i') = users.id)
+     WHERE id IN (SELECT json_extract(value, '$.i') FROM json_each(?1))`).bind(pairs)] : [];
   stmts.push(auditStatement(db, actorId, 'users.employee_ids', {}, { matched: set.size }));
   await batch(db, stmts);
   return { matched: set.size, notFound: [...byName.keys()].filter((k) => !seen.has(k)).slice(0, 50) };
@@ -289,22 +293,29 @@ export async function usernamesFromIds(db: D1Database, actorId: number | null): 
   const users = await all<{ id: number; username: string; role: Role; employee_id: string | null }>(db,
     `SELECT id, username, role, employee_id FROM users WHERE deleted_at IS NULL`);
   const taken = new Map((await all<{ id: number; username: string }>(db, `SELECT id, username FROM users`)).map((u) => [u.username, u.id]));
-  const stmts: D1PreparedStatement[] = [];
+  const renames: { i: number; u: string; from: string }[] = [];
   const skipped: string[] = [];
   for (const u of users) {
     if (u.role === 'admin' || !u.employee_id) continue;
     const want = u.employee_id.trim().toLowerCase().replace(/\s+/g, '');
     if (!want || want === u.username) continue;
+    // A login freed by another rename in this same run is not reused (one statement checks each row as it goes).
     const owner = taken.get(want);
     if (owner !== undefined && owner !== u.id) { skipped.push(u.employee_id); continue; }
-    taken.delete(u.username);
     taken.set(want, u.id);
-    stmts.push(db.prepare(`UPDATE users SET username = ? WHERE id = ?`).bind(want, u.id));
-    if (actorId !== null) stmts.push(auditStatement(db, actorId, 'user.username', {}, { id: u.id, from: u.username, to: want }));
+    renames.push({ i: u.id, u: want, from: u.username });
+  }
+  // One statement for every account: one UPDATE each went over D1's per-request statement limit.
+  const stmts: D1PreparedStatement[] = [];
+  if (renames.length) {
+    stmts.push(db.prepare(
+      `UPDATE users SET username = (SELECT json_extract(value, '$.u') FROM json_each(?1) WHERE json_extract(value, '$.i') = users.id)
+       WHERE id IN (SELECT json_extract(value, '$.i') FROM json_each(?1))`).bind(JSON.stringify(renames.map(({ i, u }) => ({ i, u })))));
+    if (actorId !== null) stmts.push(auditStatement(db, actorId, 'user.username', {}, { renamed: renames.slice(0, 300).map(({ i, from, u }) => ({ id: i, from, to: u })), count: renames.length }));
   }
   stmts.push(db.prepare(`INSERT INTO settings(key, value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(IDS_AS_LOGIN));
   await batch(db, stmts);
-  return { changed: actorId === null ? stmts.length - 1 : (stmts.length - 1) / 2, skipped };
+  return { changed: renames.length, skipped };
 }
 
 /** Once after this change: the accounts that already have an ID sign in with it. */

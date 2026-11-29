@@ -426,4 +426,16 @@ describe('employee ID is the login', () => {
     await call('PUT', `/users/${adminId}/employee-id`, { employeeId: '1' });
     expect(await one(env.DB, `SELECT username FROM users WHERE id = ?`, adminId)).toEqual({ username: 'boss' });
   });
+
+  it('a sales file naming many people sets every ID and login in one request (no statement limit error)', async () => {
+    const ids: number[] = [];
+    for (let i = 0; i < 60; i++) ids.push(await addUser(`p${i}`, 'pw-password-1'));
+    const people = ids.map((_, i) => ({ name: `Name p${i}`, id: `5${String(i).padStart(4, '0')}` }));
+    const res = await call('POST', '/employee-ids', { people, kae: [] });
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body.matched).toBe(60);
+    expect(body.logins.changed).toBe(60);
+    expect(await one(env.DB, `SELECT username, employee_id FROM users WHERE id = ?`, ids[59])).toEqual({ username: '50059', employee_id: '50059' });
+  });
 });
