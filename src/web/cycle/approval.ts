@@ -170,8 +170,10 @@ function logoImages(inp: ApprovalInput): { images?: unknown[] } {
 }
 
 /** The packs and Total rows in the file's order (the CSD total named "Total CSD"). */
-function linesOf(inp: Pick<ApprovalInput, 'target' | 'layout' | 'catOf' | 'under'>): Line[] {
-  const packs = Object.keys(inp.target).filter((p) => (inp.target[p] ?? 0) !== 0 || inp.layout.some((r) => 'p' in r && r.p === p));
+function linesOf(inp: Pick<ApprovalInput, 'target' | 'layout' | 'catOf' | 'under'>, also: Grid[] = []): Line[] {
+  // Packs with a target, and packs with sales (YAGO, PAGO) even with no target this month: every case counts.
+  const sold = new Set(also.flatMap((g) => Object.entries(g).filter(([, n]) => Math.round(n) !== 0).map(([p]) => p)));
+  const packs = [...new Set([...Object.keys(inp.target), ...sold])].filter((p) => (inp.target[p] ?? 0) !== 0 || sold.has(p) || inp.layout.some((r) => 'p' in r && r.p === p));
   // The AOP file calls the CSD total "Total ABC"; the template calls it "Total CSD".
   // The CSD total of the file may be named after the sheet ("Total ABC", "Total TT DMM"): the template calls it "Total CSD".
   const csdSet = new Set(packs.filter((p) => inp.catOf(p) === 'CSD'));
@@ -259,7 +261,7 @@ function managerSheet(period: string, lines: Line[], heads: ApprovalInput['heads
  * same layout that the % divide by.
  */
 export function managerSheets(inp: Pick<ApprovalInput, 'period' | 'target' | 'layout' | 'catOf' | 'under' | 'heads'> & { yagoHeads: ApprovalInput['heads'] }): unknown[] {
-  const lines = linesOf(inp);
+  const lines = linesOf(inp, [...inp.heads, ...inp.yagoHeads].flatMap((h) => h.chans.map((c) => c.g)));
   const ym = `${Number(inp.period.slice(0, 4)) - 1}-${inp.period.slice(5)}`;
   const mon = (MONTHS[Number(inp.period.slice(5)) - 1] ?? '').slice(0, 3);
   const t = managerSheet(inp.period, lines, inp.heads, { vs: { sheet: 'YAGO Sales', title: 'vs YAGO' } });
@@ -270,7 +272,7 @@ export function managerSheets(inp: Pick<ApprovalInput, 'period' | 'target' | 'la
 
 /** The two sheets for write-excel-file. */
 export function approvalSheets(inp: ApprovalInput): unknown[] {
-  const lines = linesOf(inp);
+  const lines = linesOf(inp, [inp.yago, inp.pago, inp.plan]);
   const month = MONTHS[Number(inp.period.slice(5)) - 1] ?? inp.period;
 
   // ----- sheet 1: target vs YAGO, PAGO and PLAN -----

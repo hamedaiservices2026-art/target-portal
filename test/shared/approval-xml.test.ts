@@ -81,6 +81,19 @@ describe('CD workbook By Manager', () => {
   });
 });
 
+describe('CD workbook: packs with sales and no target', () => {
+  it('are listed on By Manager and YAGO Sales so the YAGO totals match the sales file', async () => {
+    const inp = {
+      period: '2026-12', layout: [], catOf: () => 'CSD', target: { CSD_CANS150: 10 },
+      heads: [{ name: 'MT', chans: [{ label: 'MT', g: { CSD_CANS150: 10 } }] }],
+      yagoHeads: [{ name: 'MT', chans: [{ label: 'MT', g: { CSD_CANS150: 8, CSD_PET2200: 5 } }] }],
+    };
+    const buf = await (write as unknown as (d: unknown, o: unknown) => { toBuffer: () => Promise<Buffer> })(managerSheets(inp as never), { features: [PRINT_FEATURE] }).toBuffer();
+    const files = unzipSync(new Uint8Array(buf));
+    expect(strFromU8(files['xl/sharedStrings.xml']!)).toContain('CSD_PET2200');
+  });
+});
+
 describe('CD workbook Mix and Summary', () => {
   it('writes a table per category with SOM, Head totals and the Grand Total, and the summary rows', async () => {
     const g = (v: number) => ({ CSD_CANS150: v, AquafinA_330: v / 2 });
