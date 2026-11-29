@@ -25,7 +25,9 @@ import {
 import { deptColumns, orderedDeptCols } from '../../cycle/deptOrder';
 import { tc } from '../../cycle/i18n';
 import { getCycle, getOrg, loadMonthData, loadRouteData, useAsync } from '../../cycle/load';
-import { packIndex, type FileRow, type RouteMonthData } from '../../cycle/parsers';
+import { packIndex, parseChannelGrid, type Check, type FileRow, type RouteMonthData } from '../../cycle/parsers';
+import { readSheet } from '../../excel';
+import * as T from '../../cycle/templates';
 import { packKey } from '../../../shared/calc/packs';
 import { CdByCategory } from './CdByCategory';
 import { approvalLines } from '../../cycle/approval';
@@ -379,6 +381,7 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
   const [view, setView] = useState<View>('cases');
   const [hideZero, setHideZero] = useState(true);
   const [byCat, setByCat] = useState(true);
+  const [upChecks, setUpChecks] = useState<Check[] | null>(null);
   const [sh, setSh] = useState<{ p: string; from: string; to: string; n: string }>({ p: '', from: '', to: '', n: '' });
   // A target sent already split by department: the CD may still choose to distribute it by sales.
   const [useCalc, setUseCalc] = useState(() => l.bench.upload?.mode !== 'dept' || (Object.keys(work.basis).length > 0 && !Object.values(work.basis).some((b) => b.startsWith('uploaded'))));
@@ -458,6 +461,32 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
     setWork({ ...work, dm });
     setSh({ ...sh, n: '' });
   }
+  /**
+   * The CD's own file of the target by pack and department (the New Target by department template): it
+   * becomes the split as it is, and each pack's New Target (so the category table) becomes the file's total.
+   */
+  async function uploadSplit(file: File) {
+    setUpChecks(null);
+    try {
+      const channels = org.depts.flatMap((d) => d.channels.map((c) => c.channel));
+      const groups = Object.fromEntries(org.depts.flatMap((d) => d.channels.map((c) => [c.channel, c.grp])));
+      const r = parseChannelGrid(await readSheet(file), channels, packIndex(org.packs.map((p) => p.code)), groups);
+      if (r.checks.some((c) => c.level === 'error')) { setUpChecks(r.checks); return; }
+      const dm: CdWork['dm'] = {};
+      const nt: Grid = Object.fromEntries(Object.keys(work.nt).map((p) => [p, 0]));
+      for (const d of org.depts) for (const c of d.channels) for (const [p, n] of Object.entries(r.byChannel[c.channel] ?? {})) {
+        const v = Math.max(0, Math.round(n));
+        ((dm[String(d.id)] ??= {})[c.channel] ??= {})[p] = v;
+        nt[p] = (nt[p] ?? 0) + v;
+      }
+      const basis = Object.fromEntries(Object.keys(nt).map((p) => [p, 'uploaded_cd']));
+      setWork({ ...work, dm, nt, splitNt: { ...nt }, basis });
+      const total = Object.values(nt).reduce((a, b) => a + b, 0);
+      setUpChecks([...r.checks, { level: 'info', text: tc('cdUploadDone', { n: Object.values(nt).filter((v) => v > 0).length, total: fmtNum(total) }) }]);
+    } catch (x) {
+      setUpChecks([{ level: 'error', text: errText(x) }]);
+    }
+  }
   /** Above the category table: the whole target split again (the category table changes too). */
   function splitWhole(how: How) {
     const r = splitFor(work, l, work.nt, how);
@@ -527,6 +556,15 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
           <b class="small">{tc('cdDistHow')}:</b>
           <label class="small"><input type="radio" name="cd-dist" checked={byCat} onChange={() => setByCat(true)} data-testid="cd-dist-cat" /> {tc('cdDistCat')}</label>
           <label class="small"><input type="radio" name="cd-dist" checked={!byCat} onChange={() => setByCat(false)} data-testid="cd-dist-pack" /> {tc('cdDistPack')}</label>
+        </div>
+      )}
+      {hasSplit && edit && (
+        <div class="toolbar cd-upload-split" data-testid="cd-upload-split">
+          <b class="small">{tc('cdUploadTitle')}</b>
+          <label class="btn">{tc('cdUploadPick')}<input type="file" accept=".xlsx" class="visually-hidden" data-testid="cd-upload-file" onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (f) void uploadSplit(f); }} /></label>
+          <button type="button" class="btn link" onClick={() => void T.newTargetByDept(org as never, cycle.period)}>{tc('downloadTemplate')}</button>
+          <span class="muted small">{tc('cdUploadHelp')}</span>
+          {upChecks && <div class="small" data-testid="cd-upload-checks" style={{ flexBasis: '100%' }}>{upChecks.map((c, i) => <div key={i} class={c.level === 'error' ? 'bad-text' : c.level === 'warning' ? 'warn-text' : 'ok-text'}>{c.text}</div>)}</div>}
         </div>
       )}
       {hasSplit && byCat && edit && calcOn && (

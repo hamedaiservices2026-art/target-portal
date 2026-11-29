@@ -161,6 +161,18 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await cell.press('Tab');
   await cd.getByTestId('cat-reset-CSD').click();
   await expect(cell).toHaveValue(/550/);
+  // The CD uploads their own split by pack and department: it becomes the split and the pack totals.
+  const aqua = await cd.getByLabel('AquafinA_330 Presell – TT').inputValue();
+  const { default: writeXlsxFile } = await import('write-excel-file/node');
+  const up = testInfo.outputPath('cd-split.xlsx');
+  await (await import('node:fs/promises')).mkdir(testInfo.outputPath(), { recursive: true });
+  await writeXlsxFile([[{ value: 'Pack' }, { value: 'Presell – TT' }], [{ value: 'CSD_CANS150' }, { value: 551 }], [{ value: 'AquafinA_330' }, { value: Number(aqua.replace(/,/g, '')) }]]).toFile(up);
+  await cd.getByTestId('cd-upload-file').setInputFiles(up);
+  await expect(cd.getByTestId('cd-upload-checks')).toContainText('Uploaded: 2 packs');
+  await expect(cell).toHaveValue(/551/);
+  await expect(cd.getByTestId('pack-rem-CSD_CANS150')).toHaveText('0');
+  await expect(csdTarget).toHaveValue(/551/);
+  await raise('550');
   // Avg sales / PAGO / YAGO columns can be hidden and shown again.
   const catTable = cd.getByTestId('cd-by-category');
   await expect(catTable.getByRole('columnheader', { name: 'PAGO' }).first()).toBeVisible();

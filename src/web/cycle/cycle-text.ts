@@ -902,6 +902,10 @@ export const CY = {
   splitNoPrev: ["No previous targets uploaded for the months ticked", "لا توجد أهداف سابقة مرفوعة للأشهر المحددة"],
   splitNeedsBench: ["Tick \"Show average sales, YAGO and PAGO\" to use these.", "فعّل \"عرض متوسط المبيعات و YAGO و PAGO\" لاستخدام هذه الخيارات."],
   shiftHelpTeam: ["Moves cases of one pack from one person to another: the pack's target stays.", "ينقل كراتين عبوة من شخص إلى آخر: يبقى هدف العبوة كما هو."],
+  cdUploadTitle: ["Upload the split by pack and department:", "رفع التوزيع حسب العبوة والقسم:"],
+  cdUploadPick: ["Choose Excel file", "اختر ملف Excel"],
+  cdUploadHelp: ["Your file (same layout as the template: a row per pack, a column per department channel) becomes the split as it is. Each pack's New Target and the category table take the file's totals. Press Save to keep it, or Reset to go back.", "ملفك (بنفس شكل النموذج: صف لكل عبوة وعمود لكل قناة قسم) يصبح التوزيع كما هو. يأخذ الهدف الجديد لكل عبوة وجدول الفئات إجماليات الملف. اضغط حفظ للاحتفاظ به أو إعادة للرجوع."],
+  cdUploadDone: ["Uploaded: {n} packs, {total} cases. The category table now shows the file's totals.", "تم الرفع: {n} عبوة، {total} كرتونة. يعرض جدول الفئات الآن إجماليات الملف."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],
