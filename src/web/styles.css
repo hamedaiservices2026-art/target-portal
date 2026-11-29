@@ -480,3 +480,7 @@ td.bench .gsub { display: block; font-size: 11px; }
 .tablewrap.cy-fit { display: inline-block; max-inline-size: 100%; }
 .tablewrap.cy-fit table { min-inline-size: 0; inline-size: auto; }
 .cy-repid { inline-size: 11ch; }
+
+/* CD by category: what is left to give per row. */
+.cd-rem { color: #00873c; }
+.cd-rem.bad { color: #c00000; }

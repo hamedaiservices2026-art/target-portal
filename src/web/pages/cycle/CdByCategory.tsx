@@ -1,10 +1,10 @@
 // The CD's "Distribute by category" (as on the Head of Department screen):
 // categories open to their sub categories, one column per Head with Avg
-// sales, PAGO and YAGO. Typing a Head's total for a row rebalances that row's
-// packs across the Heads (each pack keeps its New Target); inside a Head the
-// change is spread over its channels in proportion to their current cases.
+// sales, PAGO and YAGO. Typing a Head's (or a channel's) total for a row
+// changes only that cell (over the row's packs, by their current cases); the
+// Target stays and the Remaining column shows what is left to give.
 import { useState } from 'preact/hooks';
-import { CATEGORIES, RebalanceError, rebalanceGroup, type Category } from '../../../shared/calc';
+import { CATEGORIES, type Category } from '../../../shared/calc';
 import { subsOf } from '../../../shared/calc/packs';
 import { largestRemainder } from '../../../shared/rounding';
 import type { CdWork } from '../../../shared/calc/cd';
@@ -69,42 +69,25 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
   const split = (h: CdHead) => !!chanBench && h.chans.length > 1;
   const headBench = (p: string, h: CdHead) => (split(h) ? sumBench(h.chans.map((c) => chanBench!(p, h.id, c))) : bench(p, h));
 
-  function change(list: string[], who: number, n: number) {
+  /**
+   * A new total for one Head (or one of its channels) on a row: only that column changes, spread over the
+   * row's packs by their current cases. The Target stays as it is; the Remaining column shows what is left
+   * to give (Target - all Heads), for the CD to add where it is needed.
+   */
+  function setCol(list: string[], h: CdHead, c: string | null, n: number) {
     setErr(null);
-    try {
-      const next = rebalanceGroup(list.map((p) => work.nt[p] ?? 0), list.map((p) => heads.map((h) => val(p, h))), who, n);
-      const dm = structuredClone(work.dm);
-      list.forEach((p, i) => heads.forEach((h, j) => {
-        if (next[i]![j] === val(p, h)) return;
-        const s = spread(dm[h.id] ?? {}, h.chans, p, next[i]![j]!);
-        for (const [c, x] of Object.entries(s)) ((dm[h.id] ??= {})[c] ??= {})[p] = x;
-      }));
-      setWork({ ...work, dm });
-    } catch (e) {
-      setErr(e instanceof RebalanceError ? e.message : errText(e));
+    const cur = list.map((p) => (c === null ? val(p, h) : (work.dm[h.id]?.[c]?.[p] ?? 0)));
+    const any = cur.some((x) => x > 0);
+    const tw = list.map((p) => work.nt[p] ?? 0);
+    const anyT = tw.some((x) => x > 0);
+    const per = largestRemainder(list.map((p, i) => ({ key: p, value: any ? cur[i]! : anyT ? tw[i]! : 1 })), Math.max(0, Math.round(n)));
+    const dm = structuredClone(work.dm);
+    for (const p of list) {
+      const v = per[p] ?? 0;
+      if (c !== null) ((dm[h.id] ??= {})[c] ??= {})[p] = v;
+      else for (const [ch, x] of Object.entries(spread(dm[h.id] ?? {}, h.chans, p, v))) ((dm[h.id] ??= {})[ch] ??= {})[p] = x;
     }
-  }
-
-  // The editable columns: a Head with several channels gives one per channel, else the Head itself.
-  const units = heads.flatMap((h) => (split(h) ? h.chans.map((c) => ({ h, c: c as string | null })) : [{ h, c: null as string | null }]));
-  const unitVal = (p: string, u: { h: CdHead; c: string | null }) => (u.c === null ? val(p, u.h) : (work.dm[u.h.id]?.[u.c]?.[p] ?? 0));
-  /** A new total for one channel of a row: the row's packs are rebalanced across every channel and Head (each pack keeps its New Target). */
-  function changeChan(list: string[], hId: string, c: string, n: number) {
-    setErr(null);
-    try {
-      const who = units.findIndex((u) => u.h.id === hId && u.c === c);
-      const next = rebalanceGroup(list.map((p) => work.nt[p] ?? 0), list.map((p) => units.map((u) => unitVal(p, u))), who, n);
-      const dm = structuredClone(work.dm);
-      list.forEach((p, i) => units.forEach((u, j) => {
-        const x = next[i]![j]!;
-        if (x === unitVal(p, u)) return;
-        if (u.c !== null) { ((dm[u.h.id] ??= {})[u.c] ??= {})[p] = x; return; }
-        for (const [ch, v] of Object.entries(spread(dm[u.h.id] ?? {}, u.h.chans, p, x))) ((dm[u.h.id] ??= {})[ch] ??= {})[p] = v;
-      }));
-      setWork({ ...work, dm });
-    } catch (e) {
-      setErr(e instanceof RebalanceError ? e.message : errText(e));
-    }
+    setWork({ ...work, dm });
   }
 
   /** A new total for a group of packs: spread over its packs (by their target), each pack keeps its split by Head and channel. */
@@ -177,18 +160,19 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
       <tr key={key} class={cls}>
         <td>{label}</td>
         <td class="num">{editable ? <NumCell value={tgt} label={`${key} ${tc('target')}`} onChange={(n) => setTotal(list, n)} /> : fmtNum(tgt)}</td>
+        {(() => { const rem = tgt - list.reduce((s, p) => s + heads.reduce((t, h) => t + val(p, h), 0), 0); return <td class={`num cd-rem${rem ? ' bad' : ''}`} data-testid={`cat-rem-${key}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>; })()}
         {showB && <BenchCells v={tgt} b={company ? sumBench(bl.map(company)) : sumBench(bl.flatMap((p) => heads.map((h) => bench(p, h))))} team />}
-        {heads.map((h, i) => {
+        {heads.map((h) => {
           const v = list.reduce((s, p) => s + val(p, h), 0);
           return [
             <td key={h.id} class="num">
-              {editable && heads.length > 1 ? <NumCell value={v} label={`${key} ${h.name}`} onChange={(n) => change(list, i, n)} /> : fmtNum(v)}
+              {editable ? <NumCell value={v} label={`${key} ${h.name}`} onChange={(n) => setCol(list, h, null, n)} /> : fmtNum(v)}
             </td>,
             showB ? <BenchCells key={`b${h.id}`} v={v} b={sumBench(bl.map((p) => headBench(p, h)))} /> : null,
             ...(split(h) ? h.chans.flatMap((c) => {
               const cv = list.reduce((s, p) => s + (work.dm[h.id]?.[c]?.[p] ?? 0), 0);
               return [
-                <td key={`${h.id}-${c}`} class="num cd-chan">{editable && units.length > 1 ? <NumCell value={cv} label={`${key} ${h.name} ${c}`} onChange={(n) => changeChan(list, h.id, c, n)} /> : fmtNum(cv)}</td>,
+                <td key={`${h.id}-${c}`} class="num cd-chan">{editable ? <NumCell value={cv} label={`${key} ${h.name} ${c}`} onChange={(n) => setCol(list, h, c, n)} /> : fmtNum(cv)}</td>,
                 showB ? <BenchCells key={`b${h.id}-${c}`} v={cv} b={sumBench(bl.map((p) => chanBench!(p, h.id, c)))} /> : null,
               ];
             }) : []),
@@ -230,9 +214,10 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
         const py = Math.round(tot.pago - mine.pago), yy = Math.round(tot.yago - mine.yago);
         return (py > 0 || yy > 0) && <p class="muted small" data-testid="cd-cat-unassigned">{tc('cdUnassigned', { pago: fmtNum(Math.max(0, py)), yago: fmtNum(Math.max(0, yy)) })}</p>;
       })()}
+      {packs.some((p) => (work.nt[p] ?? 0) !== heads.reduce((t, h) => t + val(p, h), 0)) && <p class="banner warn small" data-testid="cd-rem-note">{tc('cdRemainingNote')}</p>}
       {err && <div class="alert" role="alert">{err}</div>}
       <div class="tablewrap"><table class="ad-table cy-table">
-        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th>{showB && <BenchHead team />}{heads.map((h) => [<th key={h.id} class="num"><bdi>{split(h) ? tc('totalOf', { name: h.name }) : h.name}</bdi></th>, showB ? <BenchHead key={`b${h.id}`} /> : null,
+        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>{showB && <BenchHead team />}{heads.map((h) => [<th key={h.id} class="num"><bdi>{split(h) ? tc('totalOf', { name: h.name }) : h.name}</bdi></th>, showB ? <BenchHead key={`b${h.id}`} /> : null,
           ...(split(h) ? h.chans.flatMap((c) => [<th key={`${h.id}-${c}`} class="num cd-chan"><bdi>{c}</bdi></th>, showB ? <BenchHead key={`b${h.id}-${c}`} /> : null]) : [])])}{editable && <th><span class="visually-hidden">{tc('catReset')}</span></th>}</tr></thead>
         <tbody>{CATEGORIES.flatMap((c) => {
           const list = inCat(c);
