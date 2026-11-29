@@ -10,6 +10,7 @@ import { approvalLines, orderPacks } from '../../shared/calc/packOrder';
 import { addMonths, pago as pagoOf, yago as yagoOf, type Month } from '../../shared/calc/periods';
 import { channelSplit, departmentSplit, splitByWeights } from '../../shared/calc/splits';
 import type { RouteMonthData } from './parsers';
+import { largestRemainder } from '../../shared/rounding';
 
 export type Org = OrgDto;
 export type ChannelHist = Record<Month, Record<string, Record<string, number>>>;
@@ -339,6 +340,50 @@ export function rescalePack(dm: Record<string, Record<string, Grid>>, pack: stri
   if (cells.length === 0) return;
   const out = splitByWeights(newTotal, cells.map((x) => x.key), Object.fromEntries(cells.map((x) => [x.key, x.v])));
   for (const x of cells) dm[x.d]![x.c]![pack] = out[x.key]!;
+}
+
+/**
+ * The packs of a row (category, sub category or all) balanced in place: each pack adds up to its target and
+ * each column (Head & channel) keeps its total over the packs, the cells in proportion to the cases they have
+ * (iterative proportional fitting, then whole cases). Only when the columns add up to the targets (Remaining
+ * 0); returns false (and changes nothing) otherwise.
+ */
+export function balancePacks(dm: Record<string, Record<string, Grid>>, packs: string[], cols: [string, string][], nt: Grid): boolean {
+  const rowT = packs.map((p) => Math.max(0, Math.round(nt[p] ?? 0)));
+  const colT = cols.map(([d, c]) => packs.reduce((s, p) => s + Math.max(0, Math.round(dm[d]?.[c]?.[p] ?? 0)), 0));
+  const T = rowT.reduce((a, b) => a + b, 0);
+  if (T !== colT.reduce((a, b) => a + b, 0) || !cols.length) return false;
+  if (packs.every((p, i) => cols.reduce((s, [d, c]) => s + Math.round(dm[d]?.[c]?.[p] ?? 0), 0) === rowT[i])) return true;
+  // The current cases, with a small share everywhere both a pack and a column have cases (so a fit always exists).
+  const m = packs.map((p, i) => cols.map(([d, c], j) => Math.max(0, dm[d]?.[c]?.[p] ?? 0) + (T ? (1e-3 * rowT[i]! * colT[j]!) / T : 0)));
+  for (let it = 0; it < 500; it++) {
+    let off = 0;
+    m.forEach((r, i) => { const s = r.reduce((a, b) => a + b, 0); if (s > 0) for (let j = 0; j < r.length; j++) r[j]! *= rowT[i]! / s; else r.fill(0); });
+    for (let j = 0; j < cols.length; j++) {
+      const s = m.reduce((a, r) => a + r[j]!, 0);
+      off += Math.abs(s - colT[j]!);
+      if (s > 0) for (const r of m) r[j]! *= colT[j]! / s;
+    }
+    if (off < 1e-6) break;
+  }
+  // Whole cases: each pack to its target, then units moved inside a pack from a column over its total to one under.
+  const out = m.map((r, i) => { const x = largestRemainder(r.map((v, j) => ({ key: String(j), value: Math.max(0, v) })), rowT[i]!); return r.map((_v, j) => x[String(j)] ?? 0); });
+  const gap = () => cols.map((_c, j) => out.reduce((a, r) => a + r[j]!, 0) - colT[j]!);
+  for (let guard = 0; guard < 100000; guard++) {
+    const g = gap();
+    const over = g.findIndex((x) => x > 0);
+    if (over < 0) break;
+    const under = g.findIndex((x) => x < 0);
+    // The pack with the most cases in the column over (the move is smallest relative to it).
+    let best = -1;
+    for (let i = 0; i < out.length; i++) if (out[i]![over]! > 0 && (best < 0 || m[i]![under]! - out[i]![under]! > m[best]![under]! - out[best]![under]!)) best = i;
+    if (best < 0) break;
+    const k = Math.min(g[over]!, -g[under]!, out[best]![over]!);
+    out[best]![over]! -= k;
+    out[best]![under]! += k;
+  }
+  packs.forEach((p, i) => cols.forEach(([d, c], j) => { const v = out[i]![j]!; if (v || dm[d]?.[c]?.[p] !== undefined) ((dm[d] ??= {})[c] ??= {})[p] = v; }));
+  return true;
 }
 
 // ---------- CD Tab 3: share of mix ----------

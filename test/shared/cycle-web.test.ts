@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, segmentChannel, withSalesPacks, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
+import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, segmentChannel, withSalesPacks, balancePacks, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
 import { packIndex, parseAop, parseChannelGrid, parseNewTargetByPack, parsePrevTargets, parseSales, sheetMonth } from '../../src/web/cycle/parsers';
 
 const idx = packIndex(['CSD_CANS150', 'CSD_PET2250', 'AquafinA_330', 'LIT_PET500']);
@@ -214,5 +214,33 @@ describe('packs with sales and no target', () => {
     expect(segmentChannel('Self Service')).toBe('MT SSV');
     expect(segmentChannel('Wholesale')).toBe('MT Bulk');
     expect(segmentChannel('Grocery')).toBeNull();
+  });
+});
+
+describe('balancePacks', () => {
+  const cols: [string, string][] = [['1', 'TT'], ['2', 'MT'], ['2', 'MT SSV']];
+  it('each pack adds up to its target and each column keeps its total', () => {
+    // Columns typed: TT 600, MT 300, MT SSV 100 = 1,000 = A 700 + B 300, but the packs are off.
+    const dm = { '1': { TT: { A: 500, B: 100 } }, '2': { MT: { A: 250, B: 50 }, 'MT SSV': { A: 90, B: 10 } } };
+    expect(balancePacks(dm, ['A', 'B'], cols, { A: 700, B: 300 })).toBe(true);
+    const row = (p: 'A' | 'B') => dm['1'].TT[p] + dm['2'].MT[p] + dm['2']['MT SSV'][p];
+    expect(row('A')).toBe(700);
+    expect(row('B')).toBe(300);
+    expect(dm['1'].TT.A + dm['1'].TT.B).toBe(600);
+    expect(dm['2'].MT.A + dm['2'].MT.B).toBe(300);
+    expect(dm['2']['MT SSV'].A + dm['2']['MT SSV'].B).toBe(100);
+    for (const g of [dm['1'].TT, dm['2'].MT, dm['2']['MT SSV']]) for (const v of Object.values(g)) expect(v).toBeGreaterThanOrEqual(0);
+  });
+  it('does nothing while the Remaining is not 0', () => {
+    const dm = { '1': { TT: { A: 500 } }, '2': { MT: { A: 100 }, 'MT SSV': { A: 0 } } };
+    expect(balancePacks(dm, ['A'], cols, { A: 700 })).toBe(false);
+    expect(dm['1'].TT.A).toBe(500);
+  });
+  it('a pack with no cases yet takes a share where the columns need it', () => {
+    const dm: Record<string, Record<string, Record<string, number>>> = { '1': { TT: { A: 400, B: 0 } }, '2': { MT: { A: 100 }, 'MT SSV': { A: 0 } } };
+    expect(balancePacks(dm, ['A', 'B'], cols, { A: 300, B: 200 })).toBe(true);
+    expect(dm['1']!.TT!.A! + dm['2']!.MT!.A! + (dm['2']!['MT SSV']!.A ?? 0)).toBe(300);
+    expect(dm['1']!.TT!.B! + (dm['2']!.MT!.B ?? 0) + (dm['2']!['MT SSV']!.B ?? 0)).toBe(200);
+    expect(dm['1']!.TT!.A! + dm['1']!.TT!.B!).toBe(400);
   });
 });

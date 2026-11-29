@@ -10,7 +10,7 @@ import { largestRemainder } from '../../../shared/rounding';
 import type { CdWork } from '../../../shared/calc/cd';
 import { errText } from '../../components/AdminBits';
 import { fmtNum, useLang } from '../../i18n';
-import { deptPack, rescalePack, type Grid } from '../../cycle/compute';
+import { balancePacks, deptPack, rescalePack, type Grid } from '../../cycle/compute';
 import { tc } from '../../cycle/i18n';
 import { NumCell } from '../../cycle/ui';
 import { BenchCells, BenchHead, sumBench } from './DistributeExtras';
@@ -87,8 +87,24 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
       if (c !== null) ((dm[h.id] ??= {})[c] ??= {})[p] = v;
       else for (const [ch, x] of Object.entries(spread(dm[h.id] ?? {}, h.chans, p, v))) ((dm[h.id] ??= {})[ch] ??= {})[p] = x;
     }
+    // Once the row's columns add up to its Target (Remaining 0): the packs are balanced so each keeps its target
+    // (no variance in the table by pack) and every column keeps the total typed.
+    balancePacks(dm, list, cols, work.nt);
     setWork({ ...work, dm });
   }
+
+  /** Every Head & channel cell column. */
+  const cols: [string, string][] = heads.flatMap((h) => h.chans.map((c): [string, string] => [h.id, c]));
+  const packOff = (p: string) => (work.nt[p] ?? 0) !== heads.reduce((t, h) => t + val(p, h), 0);
+  /** Each category whose Heads add up to its Target: its packs balanced to their targets (columns kept). */
+  function balanceAll() {
+    setErr(null);
+    const dm = structuredClone(work.dm);
+    for (const c of CATEGORIES) { const list = inCat(c); if (list.some(packOff)) balancePacks(dm, list, cols, work.nt); }
+    setWork({ ...work, dm });
+  }
+  const catRem = (list: string[]) => list.reduce((s, p) => s + (work.nt[p] ?? 0) - heads.reduce((t, h) => t + val(p, h), 0), 0);
+  const fixable = CATEGORIES.some((c) => { const list = inCat(c); return list.some(packOff) && catRem(list) === 0; });
 
   /** A new total for a group of packs: spread over its packs (by their target), each pack keeps its split by Head and channel. */
   function setTotal(list: string[], n: number) {
@@ -214,7 +230,8 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
         const py = Math.round(tot.pago - mine.pago), yy = Math.round(tot.yago - mine.yago);
         return (py > 0 || yy > 0) && <p class="muted small" data-testid="cd-cat-unassigned">{tc('cdUnassigned', { pago: fmtNum(Math.max(0, py)), yago: fmtNum(Math.max(0, yy)) })}</p>;
       })()}
-      {packs.some((p) => (work.nt[p] ?? 0) !== heads.reduce((t, h) => t + val(p, h), 0)) && <p class="banner warn small" data-testid="cd-rem-note">{tc('cdRemainingNote')}</p>}
+      {packs.some(packOff) && <p class="banner warn small" data-testid="cd-rem-note">{tc('cdRemainingNote')}
+        {editable && fixable && <>{' '}<button type="button" class="btn" data-testid="cd-balance-packs" title={tc('cdBalanceHelp')} onClick={balanceAll}>{tc('cdBalance')}</button></>}</p>}
       {err && <div class="alert" role="alert">{err}</div>}
       <div class="tablewrap"><table class="ad-table cy-table">
         <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>{showB && <BenchHead team />}{heads.map((h) => [<th key={h.id} class="num"><bdi>{split(h) ? tc('totalOf', { name: h.name }) : h.name}</bdi></th>, showB ? <BenchHead key={`b${h.id}`} /> : null,
