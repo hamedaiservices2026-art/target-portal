@@ -156,6 +156,7 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(cell).toHaveValue(/550/);
   // Saved, then changed: Reset on the category goes back to the saved numbers.
   await cd.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(cd.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
   await cell.fill('700');
   await cell.press('Tab');
   await cd.getByTestId('cat-reset-CSD').click();
