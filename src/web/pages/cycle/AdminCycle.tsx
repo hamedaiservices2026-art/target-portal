@@ -6,7 +6,7 @@ import { useLocation } from 'preact-iso';
 import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { CATEGORIES, packKey } from '../../../shared/calc/packs';
 import { PACK_GROUPS } from '../../../shared/imports';
-import { pago as pagoOf } from '../../../shared/calc/periods';
+import { pago as pagoOf, yago as yagoOf } from '../../../shared/calc/periods';
 import { CalcTab } from './AdminCalc';
 import { downloadApprovalFor } from './CdPage';
 import { PagoForecast, usePagoFc } from './PagoForecast';
@@ -26,7 +26,7 @@ import { ConfirmButton, errText, PageHead } from '../../components/AdminBits';
 import { readSheet, readSheets } from '../../excel';
 import { fmtDateTime } from '../../format';
 import { fmtNum, useLang } from '../../i18n';
-import { catMap, cdRows, defaultDeptSplit, NO_CHANNEL, prevTargetMonths, startNewTarget, subMap, sumCat, total, type Grid, type NtSource } from '../../cycle/compute';
+import { catMap, cdRows, defaultDeptSplit, NO_CHANNEL, prevTargetMonths, startNewTarget, subMap, sumCat, total, withSalesPacks, type Grid, type NtSource } from '../../cycle/compute';
 import { hasLayout } from '../../../shared/calc/packOrder';
 import { tc } from '../../cycle/i18n';
 import { clearRouteCache, getCycle, getOrg, loadMonthData, loadRouteData, useAsync } from '../../cycle/load';
@@ -309,7 +309,12 @@ function SendStep({ ws, period, l, onDone, missing }: { ws: Workspace; period: s
     try {
       // The PAGO forecast checked here goes with the cycle: the CD's approval uses the same closing.
       await api('PUT', `/api/admin/cycle/${ws}/${period}/settings`, { pagoFc: fc });
-      await api('POST', `/api/admin/cycle/${ws}/${period}/cd/send`, { nt: preview.nt });
+      // Packs sold in the PAGO or YAGO month with no target go with 0: every table lists them.
+      const pm = pagoOf(period), ym = yagoOf(period);
+      const sold = await loadRouteData(ws, 'sales', [pm, ym]).catch(() => null);
+      const known = catMap(org);
+      const nt = sold ? withSalesPacks(preview.nt, sold.data, [pm, ym], (p) => known.has(p)) : preview.nt;
+      await api('POST', `/api/admin/cycle/${ws}/${period}/cd/send`, { nt });
       setPreview(null);
       onDone();
     } catch (x) {

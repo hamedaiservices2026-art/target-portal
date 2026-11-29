@@ -134,7 +134,9 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench }
   const [open, setOpen] = useState<Set<string>>(new Set());
   const people = ws.children;
   if (people.length === 0) return null;
-  const inCat = (c: Category) => codes.filter((p) => (cat.get(p) ?? 'LRB-Others') === c && (totals[p] ?? 0) > 0);
+  // Packs with a target, and packs with no target but with sales (their sales count in the benchmarks).
+  const sold = (p: string) => !!bench && people.some((_c, i) => { const b = bench(p, i); return !!b && (b.avg !== 0 || b.pago !== 0 || b.yago !== 0); });
+  const inCat = (c: Category) => codes.filter((p) => (cat.get(p) ?? 'LRB-Others') === c && ((totals[p] ?? 0) > 0 || sold(p)));
 
   /**
    * A new total for one person on a row: only that person's cells change (spread over the row's packs by
@@ -142,6 +144,8 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench }
    * threshold (cap) checks of each pack still apply.
    */
   function change(packs: string[], who: number, n: number) {
+    // Only packs with a target take a share (a pack with no target stays 0).
+    if (packs.some((p) => (totals[p] ?? 0) > 0)) packs = packs.filter((p) => (totals[p] ?? 0) > 0);
     setErr(null);
     const cur = packs.map((p) => fin(info(p).nums[who]));
     const tw = packs.map((p) => totals[p] ?? 0);

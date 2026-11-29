@@ -35,6 +35,16 @@ export function companyMonth(sales: RouteMonthData, m: Month): Grid {
   return out;
 }
 
+/**
+ * Every pack sold in the months given (company sales) is kept in the target with 0 when it has no target,
+ * so the tables list it and no sales go missing. Only packs of the pack master (known) are added.
+ */
+export function withSalesPacks(nt: Grid, sales: RouteMonthData, months: Month[], known: (p: string) => boolean): Grid {
+  const out = { ...nt };
+  for (const m of months) for (const [p, n] of Object.entries(companyMonth(sales, m))) if (n && !(p in out) && known(p)) out[p] = 0;
+  return out;
+}
+
 export type RouteInfo = { deptId: number; nodeId: number; channel: string };
 
 /**
@@ -533,6 +543,9 @@ export function reconciliation(org: Org, dept: Record<string, Grid>, calc: DeptC
 
 /** Segment -> channel of the Head that has them (MT): Modern Trade (super, hyper) -> MT, Self Service -> MT SSV, Wholesale -> MT Bulk. */
 const SEGMENT_CHANNEL: [RegExp, string][] = [[/wholesale|bulk/i, 'MT Bulk'], [/self\s*-?\s*service|\bssv\b/i, 'MT SSV'], [/modern|super|hyper/i, 'MT']];
+
+/** The MT channel a customer segment counts in (MT, MT SSV or MT Bulk), or null for a segment of no MT channel. */
+export const segmentChannel = (segment: string): string | null => SEGMENT_CHANNEL.find(([re]) => re.test(segment))?.[1] ?? null;
 
 /**
  * The sales of the Head with the MT, MT SSV and MT Bulk channels split by the customer segment of each

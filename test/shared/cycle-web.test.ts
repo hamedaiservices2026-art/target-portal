@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
+import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, segmentChannel, withSalesPacks, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
 import { packIndex, parseAop, parseChannelGrid, parseNewTargetByPack, parsePrevTargets, parseSales, sheetMonth } from '../../src/web/cycle/parsers';
 
 const idx = packIndex(['CSD_CANS150', 'CSD_PET2250', 'AquafinA_330', 'LIT_PET500']);
@@ -199,5 +199,20 @@ describe('file layouts', () => {
     expect(hasLayout([{ p: 'A' }, { p: 'B' }, { t: 'Total LRB', of: ['A', 'B'] }])).toBe(false);
     expect(hasLayout([{ p: 'A' }, { t: 'Total CANS', of: ['A'] }, { p: 'B' }, { t: 'Total Water', of: ['B'] }])).toBe(true);
     expect(hasLayout(undefined)).toBe(false);
+  });
+});
+
+describe('packs with sales and no target', () => {
+  it('are kept at 0 (master packs only), targets stay', () => {
+    const sales = { '2026-11': { r1: { A: 5, B: 3, X: 1 } }, '2025-12': { r2: { C: 2, D: 0 } } };
+    const nt = withSalesPacks({ A: 10 }, sales, ['2026-11', '2025-12'], (p) => p !== 'X');
+    expect(nt).toEqual({ A: 10, B: 0, C: 0 });
+  });
+  it('segments map to the MT channels', () => {
+    expect(segmentChannel('Modern Trade')).toBe('MT');
+    expect(segmentChannel('Hyper Market')).toBe('MT');
+    expect(segmentChannel('Self Service')).toBe('MT SSV');
+    expect(segmentChannel('Wholesale')).toBe('MT Bulk');
+    expect(segmentChannel('Grocery')).toBeNull();
   });
 });

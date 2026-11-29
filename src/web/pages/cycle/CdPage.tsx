@@ -19,7 +19,7 @@ import { errText, PageHead } from '../../components/AdminBits';
 import { fmtNum, useLang } from '../../i18n';
 import { useSession } from '../../session';
 import {
-  catMap, companyMonth, salesChannelKey, subMap, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, segmentAdjust, sumCat,
+  catMap, companyMonth, salesChannelKey, subMap, withSalesPacks, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, segmentAdjust, sumCat,
   type CdRow, type ChannelHist, type Grid,
 } from '../../cycle/compute';
 import { deptColumns, orderedDeptCols } from '../../cycle/deptOrder';
@@ -91,52 +91,15 @@ async function loadAll(ws: Workspace, period: string): Promise<Loaded> {
   if (fcK !== 1 && sales.data[pm]) {
     sales.data = { ...sales.data, [pm]: Object.fromEntries(Object.entries(sales.data[pm]!).map(([r, g]) => [r, Object.fromEntries(Object.entries(g).map(([p, n]) => [p, n * fcK]))])) };
   }
-  // Sales attribution (Cycle setup): the assigned people's sales count in their channel on the by-department view.
+  // MT, MT SSV and MT Bulk sales by the sales file's customer segment (Modern Trade, Self Service, Wholesale).
   const attr: Record<string, Record<string, Grid>> = {};
   if (ws === 'ops') {
-    const chansOf = (d: number) => org.depts.find((x) => x.id === d)?.channels.map((c) => c.channel) ?? [];
-    const pidx0 = packIndex(org.packs.map((p) => p.code));
-    const chanKey = salesChannelKey(org);
-    // The sales file's customer segments split MT (Modern Trade), MT SSV (Self Service) and MT Bulk (Wholesale).
-    const segMonths = new Set<string>();
     for (const m of Object.keys(sales.data)) {
       const seg: Record<string, Record<string, Grid>> = {};
       for (const [r, x] of Object.entries(sales.extra[m] ?? {})) { const sg = (x as { seg?: Record<string, Grid> } | null)?.seg; if (sg) seg[r] = sg; }
       const adj = segmentAdjust(org, sales.data[m] ?? {}, seg, m === pm ? fcK : 1);
-      if (adj) { attr[m] = adj; segMonths.add(m); }
+      if (adj) attr[m] = adj;
     }
-    await Promise.all([pm, ym].filter((m) => !segMonths.has(m)).map(async (m) => {
-      const r = await api<{ list: { deptId: number; channel: string; src?: 'ops' | 'ka'; code?: string; v: Grid }[] }>('GET', `/api/data/ops/attr-sales?month=${m}`).catch(() => ({ list: [] }));
-      const k = m === pm ? fcK : 1;
-      const heads = new Map<number, Set<string>>();
-      for (const a of r.list) {
-        const ch = chansOf(a.deptId).find((c) => c.toLowerCase() === a.channel.trim().toLowerCase());
-        if (!ch) continue;
-        heads.set(a.deptId, (heads.get(a.deptId) ?? new Set()).add(ch));
-        const t = ((attr[m] ??= {})[`${a.deptId}\u0000${ch}`] ??= {});
-        for (const [p, n] of Object.entries(a.v)) { const code = pidx0.get(packKey(p)) ?? p; t[code] = (t[code] ?? 0) + n * k; }
-      }
-      // One Head with assigned channels (MT: MT SSV, MT Bulk): its total is the company's sales less the other
-      // Heads' (so every Operation route counts once, also routes not in the hierarchy), the assigned channels
-      // keep the assigned people's sales and its own channel (MT) is the rest.
-      if (heads.size !== 1) return;
-      const [hd, given] = [...heads][0]!;
-      const main = chansOf(hd).find((c) => !given.has(c));
-      if (!main) return;
-      const byKey = groupSales({ [m]: sales.data[m] ?? {} }, chanKey)[m] ?? {};
-      const company = companyMonth(sales.data, m);
-      const mine = (key: string) => key.startsWith(`${hd}\u0000`);
-      const want: Grid = { ...company };
-      for (const [key, g] of Object.entries(byKey)) if (!mine(key)) for (const [p, n] of Object.entries(g)) want[p] = (want[p] ?? 0) - n;
-      for (const c of given) for (const [p, n] of Object.entries(attr[m]?.[`${hd}\u0000${c}`] ?? {})) want[p] = (want[p] ?? 0) - n;
-      // The Head's route sales are replaced: out of every key of the Head, the rest into its own channel.
-      for (const [key, g] of Object.entries(byKey)) if (mine(key)) {
-        const t = ((attr[m] ??= {})[key] ??= {});
-        for (const [p, n] of Object.entries(g)) t[p] = (t[p] ?? 0) - n;
-      }
-      const t = ((attr[m] ??= {})[`${hd}\u0000${main}`] ??= {});
-      for (const [p, n] of Object.entries(want)) t[p] = (t[p] ?? 0) + n;
-    }));
   }
   return {
     cycle, org,
@@ -161,6 +124,22 @@ function fileOrderRows(layout: FileRow[], packs: string[], cats: Map<string, Cat
     // The AOP file names the CSD total after its sheet ("Total ABC"): it is the CSD total.
     : [{ kind: 'sub', label: /^total\s+abc$/i.test(x.label.trim()) ? 'Total CSD' : x.label.trim(), packs: [...new Set(x.of)], level: 2 }]));
   return { rows, file: true };
+}
+
+/**
+ * Packs sold in the PAGO or YAGO month with no target are listed with 0 (also in a target sent before
+ * this rule): every table shows them and their sales. A split already made keeps them at 0 too.
+ */
+function withSold(cd: CdWork | null, l: Loaded): CdWork | null {
+  if (!cd) return cd;
+  const p = l.cycle.period;
+  const ms = [pagoOf(p), yagoOf(p)];
+  const cats = catMap(l.org);
+  const nt = withSalesPacks(cd.nt, l.bench.sales, ms, (x) => cats.has(x));
+  const added = Object.keys(nt).filter((x) => !(x in cd.nt));
+  if (!added.length) return cd;
+  const split = Object.keys(cd.splitNt).length > 0;
+  return { ...cd, nt, splitNt: split ? { ...cd.splitNt, ...Object.fromEntries(added.map((x) => [x, 0])) } : cd.splitNt };
 }
 
 /** The months the CD's split averages: the CD's own pick, else the cycle's. */
@@ -760,7 +739,7 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
     if (!l || dirty) return;
     // A shift between departments: the New Target per pack stays approved, the CD works on the split by department.
     const shifting = !!l.cycle.shift && l.cycle.cdStatus === 'with_cd';
-    setWorkState(shifting && l.cycle.cd ? { ...l.cycle.cd, ntOk: true } : l.cycle.cd);
+    setWorkState(withSold(shifting && l.cycle.cd ? { ...l.cycle.cd, ntOk: true } : l.cycle.cd, l));
     setVersion(l.cycle.version);
     if (shifting) setTab('dept');
   }, [l]);

@@ -288,8 +288,10 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
     if (filters.status === 'bad' && inf.check.ok) return false;
     return true;
   };
+  // A pack with no target but with sales (avg, PAGO or YAGO) stays listed: its sales are checked too.
+  const sold = (p: string) => !!bench.fn && ws.children.some((_c, i) => { const b = bench.fn!(p, i); return !!b && (b.avg !== 0 || b.pago !== 0 || b.yago !== 0); });
   const groups: TableGroup[] = GROUPS.filter((g) => tab === 'all' || g === tab).map((grp) => {
-    const all = (ordered.get(grp) ?? []).filter((p) => !(hideZero && (totals[p] ?? 0) === 0));
+    const all = (ordered.get(grp) ?? []).filter((p) => !(hideZero && (totals[p] ?? 0) === 0 && !sold(p)));
     return { grp, all, shown: all.filter(passes) };
   });
 

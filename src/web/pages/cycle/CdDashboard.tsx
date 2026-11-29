@@ -11,7 +11,7 @@ import type { OrgDto } from '../../../worker/services/cycleData';
 import { api } from '../../api';
 import { downloadCsv, MonthPicker, Section, Tabs } from '../../cycle/ui';
 import { fmtNum, useLang } from '../../i18n';
-import { catMap, NO_CHANNEL, routeIndex, type Grid } from '../../cycle/compute';
+import { catMap, NO_CHANNEL, routeIndex, segmentAdjust, type Grid } from '../../cycle/compute';
 import { tc } from '../../cycle/i18n';
 import { loadMonthData, loadRouteData, useAsync } from '../../cycle/load';
 
@@ -108,7 +108,7 @@ export function CdDashboard({ ws, cycle, org }: { ws: Workspace; cycle: CycleDto
   const [months, setMonths] = useState<string[]>(() => [addMonths(period, -3), addMonths(period, -2), addMonths(period, -1)]);
   const avail = useAsync(() => api<{ months: string[] }>('GET', `/api/data/${ws}/sales-months`), [ws]);
   const calc = useAsync(() => api<Record<string, Record<string, Grid>>>('GET', `/api/cycle/${ws}/${period}/calc`), [ws, period]);
-  const sales = useAsync(months.length ? () => loadRouteData(ws, 'sales', months).then((r) => r.data) : null, [ws, months.join(',')]);
+  const sales = useAsync(months.length ? () => loadRouteData(ws, 'sales', months) : null, [ws, months.join(',')]);
   const aopDept = useAsync(() => loadMonthData<Record<string, Grid> | { byChannel: Record<string, Grid> }>(ws, 'aop_dept'), [ws]);
   const aopPack = useAsync(() => loadMonthData<Record<string, { cases: number }>>(ws, 'aop'), [ws]);
 
@@ -127,9 +127,9 @@ export function CdDashboard({ ws, cycle, org }: { ws: Workspace; cycle: CycleDto
     for (const routes of Object.values(calc.data ?? {})) for (const [r, g] of Object.entries(routes)) routeT.set(r, (routeT.get(r) ?? 0) + sum(g));
     const hasRoutes = routeT.size > 0;
     // Average sales of the months ticked, per route.
-    const ms = months.filter((m) => sales.data?.[m]);
+    const ms = months.filter((m) => sales.data?.data[m]);
     const routeS = new Map<string, number>();
-    for (const m of ms) for (const [r, g] of Object.entries(sales.data?.[m] ?? {})) routeS.set(r, (routeS.get(r) ?? 0) + sum(g) / ms.length);
+    for (const m of ms) for (const [r, g] of Object.entries(sales.data?.data[m] ?? {})) routeS.set(r, (routeS.get(r) ?? 0) + sum(g) / ms.length);
     const noSales = ms.length === 0;
     // AOP: by channel (AOP by pack and department), else the company total by pack.
     const ad = aopDept.data?.[period];
@@ -176,6 +176,32 @@ export function CdDashboard({ ws, cycle, org }: { ws: Workspace; cycle: CycleDto
         add(dep, `${d}|${c}`, c === NO_CHANNEL ? dn : c, dn, sum(g), 0);
         add(head, d, dn, '', sum(g), 0);
       }
+    }
+    // The Head with MT, MT SSV and MT Bulk: its sales by channel follow the sales file's customer segment
+    // (Modern Trade -> MT, Self Service -> MT SSV, Wholesale -> MT Bulk), its targets by channel the CD's split.
+    if (ws === 'ops' && sales.data && ms.length) {
+      const segHeads = new Set<string>();
+      for (const m of ms) {
+        const seg: Record<string, Record<string, Grid>> = {};
+        for (const [r, x] of Object.entries(sales.data.extra[m] ?? {})) { const sg = (x as { seg?: Record<string, Grid> } | null)?.seg; if (sg) seg[r] = sg; }
+        const adj = segmentAdjust(org, sales.data.data[m] ?? {}, seg);
+        if (!adj) continue;
+        for (const [k, g] of Object.entries(adj)) {
+          const [d, c] = k.split('\u0000') as [string, string];
+          segHeads.add(d);
+          const dn = deptName.get(Number(d)) ?? d;
+          add(dep, `${d}|${c}`, c === NO_CHANNEL ? dn : c, dn, 0, sum(g) / ms.length);
+          add(head, d, dn, '', 0, sum(g) / ms.length);
+        }
+      }
+      if (hasRoutes && cycle.cd) for (const d of segHeads) {
+        const chans = cycle.cd.dm[d];
+        if (!chans) continue;
+        for (const r of dep.values()) if (r.key.startsWith(`${d}|`)) r.target = 0;
+        const dn = deptName.get(Number(d)) ?? d;
+        for (const [c, g] of Object.entries(chans)) add(dep, `${d}|${c}`, c === NO_CHANNEL ? dn : c, dn, sum(g), 0);
+      }
+      for (const [k, r] of [...dep]) if (!r.target && !r.sales) dep.delete(k);
     }
     if (aopCh) {
       for (const r of dep.values()) { const c = r.key.split('|')[1]!; r.aop = sum(aopCh[c]); }
