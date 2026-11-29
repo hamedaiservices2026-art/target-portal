@@ -101,14 +101,13 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
   }
   const catRem = (list: string[]) => list.reduce((s, p) => s + (work.nt[p] ?? 0) - heads.reduce((t, h) => t + val(p, h), 0), 0);
   const fixable = CATEGORIES.some((c) => { const list = inCat(c); return list.some(packOff) && catRem(list) === 0; });
-  // The category table leads: a category whose Heads add up to its Target has its packs matched to their
-  // targets straight away (also a split typed before this rule), so the table by pack shows no variance.
+  // On opening: a category whose Heads add up to its Target has its packs matched to their targets (a split
+  // typed before this rule), so the table by pack shows no variance. Later edits in the table by pack stay as typed.
   const tried = useRef('');
   useEffect(() => {
     if (!editable || !fixable) return;
-    const sig = JSON.stringify(work.dm);
-    if (tried.current === sig) return;
-    tried.current = sig;
+    if (tried.current) return;
+    tried.current = 'done';
     balanceAll();
   });
 

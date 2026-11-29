@@ -109,12 +109,29 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(cd.getByTestId('month-picker')).toBeVisible();
   // No Key Account button on the CD screen.
   await expect(cd.getByRole('button', { name: 'Key Accounts' })).toHaveCount(0);
-  // The CD raises a cell freely: the pack's New Target follows, and the split can still be submitted.
+  // The CD changes a cell: only the cell changes, the pack's New Target stays and the Remaining shows the gap
+  // (no submit until it is 0); the CSD target typed in the category table closes it.
   const cell = cd.getByLabel('CSD_CANS150 Presell – TT');
+  const csdTarget = cd.getByTestId('cd-by-category').getByLabel('CSD Target', { exact: true });
+  const raise = async (n: string) => {
+    await cell.fill(n);
+    await cell.press('Tab');
+    await csdTarget.fill(n);
+    await csdTarget.press('Tab');
+  };
   await cell.fill('500');
   await cell.press('Tab');
+  await expect(cd.getByTestId('pack-rem-CSD_CANS150')).toHaveText('-470');
+  await expect(cd.getByTestId('submit-reason')).toContainText("don't add up");
+  await csdTarget.fill('500');
+  await csdTarget.press('Tab');
+  await expect(cd.getByTestId('pack-rem-CSD_CANS150')).toHaveText('0');
+  await expect(cell).toHaveValue(/^500$/);
   await expect(cd.getByTestId('submit-reason')).toHaveCount(0);
   await expect(cd.getByTestId('split-formula')).toContainText('Formula:');
+  // Shift cases of a pack between departments: the total stays (one channel here: nothing to shift to).
+  await expect(cd.getByTestId('cd-pack-shift')).toBeVisible();
+  await expect(cd.getByTestId('shift-apply')).toBeDisabled();
   // Uplift: +10% on every category (500 + 10 cases -> 561, kept per pack).
   await cd.getByTestId('uplift-pct').fill('10');
   await cd.getByTestId('uplift-apply').click();
@@ -128,14 +145,12 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   // The Total row of all categories.
   await expect(cd.getByTestId('cd-by-category').locator('tr.cd-cat-total')).toContainText('Total');
   // Reset all categories: every pack back to the uploaded target.
-  await cell.fill('500');
-  await cell.press('Tab');
+  await raise('500');
   await expect(cd.getByTestId('reset-all-cat')).toBeEnabled();
   await cd.getByTestId('reset-all-cat').click();
   await expect(cell).toHaveValue(/^30$/);
   await expect(cd.getByTestId('reset-all-cat')).toBeDisabled();
-  await cell.fill('500');
-  await cell.press('Tab');
+  await raise('500');
   await cd.getByTestId('uplift-pct').fill('10');
   await cd.getByTestId('uplift-apply').click();
   await expect(cell).toHaveValue(/550/);

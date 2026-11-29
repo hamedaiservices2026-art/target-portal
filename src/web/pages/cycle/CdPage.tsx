@@ -378,6 +378,7 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
   const [view, setView] = useState<View>('cases');
   const [hideZero, setHideZero] = useState(true);
   const [byCat, setByCat] = useState(true);
+  const [sh, setSh] = useState<{ p: string; from: string; to: string; n: string }>({ p: '', from: '', to: '', n: '' });
   // A target sent already split by department: the CD may still choose to distribute it by sales.
   const [useCalc, setUseCalc] = useState(() => l.bench.upload?.mode !== 'dept' || (Object.keys(work.basis).length > 0 && !Object.values(work.basis).some((b) => b.startsWith('uploaded'))));
   const { org, bench, cycle } = l;
@@ -432,13 +433,29 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
   };
   const deptBench = (d: { id: string; chans: string[] }, list: string[]) => d.chans.reduce((s, c) => s + bench2(d.id, c, list), 0);
 
-  /** The CD changes any cell freely: the pack's New Target becomes the sum of its cells (no limit, no check). */
+  /**
+   * The CD changes any cell freely: only that cell changes. The pack's New Target (and the category table's
+   * totals) stay; the Remaining column shows what is left to give (New Target - all cells).
+   */
   function setCell(d: string, c: string, p: string, n: number) {
     const dm = structuredClone(work.dm);
-    ((dm[d] ??= {})[c] ??= {})[p] = n;
-    let sum = 0;
-    for (const ch of Object.values(dm)) for (const g of Object.values(ch)) sum += g[p] ?? 0;
-    setWork({ ...work, dm, nt: { ...work.nt, [p]: sum }, splitNt: { ...work.splitNt, [p]: sum } });
+    ((dm[d] ??= {})[c] ??= {})[p] = Math.max(0, Math.round(n));
+    setWork({ ...work, dm });
+  }
+  // Shift cases of a pack from one department & channel to another: the pack's total stays.
+  const cellKeys = flat.flatMap((x) => (x.kind === 'cell' ? [{ id: `${x.d.id}|${x.c}`, d: x.d.id, c: x.c, label: x.c === NO_CHANNEL ? x.d.name : x.d.chans.length > 1 ? `${x.d.name} › ${x.c}` : x.c }] : []));
+  const shFrom = cellKeys.find((k) => k.id === sh.from);
+  const shTo = cellKeys.find((k) => k.id === sh.to);
+  const shN = Math.round(Number(sh.n.replace(/,/g, '')));
+  const shHave = shFrom && sh.p ? work.dm[shFrom.d]?.[shFrom.c]?.[sh.p] ?? 0 : 0;
+  const shOk = !!sh.p && !!shFrom && !!shTo && shFrom.id !== shTo.id && Number.isFinite(shN) && shN > 0 && shN <= shHave;
+  function shift() {
+    if (!shOk) return;
+    const dm = structuredClone(work.dm);
+    ((dm[shFrom!.d] ??= {})[shFrom!.c] ??= {})[sh.p] = shHave - shN;
+    ((dm[shTo!.d] ??= {})[shTo!.c] ??= {})[sh.p] = (dm[shTo!.d]![shTo!.c]![sh.p] ?? 0) + shN;
+    setWork({ ...work, dm });
+    setSh({ ...sh, n: '' });
   }
   function split(how: How) {
     const r = splitFor(work, l, work.nt, how);
@@ -515,6 +532,28 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
       }>
         {!hasSplit && <p class="muted">{tc('noSplitYet')}</p>}
         {hasSplit && badPacks.length > 0 && <div class="banner warn">{tc('packsNotAdding', { n: badPacks.length })}</div>}
+        {hasSplit && edit && (
+          <div class="toolbar cd-pack-shift" data-testid="cd-pack-shift">
+            <b class="small">{tc('shiftTitle')}</b>
+            <select value={sh.p} aria-label={tc('pack')} data-testid="shift-pack" onChange={(e) => setSh({ ...sh, p: e.currentTarget.value })}>
+              <option value="">{tc('pack')}…</option>
+              {baseRows.flatMap((r) => (r.kind === 'pack' ? [<option key={r.pack} value={r.pack}>{r.pack}</option>] : []))}
+            </select>
+            <select value={sh.from} aria-label={tc('shiftFrom')} data-testid="shift-from" onChange={(e) => setSh({ ...sh, from: e.currentTarget.value })}>
+              <option value="">{tc('shiftFrom')}…</option>
+              {cellKeys.map((k) => <option key={k.id} value={k.id}>{k.label}{sh.p ? ` (${fmtNum(work.dm[k.d]?.[k.c]?.[sh.p] ?? 0)})` : ''}</option>)}
+            </select>
+            <span>→</span>
+            <select value={sh.to} aria-label={tc('shiftTo')} data-testid="shift-to" onChange={(e) => setSh({ ...sh, to: e.currentTarget.value })}>
+              <option value="">{tc('shiftTo')}…</option>
+              {cellKeys.map((k) => <option key={k.id} value={k.id}>{k.label}{sh.p ? ` (${fmtNum(work.dm[k.d]?.[k.c]?.[sh.p] ?? 0)})` : ''}</option>)}
+            </select>
+            <input type="text" inputMode="numeric" style={{ width: '7em' }} value={sh.n} placeholder={tc('shiftCases')} aria-label={tc('shiftCases')} data-testid="shift-n" onInput={(e) => setSh({ ...sh, n: e.currentTarget.value })} />
+            <button type="button" class="btn primary" data-testid="shift-apply" disabled={!shOk} onClick={shift}>{tc('shiftApply')}</button>
+            {sh.p && shFrom && sh.n.trim() !== '' && shN > shHave && <span class="small bad-text">{tc('shiftTooMany', { n: fmtNum(shHave) })}</span>}
+            <span class="muted small">{tc('shiftHelp')}</span>
+          </div>
+        )}
         {hasSplit && (
           <div class="tablewrap cy-tall"><table class="ad-table cy-table cy-grid-table" data-testid="dept-table">
             <thead>
@@ -522,7 +561,7 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
                 {heads.map((h) => (h.kind === 'dept'
                   ? <th key={`h${h.d.id}`} colSpan={h.span} class="grp">{h.d.name}</th>
                   : <th key={`t${h.label}`} rowSpan={2} class="num tot">{h.label}</th>))}
-                <th rowSpan={2} class="num">ABC</th><th rowSpan={2} class="num">{tc('newTarget')}</th>
+                <th rowSpan={2} class="num">ABC</th><th rowSpan={2} class="num">{tc('newTarget')}</th><th rowSpan={2} class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>
                 {edit && <th rowSpan={2}><span class="visually-hidden">{tc('resetRow')}</span></th>}
               </tr>
               <tr>{flat.filter((x) => x.kind === 'cell').map((x) => x.kind === 'cell' && <th key={`${x.d.id}${x.c}`} class="num">{x.c === NO_CHANNEL ? x.d.name : x.c}</th>)}</tr>
@@ -549,7 +588,8 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
                     })()}</td>
                   )))}
                   <td class="num tot">{view === 'cases' ? fmtNum(abc) : <Gap v={gap(abc, abcBench)} />}</td>
-                  <td class="num">{fmtNum(nt)}{off && <div class="small bad-text">{fmtNum(abc - nt)}</div>}</td>
+                  <td class="num">{fmtNum(nt)}</td>
+                  <td class={`num cd-rem${nt - abc ? ' bad' : ''}`} data-testid={r.kind === 'pack' ? `pack-rem-${r.pack}` : undefined}><b>{nt - abc > 0 ? '+' : ''}{fmtNum(nt - abc)}</b></td>
                   {edit && <td>{r.kind === 'pack' && <button type="button" class="btn link" data-testid={`reset-${r.pack}`} title={tc('resetRowHelp')} onClick={() => resetPack(r.pack)}>{tc('resetRow')}</button>}</td>}
                 </tr>
               );
@@ -759,7 +799,8 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
   const edit = isCd && l?.cycle.cdStatus === 'with_cd';
   const cats = l ? new Map([...catMap(l.org)].map(([k, v]) => [k, v as string])) : new Map<string, string>();
   const problems = work && l ? [
-    ...cdSubmitProblems(cdReconcile({ ...work, colJ: {}, gm: {} }), cats, l.org.depts.map((d) => String(d.id))),
+    // The pack totals stay as set: every pack must add up to its New Target (Remaining 0) before submitting.
+    ...cdSubmitProblems({ ...work, colJ: {}, gm: {} }, cats, l.org.depts.map((d) => String(d.id))),
   ] : [];
 
   async function save(): Promise<boolean> {
