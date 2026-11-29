@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import write from 'write-excel-file/node';
-import { approvalSheets, managerSheets, orderSheetXml, PRINT_FEATURE } from '../../src/web/cycle/approval';
+import { approvalSheets, managerSheets, mixSheet, orderSheetXml, PRINT_FEATURE, summarySheet } from '../../src/web/cycle/approval';
 
 // Excel empties a sheet whose top-level elements are out of the required
 // order (LibreOffice does not), so the print setup must come after every
@@ -78,6 +78,27 @@ describe('CD workbook By Manager', () => {
     const s2 = strFromU8(files['xl/worksheets/sheet2.xml']!);
     expect(s2).toMatch(/<c r="C5"[^>]*><v>50<\/v>/);
     expect(s2).not.toContain('IFERROR');
+  });
+});
+
+describe('CD workbook Mix and Summary', () => {
+  it('writes a table per category with SOM, Head totals and the Grand Total, and the summary rows', async () => {
+    const g = (v: number) => ({ CSD_CANS150: v, AquafinA_330: v / 2 });
+    const heads = [{ name: 'MT', chans: [{ label: 'MT', target: g(60), pago: g(50), yago: g(40) }, { label: 'MT SSV', target: g(20), pago: g(10), yago: g(10) }] }, { name: 'WS', chans: [{ label: 'WS', target: g(20), pago: g(40), yago: g(50) }] }];
+    const catOf = (p: string) => (p.startsWith('CSD') ? 'CSD' : 'Water');
+    const sheets = [mixSheet('2026-12', heads, catOf, ['CSD', 'Water']), summarySheet('2026-12', [{ label: 'CSD', nt: 100, yago: 90, pago: 95, aop: 110 }, { label: 'Total LRB', nt: 150, yago: 140, pago: 150, aop: 160 }])];
+    const buf = await (write as unknown as (d: unknown, o: unknown) => { toBuffer: () => Promise<Buffer> })(sheets, { features: [PRINT_FEATURE] }).toBuffer();
+    const files = unzipSync(new Uint8Array(buf));
+    const s1 = strFromU8(files['xl/worksheets/sheet1.xml']!);
+    const strs = strFromU8(files['xl/sharedStrings.xml']!);
+    for (const h of ['CSD Target', 'Water Target', 'Total LRB Target', 'PAGO SOM', 'DEC SOM', 'DEC Target', 'Total MT', 'Grand Total']) expect(strs).toContain(h);
+    // CSD table: header row 4, MT 5, MT SSV 6, Total MT 7, WS 8, Grand Total 9.
+    expect(s1).toContain('<f>SUM(G5,G6)</f>');
+    expect(s1).toContain('<f>SUM(G7,G8)</f>');
+    expect(s1).toContain('<f>IFERROR(G5/G$9,0)</f>');
+    expect(s1).toMatch(/<c r="G5"[^>]*><v>60<\/v>/);
+    const s2 = strFromU8(files['xl/worksheets/sheet2.xml']!);
+    expect(s2).toContain('<f>IFERROR(C4/D4-1,0)</f>');
   });
 });
 

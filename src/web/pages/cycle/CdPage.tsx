@@ -556,47 +556,41 @@ export function cdDashboard(work: CdWork, l: Loaded) {
 async function downloadWorkbook(work: CdWork, l: Loaded) {
   const { org, bench, cycle } = l;
   const cats = catMap(org);
-  const packs = orderPacks(Object.keys(work.nt), (p) => cats.get(p) ?? 'LRB-Others', bench.layout, bench.under);
-  const r = (n: number) => Math.round(n);
-  // By Manager, as in the approval template: the target by Head and channel, vs the YAGO sales of each channel.
-  const ym = yagoOf(cycle.period);
-  const yChan = groupSales(bench.sales, salesChannelKey(org))[ym] ?? {};
-  for (const [k, g] of Object.entries(bench.attr[ym] ?? {})) {
-    const t = (yChan[k] ??= {});
-    for (const [p, n] of Object.entries(g)) t[p] = (t[p] ?? 0) + n;
-  }
+  const catOf = (p: string) => cats.get(p) ?? 'LRB-Others';
+  // Sales by channel of a month: the routes' sales, plus the people assigned to a channel (MT SSV, MT Bulk).
+  const byChan = groupSales(bench.sales, salesChannelKey(org));
+  const chanOf = (m: string) => {
+    const out = structuredClone(byChan[m] ?? {});
+    for (const [k, g] of Object.entries(bench.attr[m] ?? {})) {
+      const t = (out[k] ??= {});
+      for (const [p, n] of Object.entries(g)) t[p] = (t[p] ?? 0) + n;
+    }
+    return out;
+  };
+  const yChan = chanOf(yagoOf(cycle.period));
+  const pChan = chanOf(pagoOf(cycle.period));
+  const round = (g: Grid | undefined) => Object.fromEntries(Object.entries(g ?? {}).map(([p, n]) => [p, Math.round(n)]));
   const deptCols = orderedDeptCols(org.depts, NO_CHANNEL);
-  const headsOf = (g: (d: string, c: string) => Grid) => deptCols.map((d) => {
+  const headsOf = <T,>(f: (d: string, c: string) => T) => deptCols.map((d) => {
     const dept = org.depts.find((x) => String(x.id) === d.id);
-    return { name: dept?.code || dept?.name || d.id, chans: d.chans.map((c) => ({ label: c === NO_CHANNEL ? dept?.name ?? c : c, g: g(d.id, c) })) };
+    return { name: dept?.code || dept?.name || d.id, chans: d.chans.map((c) => ({ label: c === NO_CHANNEL ? dept?.name ?? c : c, ...f(d.id, c) })) };
   });
-  const { managerSheets, PRINT_FEATURE } = await import('../../cycle/approval');
-  const pre = managerSheets({
-    period: cycle.period, target: work.nt, layout: bench.layout, under: bench.under, catOf: (p) => cats.get(p) ?? 'LRB-Others',
-    heads: headsOf((d, c) => work.dm[d]?.[c] ?? {}),
-    yagoHeads: headsOf((d, c) => Object.fromEntries(Object.entries(yChan[`${d}\u0000${c}`] ?? {}).map(([p, n]) => [p, Math.round(n)]))),
-  });
-  await writeWorkbook(`cd_${cycle.ws}_${cycle.period}.xlsx`, [
-    {
-      name: 'GM Adjustment', columns: ['Pack', 'Category', 'New Target', 'YAGO Sales', 'Target vs YAGO', 'PAGO Sales', 'Target vs PAGO', 'AOP', 'Target vs AOP', 'Uploaded'],
-      rows: packs.map((p) => {
-        const nt = work.nt[p] ?? 0;
-        return [p, cats.get(p) ?? '', nt, r(bench.yagoSales[p] ?? 0), gap(nt, bench.yagoSales[p]), r(bench.pagoSales[p] ?? 0), gap(nt, bench.pagoSales[p]), bench.aopNow[p] ?? 0, gap(nt, bench.aopNow[p]), bench.uploaded[p] ?? 0];
-      }),
-    },
-    {
-      name: 'By department', columns: ['Head of Department', ...CATEGORIES, 'Total'],
-      rows: org.depts.map((d) => {
-        const g: Grid = {};
-        for (const p of packs) g[p] = deptPack(work.dm, String(d.id), p);
-        return [d.name, ...CATEGORIES.map((c) => sumCat(g, cats, c)), Object.values(g).reduce((s, v) => s + v, 0)];
-      }),
-    },
-    {
-      name: 'Summary', columns: ['Category', 'New Target', 'YAGO Sales', 'vs YAGO', 'PAGO Sales', 'vs PAGO', 'AOP', 'vs AOP'],
-      rows: cdDashboard(work, l).map((c) => [c.label, c.nt, r(c.yago), c.vsYago, r(c.pago), c.vsPago, c.aop, c.vsAop]),
-    },
-  ], { pre, features: [PRINT_FEATURE] });
+  const key = (d: string, c: string) => `${d}\u0000${c}`;
+  const { gmSheet, managerSheets, mixSheet, summarySheet, PRINT_FEATURE } = await import('../../cycle/approval');
+  const sheets = [
+    // As the approval template's first sheet: target vs YAGO, PAGO and PLAN with the Total rows and the pack mix.
+    gmSheet({ period: cycle.period, layout: bench.layout, under: bench.under, catOf, target: work.nt, yago: bench.yagoSales, pago: bench.pagoSales, plan: bench.aopNow, heads: [] }),
+    // By Manager: the target by Head and channel, vs the YAGO sales of each channel.
+    ...managerSheets({
+      period: cycle.period, target: work.nt, layout: bench.layout, under: bench.under, catOf,
+      heads: headsOf((d, c) => ({ g: work.dm[d]?.[c] ?? {} })),
+      yagoHeads: headsOf((d, c) => ({ g: round(yChan[key(d, c)]) })),
+    }),
+    // As the Mix sheet: per category, the share of each channel in the PAGO sales and in the target.
+    mixSheet(cycle.period, headsOf((d, c) => ({ target: work.dm[d]?.[c] ?? {}, pago: pChan[key(d, c)] ?? {}, yago: yChan[key(d, c)] ?? {} })), catOf, CATEGORIES),
+    summarySheet(cycle.period, cdDashboard(work, l).map((c) => ({ label: c.label, nt: c.nt, yago: c.yago, pago: c.pago, aop: c.aop }))),
+  ];
+  await writeWorkbook(`cd_${cycle.ws}_${cycle.period}.xlsx`, [], { pre: sheets, features: [PRINT_FEATURE] });
 }
 
 // ---------- the approval workbook for signing ----------

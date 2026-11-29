@@ -27,6 +27,8 @@ export type ApprovalInput = {
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const BLUE = '#0000FF';
+/** Growth %: green above 0, red with a minus below (on every row, also the coloured Total rows). */
+const GROWTH = '0.0%;-0.0%;0.0%';
 type RowStyle = { bg?: string; fg?: string; bold?: boolean; strong?: boolean };
 /** Row fills and fonts of the approval template (by row name). */
 const STYLES: Record<string, RowStyle> = {
@@ -65,12 +67,27 @@ type Line = PackLine;
 
 const n = (v: number | undefined) => (v ? v : null);
 
-/** The % columns (E, G, I): green above 0, dark red below, as in the template. */
-function pctRules(from: number, to: number) {
-  return [5, 7, 9].flatMap((column) => [
-    { cellRange: { from: { row: from, column }, to: { row: to, column } }, condition: { operator: '>', value: 0 }, style: { textColor: '#00B050' } },
-    { cellRange: { from: { row: from, column }, to: { row: to, column } }, condition: { operator: '<', value: 0 }, style: { textColor: '#9C0006' } },
-  ]);
+/** Growth % font colours readable on the row's fill: green above 0, red below. */
+function growthColours(bg?: string): [string, string] {
+  const b = (bg ?? '').toUpperCase();
+  if (!b || b === '#FFFFFF') return ['#00B050', '#C00000'];
+  if (['#0000FF', '#000000', '#C00000', '#0070C0'].includes(b)) return ['#92FF92', '#FFB3B3'];
+  if (b === '#00B050') return ['#003300', '#C00000'];
+  return ['#007A33', '#C00000'];
+}
+
+/** Green/red rules for the growth % cells: rows (with their fill) in the columns given (1-based). */
+function growthCF(rows: { r: number; bg?: string }[], columns: number[]) {
+  const runs: { a: number; b: number; c: [string, string] }[] = [];
+  for (const { r, bg } of [...rows].sort((x, y) => x.r - y.r)) {
+    const c = growthColours(bg);
+    const t = runs[runs.length - 1];
+    if (t && t.b === r - 1 && t.c[0] === c[0] && t.c[1] === c[1]) t.b = r; else runs.push({ a: r, b: r, c });
+  }
+  return columns.flatMap((column) => runs.flatMap(({ a, b, c }) => [
+    { cellRange: { from: { row: a, column }, to: { row: b, column } }, condition: { operator: '>', value: 0 }, style: { textColor: c[0] } },
+    { cellRange: { from: { row: a, column }, to: { row: b, column } }, condition: { operator: '<', value: 0 }, style: { textColor: c[1] } },
+  ]));
 }
 
 export async function downloadApproval(inp: ApprovalInput, file: string): Promise<void> {
@@ -225,19 +242,13 @@ function managerSheet(period: string, lines: Line[], heads: ApprovalInput['heads
       const vs = opts.vs;
       row.push(null, null, ...cols.map((_, k) => {
         const col = colName(k + 2);
-        return { ...look, ...borderOf(k + 1, cols.length, st), align: 'right', format: '0.0%', type: 'Formula', value: `IFERROR(${col}${r}/${q(vs.sheet)}!${col}${r}-1,0)` };
+        return { ...look, ...borderOf(k + 1, cols.length, st), align: 'right', format: GROWTH, type: 'Formula', value: `IFERROR(${col}${r}/${q(vs.sheet)}!${col}${r}-1,0)` };
       }));
     }
     s2.push(row);
   });
   // Green above 0, dark red below, on the rows without a fill (a filled Total row keeps its own font colour).
-  const plain = lines.map((l, i) => (styleOf(l.label).bg ? -1 : top2 + i)).filter((r) => r > 0);
-  const runs: [number, number][] = [];
-  for (const r of plain) { const t = runs[runs.length - 1]; if (t && t[1] === r - 1) t[1] = r; else runs.push([r, r]); }
-  const conditionalFormatting = opts.vs ? Array.from({ length: cols.length }, (_, k) => vs0 + k + 1).flatMap((column) => runs.flatMap(([a, b]) => [
-    { cellRange: { from: { row: a, column }, to: { row: b, column } }, condition: { operator: '>', value: 0 }, style: { textColor: '#00B050' } },
-    { cellRange: { from: { row: a, column }, to: { row: b, column } }, condition: { operator: '<', value: 0 }, style: { textColor: '#9C0006' } },
-  ])) : undefined;
+  const conditionalFormatting = opts.vs ? growthCF(lines.map((l, i) => ({ r: top2 + i, bg: styleOf(l.label).bg })), Array.from({ length: cols.length }, (_, k) => vs0 + k + 1)) : undefined;
   const widths = [{ width: 1.5 }, { width: 22.5 }, ...cols.map((c) => ({ width: c.total ? 11.5 : 10.3 })), ...(opts.vs ? [{ width: 3 }, { width: 3 }, ...cols.map(() => ({ width: 9.5 }))] : [])];
   return { data: s2, cols, widths, conditionalFormatting };
 }
@@ -253,7 +264,7 @@ export function managerSheets(inp: Pick<ApprovalInput, 'period' | 'target' | 'la
   const mon = (MONTHS[Number(inp.period.slice(5)) - 1] ?? '').slice(0, 3);
   const t = managerSheet(inp.period, lines, inp.heads, { vs: { sheet: 'YAGO Sales', title: 'vs YAGO' } });
   const y = managerSheet(ym, lines, inp.yagoHeads, { title: `YAGO Sales ${mon}-${ym.slice(2, 4)}` });
-  const sheet = (name: string, m: typeof t) => ({ sheet: name, data: m.data, print: { orientation: 'landscape' }, showGridLines: false, stickyRowsCount: 4, stickyColumnsCount: 2, columns: m.widths, ...(m.conditionalFormatting ? { conditionalFormatting: m.conditionalFormatting } : {}) });
+  const sheet = (name: string, m: typeof t) => ({ sheet: name, data: m.data, print: { orientation: 'landscape' }, showGridLines: false, stickyRowsCount: 4, stickyColumnsCount: 2, columns: m.widths, ...cf(m.conditionalFormatting ?? []) });
   return [sheet('By Manager', t), sheet('YAGO Sales', y)];
 }
 
@@ -291,7 +302,7 @@ export function approvalSheets(inp: ApprovalInput): unknown[] {
       ...look, ...border(c, 8, st), align: 'right', format: '#,##0',
       ...(l.pack ? { type: Number, value: n(src[l.pack]) } : { type: 'Formula', value: sum(col, l) }),
     });
-    const pct = (c: number, a: string, b: string) => ({ ...look, ...border(c, 8, st), align: 'right', format: '0.0%', type: 'Formula', value: `IFERROR(${a}${r}/${b}${r}-1,0)` });
+    const pct = (c: number, a: string, b: string) => ({ ...look, ...border(c, 8, st), align: 'right', format: GROWTH, type: 'Formula', value: `IFERROR(${a}${r}/${b}${r}-1,0)` });
     s1.push([null, { ...look, ...border(1, 8, st), align: 'left', value: l.label },
       num(2, 'C', inp.target), num(3, 'D', inp.yago), pct(4, 'C', 'D'), num(5, 'F', inp.pago), pct(6, 'C', 'F'), num(7, 'H', inp.plan), pct(8, 'C', 'H')]);
   });
@@ -320,7 +331,93 @@ export function approvalSheets(inp: ApprovalInput): unknown[] {
   const { data: s2, cols } = managerSheet(inp.period, lines, inp.heads);
 
   return [
-    { sheet: month, data: s1, print: { orientation: 'portrait' }, ...logoImages(inp), conditionalFormatting: pctRules(top, top + lines.length - 1), showGridLines: false, stickyRowsCount: 6, stickyColumnsCount: 2, columns: [{ width: 9 }, { width: 27.5 }, ...Array.from({ length: 7 }, () => ({ width: 15.7 }))] },
+    { sheet: month, data: s1, print: { orientation: 'portrait' }, ...logoImages(inp), conditionalFormatting: growthCF(lines.map((l, i) => ({ r: top + i, bg: styleOf(l.label).bg })), [5, 7, 9]), showGridLines: false, stickyRowsCount: 6, stickyColumnsCount: 2, columns: [{ width: 9 }, { width: 27.5 }, ...Array.from({ length: 7 }, () => ({ width: 15.7 }))] },
     { sheet: 'By Manager', data: s2, print: { orientation: 'landscape' }, showGridLines: false, stickyRowsCount: 4, stickyColumnsCount: 2, columns: [{ width: 1.5 }, { width: 22.5 }, ...cols.map((c) => ({ width: c.total ? 11.5 : 10.3 }))] },
   ];
+}
+
+/** write-excel-file fails on an empty list of conditional formats. */
+const cf = (list: unknown[]) => (list.length ? { conditionalFormatting: list } : {});
+
+/**
+ * The CD workbook's Summary: one row per category and the Total LRB, in the
+ * columns and colours of the approval template's first sheet.
+ */
+export function summarySheet(period: string, rows: { label: string; nt: number; yago: number; pago: number; aop: number }[]): unknown {
+  const month = MONTHS[Number(period.slice(5)) - 1] ?? period;
+  const last = 8;
+  const head = (value: string, c: number) => ({ ...BASE, value, fontWeight: 'bold', textColor: '#FFFFFF', backgroundColor: BLUE, align: c === 1 ? 'left' : 'center', wrap: c !== 1, ...borderOf(c, last, {}, true) });
+  const top = 4;
+  const data: Cell[][] = [[], [null, { ...BASE, value: `${month} ${period.slice(0, 4)} Target - Summary`, fontSize: 16, fontWeight: 'bold', columnSpan: last }], [null,
+    ...['Category', 'TARGET', 'YAGO ', 'TARGET vs YAGO', 'PAGO ', 'TARGET vs PAGO', 'PLAN', 'TARGET vs PLAN'].map((h, i) => head(h, i + 1))]];
+  const marks: { r: number; bg?: string }[] = [];
+  rows.forEach((x, i) => {
+    const r = top + i;
+    const st: RowStyle = { ...styleOf(/^total/i.test(x.label) ? x.label : `Total ${x.label}`), strong: true };
+    marks.push({ r, bg: st.bg });
+    const look = { ...BASE, ...(st.bg ? { backgroundColor: st.bg } : {}), ...(st.fg ? { textColor: st.fg } : {}), fontWeight: 'bold' };
+    const num = (c: number, v: number) => ({ ...look, ...borderOf(c, last, st), align: 'right', format: '#,##0', type: Number, value: Math.round(v) });
+    const pct = (c: number, b: string) => ({ ...look, ...borderOf(c, last, st), align: 'right', format: GROWTH, type: 'Formula', value: `IFERROR(C${r}/${b}${r}-1,0)` });
+    data.push([null, { ...look, ...borderOf(1, last, st), align: 'left', value: x.label }, num(2, x.nt), num(3, x.yago), pct(4, 'D'), num(5, x.pago), pct(6, 'F'), num(7, x.aop), pct(8, 'H')]);
+  });
+  return { sheet: 'Summary', data, print: { orientation: 'portrait' }, showGridLines: false, columns: [{ width: 2 }, { width: 22 }, ...Array.from({ length: 7 }, () => ({ width: 15.7 }))], ...cf(growthCF(marks, [5, 7, 9])) };
+}
+
+export type MixHead = { name: string; chans: { label: string; target: Grid; pago: Grid; yago: Grid }[] };
+
+/**
+ * The CD workbook's By department, as the Mix sheet of the approval template:
+ * one table per category (and the Total LRB) with a row per channel, a total
+ * per Head with several channels and the Grand Total; the shares (SOM) of the
+ * PAGO sales and of the target, the sales, the target and the growth.
+ */
+export function mixSheet(period: string, heads: MixHead[], catOf: (p: string) => string, cats: readonly string[]): unknown {
+  const mon = (MONTHS[Number(period.slice(5)) - 1] ?? '').slice(0, 3).toUpperCase();
+  const cols = ['DEPARTMENT', 'PAGO SOM', `${mon} SOM`, 'PAGO Sales', 'YAGO Sales', `${mon} Target`, 'vs. YAGO', 'vs. PAGO'];
+  const last = cols.length;
+  const yellow = new Set([3, 6]);
+  const head = (value: string, c: number) => ({ ...BASE, value, fontWeight: 'bold', textColor: yellow.has(c) ? '#000000' : '#FFFFFF', backgroundColor: yellow.has(c) ? '#FFFF00' : '#0070C0', align: c === 1 ? 'left' : 'center', wrap: c !== 1, ...borderOf(c, last, {}, true) });
+  const sumOf = (g: Grid, cat: string | null) => Object.entries(g).reduce((s, [p, v]) => s + (cat === null || catOf(p) === cat ? v : 0), 0);
+  const data: Cell[][] = [];
+  const marks: { r: number; bg?: string }[] = [];
+  for (const cat of [...cats, null]) {
+    const name = cat ?? 'Total LRB';
+    data.push([null, { ...BASE, value: `${name} Target`, fontWeight: 'bold', backgroundColor: '#FFFF00', ...borderOf(1, 1, {}, true), bottomBorderStyle: 'hair' }]);
+    data.push([null, { ...BASE, type: Number, value: Math.round(heads.reduce((s, h) => s + h.chans.reduce((t, c) => t + sumOf(c.target, cat), 0), 0)), format: '#,##0', fontWeight: 'bold', ...borderOf(1, 1, { strong: true }) }]);
+    data.push([]);
+    data.push([null, ...cols.map((h, i) => head(h, i + 1))]);
+    const first = data.length + 1; // Excel row of the first channel
+    // The rows: channels, a Head total after a Head with several channels; the Grand Total adds the Heads.
+    type R = { label: string; vals?: [number, number, number]; of?: number[]; total?: boolean };
+    const rows: R[] = [];
+    const grand: number[] = [];
+    for (const h of heads) {
+      const a = rows.length;
+      for (const c of h.chans) rows.push({ label: c.label, vals: [sumOf(c.pago, cat), sumOf(c.yago, cat), sumOf(c.target, cat)] });
+      if (h.chans.length > 1) { rows.push({ label: `Total ${h.name}`, of: Array.from({ length: h.chans.length }, (_, k) => first + a + k), total: true }); grand.push(first + rows.length - 1); }
+      else if (h.chans.length === 1) grand.push(first + a);
+    }
+    rows.push({ label: 'Grand Total', of: grand, total: true });
+    const gt = first + rows.length - 1;
+    rows.forEach((x, i) => {
+      const r = first + i;
+      const isGrand = i === rows.length - 1;
+      const st: RowStyle = isGrand ? { bg: '#0070C0', fg: '#FFFFFF', bold: true, strong: true } : x.total ? { bg: '#D9E1F2', bold: true } : {};
+      marks.push({ r, bg: st.bg });
+      const look = { ...BASE, ...(st.bg ? { backgroundColor: st.bg } : {}), ...(st.fg ? { textColor: st.fg } : {}), ...(st.bold ? { fontWeight: 'bold' } : {}) };
+      const cell = (c: number, f: Record<string, unknown>) => ({ ...look, ...borderOf(c, last, st), align: 'right', ...f });
+      const val = (c: number, col: string, k: 0 | 1 | 2) => cell(c, { format: '#,##0', ...(x.vals ? { type: Number, value: Math.round(x.vals[k]) || null } : { type: 'Formula', value: `SUM(${x.of!.map((j) => `${col}${j}`).join(',')})` }) });
+      const pct = (c: number, f: string, format = '0.0%') => cell(c, { format, type: 'Formula', value: `IFERROR(${f},0)` });
+      data.push([null, { ...look, ...borderOf(1, last, st), align: 'left', value: x.label },
+        pct(2, `E${r}/E$${gt}`), pct(3, `G${r}/G$${gt}`), val(4, 'E', 0), val(5, 'F', 1), val(6, 'G', 2), pct(7, `G${r}/F${r}-1`, GROWTH), pct(8, `G${r}/E${r}-1`, GROWTH)]);
+    });
+    data.push([], []);
+  }
+  return { sheet: 'By department', data, print: { orientation: 'portrait' }, showGridLines: false, columns: [{ width: 2 }, { width: 24 }, ...Array.from({ length: last - 1 }, () => ({ width: 13.5 }))], ...cf(growthCF(marks, [8, 9])) };
+}
+
+/** The approval template's first sheet for the CD workbook (named "GM Adjustment"). */
+export function gmSheet(inp: ApprovalInput): unknown {
+  const [s1] = approvalSheets(inp) as Record<string, unknown>[];
+  return { ...s1, sheet: 'GM Adjustment' };
 }
