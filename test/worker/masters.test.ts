@@ -436,6 +436,6 @@ describe('employee ID is the login', () => {
     const body = await json(res);
     expect(body.matched).toBe(60);
     expect(body.logins.changed).toBe(60);
-    expect(await one(env.DB, `SELECT username, employee_id FROM users WHERE id = ?`, ids[59])).toEqual({ username: '50059', employee_id: '50059' });
+    expect(await one(env.DB, `SELECT username, employee_id FROM users WHERE id = ?`, ids[59]!)).toEqual({ username: '50059', employee_id: '50059' });
   });
 });
