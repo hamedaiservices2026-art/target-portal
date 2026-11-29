@@ -13,7 +13,7 @@ describe('PAGO forecast closing', () => {
     expect(fcFactor({ on: true, done: 21, left: 0 })).toBe(1);
   });
   it('defaults from today: sales up to yesterday', () => {
-    expect(defaultFc('2026-11', new Date(2026, 10, 26))).toEqual({ on: true, done: 22, left: 4 });
+    expect(defaultFc('2026-11', new Date(2026, 10, 26))).toEqual({ on: false, done: 22, left: 4 });
     expect(defaultFc('2026-10', new Date(2026, 10, 26))).toEqual({ on: false, done: 26, left: 0 });
   });
 });

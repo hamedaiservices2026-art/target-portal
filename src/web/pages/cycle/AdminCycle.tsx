@@ -251,7 +251,14 @@ function SendStep({ ws, period, l, onDone, missing }: { ws: Workspace; period: s
   useLang();
   const { cycle, org } = l;
   const [preview, setPreview] = useState<{ nt: Grid; source: NtSource; upload: NtUpload | null; split?: Record<string, Grid> | null; splitBasis?: string } | null>(null);
-  const [fc, setFc] = usePagoFc(ws, period, cycle.settings.pagoFc);
+  const [fc, setFcLocal] = usePagoFc(ws, period, cycle.settings.pagoFc);
+  // Saved with the cycle as soon as the Admin changes it: the CD's PAGO follows it (ticked = forecast closing, else the file).
+  const fcTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setFc = (v: typeof fc) => {
+    setFcLocal(v);
+    if (fcTimer.current) clearTimeout(fcTimer.current);
+    fcTimer.current = setTimeout(() => { void api('PUT', `/api/admin/cycle/${ws}/${period}/settings`, { pagoFc: v }).catch(() => undefined); }, 600);
+  };
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [deptChecks, setDeptChecks] = useState<Check[]>([]);

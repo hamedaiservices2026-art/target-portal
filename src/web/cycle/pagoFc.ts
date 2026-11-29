@@ -16,10 +16,11 @@ export function workingDays(month: string, from = 1, to?: number): number {
 export function defaultFc(month: string, today = new Date()): PagoFc {
   const all = workingDays(month);
   const ym = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-  if (ym < month) return { on: true, done: 0, left: all };
+  if (ym < month) return { on: false, done: 0, left: all };
   if (ym > month) return { on: false, done: all, left: 0 };
   const done = workingDays(month, 1, today.getDate() - 1);
-  return { on: true, done, left: all - done };
+  // Off until the Admin ticks it: PAGO is the file's sales unless the forecast is chosen.
+  return { on: false, done, left: all - done };
 }
 
 /** Sales by day x remaining days, added to the actual: the factor that turns actual PAGO sales into the forecast closing. */

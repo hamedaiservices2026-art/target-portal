@@ -43,6 +43,8 @@ type Bench = {
   layout: FileRow[];
   /** Pack -> the Total it shows under when the file does not list it (Admin › Packs). */
   under: Record<string, string>;
+  /** The factor already applied to the PAGO month's sales (the Admin's forecast closing; 1 = the file's sales). */
+  fcK: number;
 };
 
 type Loaded = { cycle: CycleDto; org: OrgDto; bench: Bench };
@@ -82,10 +84,15 @@ async function loadAll(ws: Workspace, period: string): Promise<Loaded> {
   const pidx = packIndex(org.packs.map((p) => p.code));
   const code = (n: string) => pidx.get(packKey(n)) ?? n;
   const layout = rawLayout.map((x): FileRow => ('p' in x ? { p: code(x.p) } : { t: x.t, of: [...new Set(x.of.map(code))] }));
+  // The Admin's PAGO forecast (when ticked): every PAGO on these screens is the forecast closing, else the file's sales.
+  const fcK = fcFactor(cycle.settings.pagoFc);
+  if (fcK !== 1 && sales.data[pm]) {
+    sales.data = { ...sales.data, [pm]: Object.fromEntries(Object.entries(sales.data[pm]!).map(([r, g]) => [r, Object.fromEntries(Object.entries(g).map(([p, n]) => [p, n * fcK]))])) };
+  }
   return {
     cycle, org,
     bench: {
-      sales: sales.data, deptChannel: dc, upload,
+      sales: sales.data, deptChannel: dc, upload, fcK,
       yagoSales: companyMonth(sales.data, ym), pagoSales: companyMonth(sales.data, pm), aopNow,
       uploaded: upload ? Object.fromEntries(Object.entries(upload.byPack).map(([p, n]) => [p, Math.round(n)])) : { ...(cycle.cd?.nt ?? {}) },
       available, layout, under: place.place,
@@ -558,7 +565,8 @@ function downloadWorkbook(work: CdWork, l: Loaded) {
 /** The approval workbook of the CD's final target (Template For Approval layout). */
 export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc | null): Promise<string | null> {
   // PAGO forecast closing: the PAGO month's actual sales grow by sales by day x remaining days.
-  const k = fcFactor(fc);
+  // The screens' data may carry the Admin's forecast already: scale only by what is left.
+  const k = fcFactor(fc) / (l0.bench.fcK || 1);
   const pmo = pagoOf(l0.cycle.period);
   const scale = (g: Grid) => Object.fromEntries(Object.entries(g).map(([p, n]) => [p, n * k]));
   const l: Loaded = k === 1 ? l0 : {
