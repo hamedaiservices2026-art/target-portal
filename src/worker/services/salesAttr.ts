@@ -51,7 +51,7 @@ export async function setSalesAttr(db: D1Database, actorId: number, body: Obj): 
  * The YAGO sales of the people assigned to a department and channel, for the
  * approval template only (no other sales total changes): one grid per person.
  */
-export async function attrSales(db: D1Database, month: string): Promise<{ deptId: number; channel: string; v: Record<string, number> }[]> {
+export async function attrSales(db: D1Database, month: string): Promise<{ deptId: number; channel: string; src: 'ops' | 'ka'; code: string; v: Record<string, number> }[]> {
   const list = await getSalesAttr(db);
   if (!list.length) return [];
   const rows = await all<{ ws: string; route_code: string; values_json: string }>(db,
@@ -59,11 +59,11 @@ export async function attrSales(db: D1Database, month: string): Promise<{ deptId
      WHERE kind = 'sales' AND month = ? AND ((ws = 'ka' AND route_code IN (SELECT value FROM json_each(?))) OR (ws = 'ops' AND route_code IN (SELECT value FROM json_each(?))))`,
     month, JSON.stringify(list.filter((a) => a.src === 'ka').map((a) => a.code)), JSON.stringify(list.filter((a) => a.src === 'ops').map((a) => a.code)));
   const by = new Map(rows.map((r) => [`${r.ws}:${r.route_code}`, r.values_json]));
-  const out: { deptId: number; channel: string; v: Record<string, number> }[] = [];
+  const out: { deptId: number; channel: string; src: 'ops' | 'ka'; code: string; v: Record<string, number> }[] = [];
   for (const a of list) {
     const j = by.get(`${a.src}:${a.code}`);
     if (!j) continue;
-    try { out.push({ deptId: a.deptId, channel: a.channel, v: JSON.parse(j) as Record<string, number> }); } catch { /* skip */ }
+    try { out.push({ deptId: a.deptId, channel: a.channel, src: a.src, code: a.code, v: JSON.parse(j) as Record<string, number> }); } catch { /* skip */ }
   }
   return out;
 }

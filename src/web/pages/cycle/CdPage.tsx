@@ -96,15 +96,38 @@ async function loadAll(ws: Workspace, period: string): Promise<Loaded> {
   if (ws === 'ops') {
     const chansOf = (d: number) => org.depts.find((x) => x.id === d)?.channels.map((c) => c.channel) ?? [];
     const pidx0 = packIndex(org.packs.map((p) => p.code));
+    const chanKey = salesChannelKey(org);
     await Promise.all([pm, ym].map(async (m) => {
-      const r = await api<{ list: { deptId: number; channel: string; v: Grid }[] }>('GET', `/api/data/ops/attr-sales?month=${m}`).catch(() => ({ list: [] }));
+      const r = await api<{ list: { deptId: number; channel: string; src?: 'ops' | 'ka'; code?: string; v: Grid }[] }>('GET', `/api/data/ops/attr-sales?month=${m}`).catch(() => ({ list: [] }));
       const k = m === pm ? fcK : 1;
+      const heads = new Map<number, Set<string>>();
       for (const a of r.list) {
         const ch = chansOf(a.deptId).find((c) => c.toLowerCase() === a.channel.trim().toLowerCase());
         if (!ch) continue;
+        heads.set(a.deptId, (heads.get(a.deptId) ?? new Set()).add(ch));
         const t = ((attr[m] ??= {})[`${a.deptId}\u0000${ch}`] ??= {});
         for (const [p, n] of Object.entries(a.v)) { const code = pidx0.get(packKey(p)) ?? p; t[code] = (t[code] ?? 0) + n * k; }
       }
+      // One Head with assigned channels (MT: MT SSV, MT Bulk): its total is the company's sales less the other
+      // Heads' (so every Operation route counts once, also routes not in the hierarchy), the assigned channels
+      // keep the assigned people's sales and its own channel (MT) is the rest.
+      if (heads.size !== 1) return;
+      const [hd, given] = [...heads][0]!;
+      const main = chansOf(hd).find((c) => !given.has(c));
+      if (!main) return;
+      const byKey = groupSales({ [m]: sales.data[m] ?? {} }, chanKey)[m] ?? {};
+      const company = companyMonth(sales.data, m);
+      const mine = (key: string) => key.startsWith(`${hd}\u0000`);
+      const want: Grid = { ...company };
+      for (const [key, g] of Object.entries(byKey)) if (!mine(key)) for (const [p, n] of Object.entries(g)) want[p] = (want[p] ?? 0) - n;
+      for (const c of given) for (const [p, n] of Object.entries(attr[m]?.[`${hd}\u0000${c}`] ?? {})) want[p] = (want[p] ?? 0) - n;
+      // The Head's route sales are replaced: out of every key of the Head, the rest into its own channel.
+      for (const [key, g] of Object.entries(byKey)) if (mine(key)) {
+        const t = ((attr[m] ??= {})[key] ??= {});
+        for (const [p, n] of Object.entries(g)) t[p] = (t[p] ?? 0) - n;
+      }
+      const t = ((attr[m] ??= {})[`${hd}\u0000${main}`] ??= {});
+      for (const [p, n] of Object.entries(want)) t[p] = (t[p] ?? 0) + n;
     }));
   }
   return {
@@ -633,14 +656,11 @@ export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc |
     const pidx = packIndex(org.packs.map((p) => p.code));
     const idx = routeIndex(org);
     const byChan = groupSales(bench.sales, salesChannelKey(org));
-    // YAGO only: the people the Admin assigned to a channel (Modern Trade, Modern Bulk) add their sales to it.
+    // YAGO only: the people the Admin assigned to a channel (MT SSV, MT Bulk) count in it (once, see loadAll).
     const ymo = yagoOf(cycle.period);
-    const attr = cycle.ws === 'ops' ? await api<{ list: { deptId: number; channel: string; v: Grid }[] }>('GET', `/api/data/ops/attr-sales?month=${ymo}`).catch(() => ({ list: [] })) : { list: [] };
-    for (const a of attr.list) {
-      const chans = org.depts.find((d) => d.id === a.deptId)?.channels.map((c) => c.channel) ?? [];
-      const ch = chans.find((c) => c.toLowerCase() === a.channel.trim().toLowerCase()) ?? (chans.length === 1 ? chans[0]! : NO_CHANNEL);
-      const t = ((byChan[ymo] ??= {})[`${a.deptId}\u0000${ch}`] ??= {});
-      for (const [p, n] of Object.entries(a.v)) { const code = pidx.get(packKey(p)) ?? p; t[code] = (t[code] ?? 0) + n; }
+    for (const [k, g] of Object.entries(l0.bench.attr[ymo] ?? {})) {
+      const t = ((byChan[ymo] ??= {})[k] ??= {});
+      for (const [p, n] of Object.entries(g)) t[p] = (t[p] ?? 0) + n;
     }
     const salesOf = (key: string) => Object.fromEntries(Object.entries(byChan).map(([m, k]) => [m, k[key] ?? {}]));
     const r = fillApprovalTemplate(Uint8Array.from(atob(tpl.data), (ch) => ch.charCodeAt(0)), {
