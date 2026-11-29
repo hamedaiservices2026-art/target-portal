@@ -2,21 +2,21 @@
    Logical properties only, so Arabic (dir=rtl) mirrors without extra rules. */
 :root {
   --bg: #f5f6f8; --panel: #ffffff; --ink: #1b2430; --muted: #6b7684; --line: #e3e6eb;
-  --brand: #0b4ea2; --ok: #1f8a4c; --ok-bg: #e7f5ec; --bad: #c62f2f; --bad-bg: #fbeaea;
+  --brand: #0b4ea2; --ok: #1f8a4c; --ok-bg: #e7f5ec; --bad: #c62f2f; --bad-bg: #fbeaea; --row-bg: #fbeaea; --row-line: #ead7d7; --err-bg: #ffd28a; --err-ink: #7a3300;
   --warn: #a66300; --warn-bg: #fdf3e1; --chip: #eef2f7; --input: #ffffff; --grp: #e9eef6;
   --on-brand: #ffffff;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #12161c; --panel: #1a2029; --ink: #e7ebf0; --muted: #97a2af; --line: #2b333f;
-    --brand: #6aa5ff; --ok: #5fd08f; --ok-bg: #16301f; --bad: #ff7a7a; --bad-bg: #3a1c1c;
+    --brand: #6aa5ff; --ok: #5fd08f; --ok-bg: #16301f; --bad: #ff7a7a; --bad-bg: #3a1c1c; --row-bg: #2a1f22; --row-line: #3d2e32; --err-bg: #5a3a0a; --err-ink: #ffd28a;
     --warn: #f2b45a; --warn-bg: #3a2c14; --chip: #232b36; --input: #11161d; --grp: #1f2836;
     --on-brand: #0b1220;
   }
 }
 :root[data-theme="dark"] {
   --bg: #12161c; --panel: #1a2029; --ink: #e7ebf0; --muted: #97a2af; --line: #2b333f;
-  --brand: #6aa5ff; --ok: #5fd08f; --ok-bg: #16301f; --bad: #ff7a7a; --bad-bg: #3a1c1c;
+  --brand: #6aa5ff; --ok: #5fd08f; --ok-bg: #16301f; --bad: #ff7a7a; --bad-bg: #3a1c1c; --row-bg: #2a1f22; --row-line: #3d2e32; --err-bg: #5a3a0a; --err-ink: #ffd28a;
   --warn: #f2b45a; --warn-bg: #3a2c14; --chip: #232b36; --input: #11161d; --grp: #1f2836;
   --on-brand: #0b1220;
 }
@@ -129,6 +129,9 @@ a { color: var(--brand); }
 .tablewrap th, .tablewrap td {
   padding: 7px 10px; border-block-end: 1px solid var(--line); text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums;
 }
+/* Number tables: every body row in the light pink of the tables; a row with an error in amber. */
+.tablewrap tbody td { background: var(--row-bg); border-block-end-color: var(--row-line); border-inline-end: 1px solid var(--row-line); }
+.tablewrap tbody tr.bad td, .cy-table tbody tr.bad td { background: var(--err-bg); color: var(--err-ink); }
 .tablewrap thead { position: sticky; inset-block-start: 0; z-index: 2; background: var(--panel); box-shadow: 0 1px 0 var(--line); }
 .tablewrap thead th { background: var(--panel); font-size: 12px; color: var(--muted); font-weight: 600; }
 .tablewrap tr.h2 th { padding-block: 4px 8px; }
@@ -290,7 +293,7 @@ code.detail { font-size: 12px; word-break: break-word; white-space: pre-wrap; }
 .cy-table td.num, .cy-table th.num { text-align: end; white-space: nowrap; }
 .cy-table tr.sub td { font-weight: 650; background: var(--grp); }
 .cy-table tr.sub.l2 td { background: var(--chip); }
-.cy-table tr.bad td { background: var(--bad-bg); }
+.cy-table tr.bad td { background: var(--err-bg); color: var(--err-ink); }
 .cy-table td.tot { font-weight: 600; }
 .cy-table th.grp { text-align: center; border-block-end: 1px solid var(--line); }
 .cy-table .indent { padding-inline-start: 16px; }
@@ -387,7 +390,7 @@ td.bench .gsub { display: block; font-size: 11px; }
 .ft-table th.grp { background: var(--grp); }
 .ft-table .ft-pack { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--panel); min-inline-size: 170px; font-weight: 600; }
 .ft-table thead .ft-pack { z-index: 3; }
-.ft-table tr.ft-row:nth-child(even) td { background: color-mix(in srgb, var(--chip) 45%, var(--panel)); }
+.ft-table tr.ft-row:nth-child(even) td { background: color-mix(in srgb, var(--row-line) 35%, var(--row-bg)); }
 .ft-table tr.ft-row:hover td { background: var(--chip); }
 .ft-table td.tot, .ft-table th.tot { background: color-mix(in srgb, var(--grp) 60%, var(--panel)); }
 .ft-table td.ft-sum, .ft-table th.ft-sum { background: var(--grp); }
@@ -484,3 +487,14 @@ td.bench .gsub { display: block; font-size: 11px; }
 /* CD by category: what is left to give per row. */
 .cd-rem { color: #00873c; }
 .cd-rem.bad { color: #c00000; }
+/* An error row wins over the file colours and the striping. */
+.cy-table tbody tr.bad.cd-file[style] td, .ft-table tbody tr.bad td { background: var(--err-bg); color: var(--err-ink); }
+/* The sticky first column takes its row's colour. */
+.tablewrap tbody td:first-child { background: var(--row-bg); }
+.tablewrap tbody tr.grp td:first-child, .cy-table tbody tr.sub td:first-child { background: var(--grp); }
+.cy-table tbody tr.sub.l2 td:first-child { background: var(--chip); }
+.tablewrap tbody tr.bad td:first-child { background: var(--err-bg); color: var(--err-ink); }
+.cy-table tbody tr.cd-file[style] td:first-child { background: var(--ft-bg); color: var(--ft-fg); }
+.cy-table tbody tr.cd-file.bad[style] td:first-child { background: var(--err-bg); color: var(--err-ink); }
+.cy-table tbody tr.cd-cat-total td:first-child { background: #0000FF; color: #fff; }
+.ft-table tbody tr[style] td.ft-pack { background: var(--ft-bg); }

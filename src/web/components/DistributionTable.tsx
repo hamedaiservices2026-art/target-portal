@@ -85,7 +85,7 @@ class PackRow extends Component<RowProps> {
     const { pack, idx, total, starts, raw, info, vis, members, editable, onCell, onCommit, onReset, bench } = this.props;
     const { check } = info;
     return (
-      <tr data-pack={pack}>
+      <tr data-pack={pack} class={check.ok && !info.anyInvalid ? undefined : 'bad'}>
         <td class="s pack">{pack}</td>
         <td class="tgt">{fmtNum(total)}</td>
         {bench && <BenchCells v={total} b={sumBench(vis.map((i) => bench(pack, i)))} team />}
