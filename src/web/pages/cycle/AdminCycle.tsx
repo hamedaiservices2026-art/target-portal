@@ -44,6 +44,8 @@ const aopDeptOf = (v: AopDeptMonth | undefined): { byChannel: Record<string, Gri
   !v ? null : 'byChannel' in v && 'layout' in v ? (v as { byChannel: Record<string, Grid>; layout: FileRow[] }) : { byChannel: v as Record<string, Grid>, layout: [] };
 
 const BATCH = 200;
+/** Segment grids with 3 decimals (the row's extra stays small). */
+const roundSeg = (g: Record<string, Grid>) => Object.fromEntries(Object.entries(g).map(([s, v]) => [s, Object.fromEntries(Object.entries(v).filter(([, n]) => n !== 0).map(([p, n]) => [p, Math.round(n * 1000) / 1000]))]));
 
 /** What is already loaded, for the upload steps' "add new months / update" choice. */
 const StatusCtx = createContext<DataStatus>([]);
@@ -1226,10 +1228,13 @@ function StartTab({ ws, period, l, reload, part }: { ws: Workspace; period: stri
                 const all = Object.values(t).reduce((a, b) => a + b, 0);
                 return { level: 'info' as const, text: `${m}: ${CATEGORIES.map((c) => `${c} ${fmtNum(Math.round(t[c] ?? 0))}`).join(' · ')} · ${tc('total')} ${fmtNum(Math.round(all))}` };
               });
-              return { checks: [...r.checks, ...byCat], summary: tc('sumMonths', { n: Object.keys(r.data).length }), payload: r.data };
+              // The customer segment split of each route (MT, MT SSV, MT Bulk) rides with the route's row.
+              const extra = r.seg ? Object.fromEntries(Object.entries(r.seg).map(([m, rs]) => [m, Object.fromEntries(Object.entries(rs).map(([rt, g]) => [rt, { seg: roundSeg(g) }]))])) : undefined;
+              return { checks: [...r.checks, ...byCat], summary: tc('sumMonths', { n: Object.keys(r.data).length }), payload: { data: r.data, ...(extra ? { extra } : {}) } };
             }}
             upload={async (p, file, prog) => {
-              const n = await uploadRoutes(ws, 'sales', p as RouteMonthData, null, file, prog);
+              const x = p as { data: RouteMonthData; extra?: Record<string, Record<string, Record<string, unknown>>> };
+              const n = await uploadRoutes(ws, 'sales', x.data, x.extra ?? null, file, prog);
               const ids = peopleIds.current;
               if (ids && (ids.people.length || ids.kae.length)) await api('POST', '/api/admin/employee-ids', ids).catch(() => undefined);
               return after(tc('savedRows', { n: fmtNum(n) }));

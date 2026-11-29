@@ -19,7 +19,7 @@ import { errText, PageHead } from '../../components/AdminBits';
 import { fmtNum, useLang } from '../../i18n';
 import { useSession } from '../../session';
 import {
-  catMap, companyMonth, salesChannelKey, subMap, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, sumCat,
+  catMap, companyMonth, salesChannelKey, subMap, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, segmentAdjust, sumCat,
   type CdRow, type ChannelHist, type Grid,
 } from '../../cycle/compute';
 import { deptColumns, orderedDeptCols } from '../../cycle/deptOrder';
@@ -97,7 +97,15 @@ async function loadAll(ws: Workspace, period: string): Promise<Loaded> {
     const chansOf = (d: number) => org.depts.find((x) => x.id === d)?.channels.map((c) => c.channel) ?? [];
     const pidx0 = packIndex(org.packs.map((p) => p.code));
     const chanKey = salesChannelKey(org);
-    await Promise.all([pm, ym].map(async (m) => {
+    // The sales file's customer segments split MT (Modern Trade), MT SSV (Self Service) and MT Bulk (Wholesale).
+    const segMonths = new Set<string>();
+    for (const m of Object.keys(sales.data)) {
+      const seg: Record<string, Record<string, Grid>> = {};
+      for (const [r, x] of Object.entries(sales.extra[m] ?? {})) { const sg = (x as { seg?: Record<string, Grid> } | null)?.seg; if (sg) seg[r] = sg; }
+      const adj = segmentAdjust(org, sales.data[m] ?? {}, seg, m === pm ? fcK : 1);
+      if (adj) { attr[m] = adj; segMonths.add(m); }
+    }
+    await Promise.all([pm, ym].filter((m) => !segMonths.has(m)).map(async (m) => {
       const r = await api<{ list: { deptId: number; channel: string; src?: 'ops' | 'ka'; code?: string; v: Grid }[] }>('GET', `/api/data/ops/attr-sales?month=${m}`).catch(() => ({ list: [] }));
       const k = m === pm ? fcK : 1;
       const heads = new Map<number, Set<string>>();

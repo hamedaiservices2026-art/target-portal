@@ -403,7 +403,17 @@ export function parseFyTarget(sheets: { sheet: string; data: unknown[][] }[], id
 /** month -> route -> pack -> cases */
 export type RouteMonthData = Record<Month, Record<string, Record<string, number>>>;
 
-export type SalesParse = { data: RouteMonthData; checks: Check[]; layout: 'wide' | 'long' };
+/** Sales by customer segment (when the file has a Segment column): month -> route -> segment -> pack -> cases. */
+export type SegmentSales = Record<Month, Record<string, Record<string, Record<string, number>>>>;
+export type SalesParse = { data: RouteMonthData; checks: Check[]; layout: 'wide' | 'long'; seg?: SegmentSales };
+const SEGMENT_NAMES = ['Customer Segment', 'Segment', 'Customer Segment Name', 'Channel Segment'];
+/** The Segment column of a header row, if any. */
+function segmentCol(row: unknown[] | undefined): number | null {
+  if (!row) return null;
+  const want = new Set(SEGMENT_NAMES.map((n) => n.toLowerCase()));
+  const i = row.findIndex((c) => want.has(cellText(c)?.toLowerCase() ?? ''));
+  return i < 0 ? null : i;
+}
 
 /**
  * Route Code (KA: KAE / KAM ID), Product Category, Sales Target Category, then
@@ -414,9 +424,17 @@ export function parseSales(rows: unknown[][], idx: PackIndex, knownRoutes?: Set<
   const unknown = new Set<string>();
   const data: RouteMonthData = {};
   const skipped: Record<Month, number> = {};
+  const seg: SegmentSales = {};
+  let segAt: number | null = null;
+  let segRow: unknown[] = [];
   const add = (m: Month, route: string, pack: string, n: number) => {
     const g = ((data[m] ??= {})[route] ??= {});
     g[pack] = (g[pack] ?? 0) + n;
+    if (segAt !== null) {
+      const name = cellText(segRow[segAt]) || 'Others';
+      const t = (((seg[m] ??= {})[route] ??= {})[name] ??= {});
+      t[pack] = (t[pack] ?? 0) + n;
+    }
   };
   const checks: Check[] = [];
   const long = findHeader(rows, { route: ROUTE_NAMES, pack: PACK_NAMES, period: ['Period', 'Year Month', 'Month'], cases: ['Cases', 'Total Invoiced Cases', 'Invoiced Cases', 'Sales', 'Sales Cases', 'Actual'] }, ['route', 'pack', 'period', 'cases']);
@@ -424,8 +442,10 @@ export function parseSales(rows: unknown[][], idx: PackIndex, knownRoutes?: Set<
   if (long) {
     layout = 'long';
     checks.push(...shiftedCheck(long.row));
+    segAt = segmentCol(rows[long.row] as unknown[]);
     for (const r of rows.slice(long.row + 1)) {
       if (!Array.isArray(r)) continue;
+      segRow = r;
       const route = cellText(r[long.col.route!]);
       const name = cellText(r[long.col.pack!]);
       const m = parseMonth(r[long.col.period!]);
@@ -446,8 +466,10 @@ export function parseSales(rows: unknown[][], idx: PackIndex, knownRoutes?: Set<
       if (m) monthCols.push([i, m]);
     });
     if (monthCols.length === 0) return { data, layout, checks: [...checks, { level: 'error', text: 'No month columns were found next to the pack column.' }] };
+    segAt = segmentCol(rows[h.row] as unknown[]);
     for (const r of rows.slice(h.row + 1)) {
       if (!Array.isArray(r)) continue;
+      segRow = r;
       const route = cellText(r[h.col.route!]);
       const name = cellText(r[h.col.pack!]);
       if (!route || !name || isSubtotal(route) || isSubtotal(name)) continue;
@@ -473,6 +495,11 @@ export function parseSales(rows: unknown[][], idx: PackIndex, knownRoutes?: Set<
   }
   const months = Object.keys(data).sort();
   checks.push({ level: 'info', text: `${layout === 'wide' ? 'Wide' : 'Long'} layout: ${months.length} month(s) (${months[0] ?? '-'} to ${months[months.length - 1] ?? '-'}).` });
+  if (segAt !== null) {
+    const names = [...new Set(Object.values(seg).flatMap((rs) => Object.values(rs).flatMap((g) => Object.keys(g))))].sort();
+    checks.push({ level: 'info', text: `Customer segments: ${names.join(', ')}.` });
+    return { data, checks, layout, seg };
+  }
   return { data, checks, layout };
 }
 

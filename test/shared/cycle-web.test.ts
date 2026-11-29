@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
+import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
 import { packIndex, parseAop, parseChannelGrid, parseNewTargetByPack, parsePrevTargets, parseSales, sheetMonth } from '../../src/web/cycle/parsers';
 
 const idx = packIndex(['CSD_CANS150', 'CSD_PET2250', 'AquafinA_330', 'LIT_PET500']);
@@ -131,6 +131,31 @@ describe('cycle compute', () => {
     // MT SSV sold Water in PAGO (assigned people): the Water cases split by the channels' PAGO sales.
     const r = defaultDeptSplit({ ...base, chanSales: { '2\u0000MT': { AquafinA_330: 30 }, '2\u0000MT SSV': { AquafinA_330: 20 } } });
     expect(r.dm['2']).toMatchObject({ MT: { AquafinA_330: 30 }, 'MT SSV': { AquafinA_330: 20 } });
+  });
+
+  it('customer segments split the MT Head: Modern Trade -> MT, Self Service -> MT SSV, Wholesale -> MT Bulk', () => {
+    const o: Org = { ...org, depts: [org.depts[0]!, { ...org.depts[1]!, channels: [...org.depts[1]!.channels, { channel: 'MT Bulk', grp: 'MT' }] }] };
+    const routes = { R1: { CSD_CANS150: 9 }, M1: { CSD_CANS150: 10 }, V9: { CSD_CANS150: 7 }, X1: { CSD_CANS150: 4 } };
+    const seg = {
+      R1: { 'Food Service': { CSD_CANS150: 9 } },
+      M1: { 'Modern Trade': { CSD_CANS150: 6 }, 'Self Service': { CSD_CANS150: 4 } },
+      V9: { Wholesale: { CSD_CANS150: 7 } },
+      X1: { Groceries: { CSD_CANS150: 4 } },
+    };
+    const adj = segmentAdjust(o, routes, seg)!;
+    // M1 leaves its MT key and splits by segment; V9 (no hierarchy, Wholesale) is MT Bulk; TT and X1 (not an MT segment) stay out.
+    expect(adj).toEqual({ '2\u0000MT': { CSD_CANS150: -10 + 6 }, '2\u0000MT SSV': { CSD_CANS150: 4 }, '2\u0000MT Bulk': { CSD_CANS150: 7 } });
+    expect(segmentAdjust(org, routes, seg)).toBeNull();
+  });
+
+  it('sales file: the Customer Segment column is kept by route', () => {
+    const r = parseSales([
+      ['Product Category', 'HOD Name', 'Route Code', 'Customer Segment', 'Sales Target Category', '2025-12'],
+      ['CSD', 'A', 'M1', 'Modern Trade', 'CSD_CANS150', 6],
+      ['CSD', 'A', 'M1', 'Self Service', 'CSD_CANS150', 4],
+    ], idx);
+    expect(r.data['2025-12']).toEqual({ M1: { CSD_CANS150: 10 } });
+    expect(r.seg?.['2025-12']).toEqual({ M1: { 'Modern Trade': { CSD_CANS150: 6 }, 'Self Service': { CSD_CANS150: 4 } } });
   });
 
   it('share of mix rows per department with channel sub-rows', () => {

@@ -528,3 +528,36 @@ export function reconciliation(org: Org, dept: Record<string, Grid>, calc: DeptC
   }
   return reconcile(lines, abc ? total(abc) : null);
 }
+
+// ---------- customer segments (sales file "Customer Segment" column) ----------
+
+/** Segment -> channel of the Head that has them (MT): Modern Trade (super, hyper) -> MT, Self Service -> MT SSV, Wholesale -> MT Bulk. */
+const SEGMENT_CHANNEL: [RegExp, string][] = [[/wholesale|bulk/i, 'MT Bulk'], [/self\s*-?\s*service|\bssv\b/i, 'MT SSV'], [/modern|super|hyper/i, 'MT']];
+
+/**
+ * The sales of the Head with the MT, MT SSV and MT Bulk channels split by the customer segment of each
+ * row (one month): what to add to the sales by Head & channel (keys "deptId\u0000channel"; the Head's
+ * route sales move out of the channel they were counted in). Routes in no hierarchy whose segments are all
+ * MT segments count too. Null when there is no such Head or no segment data.
+ */
+export function segmentAdjust(org: Org, routes: Record<string, Grid>, seg: Record<string, Record<string, Grid>>, scale = 1): Record<string, Grid> | null {
+  if (!Object.keys(seg).length) return null;
+  const head = org.depts.find((d) => SEGMENT_CHANNEL.every(([, c]) => d.channels.some((x) => x.channel.trim().toLowerCase() === c.toLowerCase())));
+  if (!head) return null;
+  const chanName = (c: string) => head.channels.find((x) => x.channel.trim().toLowerCase() === c.toLowerCase())!.channel;
+  const chanOf = (segment: string) => { const hit = SEGMENT_CHANNEL.find(([re]) => re.test(segment)); return hit ? chanName(hit[1]) : null; };
+  const main = chanName('MT');
+  const idx = routeIndex(org);
+  const keyOf = salesChannelKey(org);
+  const out: Record<string, Grid> = {};
+  const put = (key: string, g: Grid, k: number) => { const t = (out[key] ??= {}); for (const [p, n] of Object.entries(g)) t[p] = (t[p] ?? 0) + n * k; };
+  for (const [r, g] of Object.entries(routes)) {
+    const at = idx.get(r);
+    const s = seg[r];
+    if (at ? at.deptId !== head.id : !s || !Object.keys(s).every((x) => chanOf(x) !== null)) continue;
+    if (at) { const k = keyOf(r); if (k) put(k, g, -1); }
+    if (!s) { put(`${head.id}\u0000${main}`, g, 1); continue; }
+    for (const [x, sg] of Object.entries(s)) put(`${head.id}\u0000${chanOf(x) ?? main}`, sg, scale);
+  }
+  return out;
+}

@@ -94,7 +94,7 @@ export async function uploadRouteRows(db: D1Database, actorId: number, ws: Works
     if (o.extra !== undefined && o.extra !== null) {
       if (typeof o.extra !== 'object' || Array.isArray(o.extra)) throw bad(`${where}: extra must be an object`);
       extra = JSON.stringify(o.extra);
-      if (extra.length > 2000) throw bad(`${where}: extra is too long`);
+      if (extra.length > 20000) throw bad(`${where}: extra is too long`);
     }
     return { ws, kind, month: m, route_code: code, extra_json: extra, values_json: JSON.stringify(packValues(o.values, where)) };
   });
