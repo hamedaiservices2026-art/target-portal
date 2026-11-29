@@ -27,9 +27,12 @@ function spread(cur: Record<string, Grid>, chans: string[], p: string, v: number
   return Object.fromEntries(chans.map((c) => [c, r[c] ?? 0]));
 }
 
-export function CdByCategory({ work, heads, cats, subOf, bench, editable, setWork, baseKey, uploaded }: {
+export function CdByCategory({ work, heads, cats, subOf, bench, company, editable, setWork, baseKey, uploaded }: {
   baseKey: string; uploaded: Grid; work: CdWork; heads: CdHead[]; cats: Map<string, Category>; subOf: (p: string) => string;
-  bench: (p: string, head: CdHead) => Bench; editable: boolean; setWork: (w: CdWork) => void;
+  bench: (p: string, head: CdHead) => Bench;
+  /** The whole company's sales of a pack (every route, also routes no longer in the hierarchy): the Target column's benchmark. */
+  company?: (p: string) => Bench;
+  editable: boolean; setWork: (w: CdWork) => void;
 }) {
   useLang();
   const [err, setErr] = useState<string | null>(null);
@@ -137,7 +140,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, editable, setWor
       <tr key={key} class={cls}>
         <td>{label}</td>
         <td class="num">{editable ? <NumCell value={tgt} label={`${key} ${tc('target')}`} onChange={(n) => setTotal(list, n)} /> : fmtNum(tgt)}</td>
-        {showB && <BenchCells v={tgt} b={sumBench(list.flatMap((p) => heads.map((h) => bench(p, h))))} team />}
+        {showB && <BenchCells v={tgt} b={company ? sumBench(list.map(company)) : sumBench(list.flatMap((p) => heads.map((h) => bench(p, h))))} team />}
         {heads.map((h, i) => {
           const v = list.reduce((s, p) => s + val(p, h), 0);
           return [
@@ -176,6 +179,13 @@ export function CdByCategory({ work, heads, cats, subOf, bench, editable, setWor
       <label class="small cy-bench-toggle">
         <input type="checkbox" data-testid="cd-cat-bench" checked={showB} onChange={(e) => toggleB(e.currentTarget.checked)} />{' '}{tc('showBench')}
       </label>
+      {showB && company && (() => {
+        const all = Object.keys(work.nt);
+        const tot = sumBench(all.map(company));
+        const mine = sumBench(all.flatMap((p) => heads.map((h) => bench(p, h))));
+        const py = Math.round(tot.pago - mine.pago), yy = Math.round(tot.yago - mine.yago);
+        return (py > 0 || yy > 0) && <p class="muted small" data-testid="cd-cat-unassigned">{tc('cdUnassigned', { pago: fmtNum(Math.max(0, py)), yago: fmtNum(Math.max(0, yy)) })}</p>;
+      })()}
       {err && <div class="alert" role="alert">{err}</div>}
       <div class="tablewrap"><table class="ad-table cy-table">
         <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th>{showB && <BenchHead team />}{heads.map((h) => [<th key={h.id} class="num"><bdi>{h.name}</bdi></th>, showB ? <BenchHead key={`b${h.id}`} /> : null])}{editable && <th><span class="visually-hidden">{tc('catReset')}</span></th>}</tr></thead>

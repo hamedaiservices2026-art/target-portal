@@ -874,6 +874,7 @@ export const CY = {
   shiftCancel: ["Cancel the shift", "إلغاء النقل"],
   shiftCancelQ: ["Cancel the shift? The split the Heads have stays as it is.", "إلغاء النقل؟ يبقى التوزيع الذي لدى رؤساء الأقسام كما هو."],
   cdShiftBanner: ["Shift cases between departments: the target already went to the Heads. Keep each pack's total; when you submit, Admin sends the new target to the Heads.", "انقل الكميات بين الأقسام: الهدف أُرسل لرؤساء الأقسام. حافظ على إجمالي كل عبوة؛ عند الإرسال يرسل المسؤول الهدف الجديد لرؤساء الأقسام."],
+  cdUnassigned: ["The Target column's sales are the whole company's, as on the Target by pack tab. {pago} PAGO and {yago} YAGO cases were sold on routes that are not under any Head now (closed or unmapped routes), so the Head columns add up to less.", "مبيعات عمود الهدف هي مبيعات الشركة كلها كما في تبويب الهدف حسب الصنف. {pago} كرتونة من مبيعات الشهر السابق و{yago} من مبيعات العام الماضي بيعت على خطوط ليست تحت أي رئيس الآن (خطوط مغلقة أو غير مربوطة)، لذلك مجموع أعمدة الرؤساء أقل."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

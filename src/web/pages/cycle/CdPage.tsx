@@ -339,6 +339,7 @@ function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: L
   const ym = yagoOf(cycle.period);
   const idx = routeIndex(org);
   const byChan = useMemo(() => groupSales(bench.sales, (r) => { const i = idx.get(r); return i ? `${i.deptId}\u0000${i.channel}` : null; }), [bench.sales]);
+  const companyByMonth = useMemo(() => Object.fromEntries(Object.keys(bench.sales).map((m) => [m, companyMonth(bench.sales, m)])), [bench.sales]);
   if (!work.ntOk) return <p class="card muted">{tc('splitNeedsNt')}</p>;
   const months = cdMonths(work, l);
   // Departments and channels in the order of the department target file (TT, MT, HoReCa, WS…).
@@ -352,8 +353,15 @@ function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: L
   const baseRows = fileOrderRows(layout, packs, cats, bench.under).rows;
   const rows = baseRows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0);
   const subOf = subMap(org.packs);
-  const avgOf = (h: { id: string; chans: string[] }, p: string, ms: string[]) => (ms.length ? ms.reduce((s, m) => s + h.chans.reduce((t, c) => t + (byChan[m]?.[`${h.id}\u0000${c}`]?.[p] ?? 0), 0), 0) / ms.length : 0);
+  // A Head's sales: its channels, plus its routes whose delivery system matches none of them.
+  const chansOf = (h: { chans: string[] }) => (h.chans.includes(NO_CHANNEL) ? h.chans : [...h.chans, NO_CHANNEL]);
+  const avgOf = (h: { id: string; chans: string[] }, p: string, ms: string[]) => (ms.length ? ms.reduce((s, m) => s + chansOf(h).reduce((t, c) => t + (byChan[m]?.[`${h.id}\u0000${c}`]?.[p] ?? 0), 0), 0) / ms.length : 0);
   const headBench = (p: string, h: { id: string; chans: string[] }) => ({ avg: avgOf(h, p, months), pago: avgOf(h, p, [pm]), yago: avgOf(h, p, [ym]) });
+  // The Target column: every route's sales, as on the Target by pack tab (routes closed since then count too).
+  const companyBench = (p: string) => ({
+    avg: months.length ? months.reduce((s, m) => s + (companyByMonth[m]?.[p] ?? 0), 0) / months.length : 0,
+    pago: bench.pagoSales[p] ?? 0, yago: bench.yagoSales[p] ?? 0,
+  });
   const cell = (d: string, c: string, list: string[]) => list.reduce((s, p) => s + (work.dm[d]?.[c]?.[p] ?? 0), 0);
   const salesOf = (m: string, d: string, c: string, list: string[]) => list.reduce((s, p) => s + (byChan[m]?.[`${d}\u0000${c}`]?.[p] ?? 0), 0);
   const bench2 = (d: string, c: string, list: string[]) => salesOf(view === 'pago' ? pm : ym, d, c, list);
@@ -427,7 +435,7 @@ function DeptTab({ work, edit, l, setWork }: { work: CdWork; edit: boolean; l: L
           <label class="small"><input type="radio" name="cd-dist" checked={!byCat} onChange={() => setByCat(false)} data-testid="cd-dist-pack" /> {tc('cdDistPack')}</label>
         </div>
       )}
-      {hasSplit && byCat && <CdByCategory baseKey={`${cycle.ws}-${cycle.period}`} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} editable={edit} setWork={setWork} />}
+      {hasSplit && byCat && <CdByCategory baseKey={`${cycle.ws}-${cycle.period}`} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} editable={edit} setWork={setWork} />}
       <Section title={tc('deptTitle', { period: cycle.period })} right={
         <div class="toolbar">
           {edit && calcOn && prevOk && <button type="button" class="btn primary" data-testid="split-prev" onClick={() => split('prev')}>{tc('splitByPrev')}</button>}
