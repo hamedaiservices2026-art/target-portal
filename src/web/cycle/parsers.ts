@@ -413,6 +413,7 @@ export type SalesParse = { data: RouteMonthData; checks: Check[]; layout: 'wide'
 export function parseSales(rows: unknown[][], idx: PackIndex, knownRoutes?: Set<string>): SalesParse {
   const unknown = new Set<string>();
   const data: RouteMonthData = {};
+  const skipped: Record<Month, number> = {};
   const add = (m: Month, route: string, pack: string, n: number) => {
     const g = ((data[m] ??= {})[route] ??= {});
     g[pack] = (g[pack] ?? 0) + n;
@@ -432,6 +433,7 @@ export function parseSales(rows: unknown[][], idx: PackIndex, knownRoutes?: Set<
       if (!route || !name || !m || n === null) continue;
       const code = resolvePack(idx, name, unknown);
       if (code) add(m, route, code, n);
+      else skipped[m] = (skipped[m] ?? 0) + n;
     }
   } else {
     const h = findHeader(rows, { route: ROUTE_NAMES, pack: PACK_NAMES }, ['route', 'pack']);
@@ -450,14 +452,20 @@ export function parseSales(rows: unknown[][], idx: PackIndex, knownRoutes?: Set<
       const name = cellText(r[h.col.pack!]);
       if (!route || !name || isSubtotal(route) || isSubtotal(name)) continue;
       const code = resolvePack(idx, name, unknown);
-      if (!code) continue;
+      if (!code) {
+        for (const [i, m] of monthCols) { const n = cellNumber(r[i]); if (n !== null) skipped[m] = (skipped[m] ?? 0) + n; }
+        continue;
+      }
       for (const [i, m] of monthCols) {
         const n = cellNumber(r[i]);
         if (n !== null) add(m, route, code, n);
       }
     }
   }
-  checks.push(...unknownPacksCheck(unknown));
+  checks.push(...unknownPacksCheck(unknown).map((c) => {
+    const lost = Object.entries(skipped).filter(([, n]) => n !== 0).sort(([a], [b]) => a.localeCompare(b));
+    return lost.length ? { ...c, text: `${c.text}. Cases left out: ${lost.map(([m, n]) => `${m} ${Math.round(n).toLocaleString('en-US')}`).join(', ')}` } : c;
+  }));
   if (knownRoutes) {
     const routes = new Set(Object.values(data).flatMap((g) => Object.keys(g)));
     const notMapped = [...routes].filter((r) => !knownRoutes.has(r));

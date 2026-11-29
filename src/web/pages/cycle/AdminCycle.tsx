@@ -1211,7 +1211,15 @@ function StartTab({ ws, period, l, reload, part }: { ws: Workspace; period: stri
             parse={({ rows }) => {
               const r = parseSales(rows!, idx, routes);
               peopleIds.current = parsePeopleIds(rows!);
-              return { checks: r.checks, summary: tc('sumMonths', { n: Object.keys(r.data).length }), payload: r.data };
+              // What will be saved, by month and category: to compare with the file's own totals.
+              const cm = catMap(org);
+              const byCat = Object.keys(r.data).sort().reverse().slice(0, 14).map((m) => {
+                const t: Record<string, number> = {};
+                for (const g of Object.values(r.data[m]!)) for (const [p, n] of Object.entries(g)) { const c = cm.get(p) ?? 'LRB-Others'; t[c] = (t[c] ?? 0) + n; }
+                const all = Object.values(t).reduce((a, b) => a + b, 0);
+                return { level: 'info' as const, text: `${m}: ${CATEGORIES.map((c) => `${c} ${fmtNum(Math.round(t[c] ?? 0))}`).join(' · ')} · ${tc('total')} ${fmtNum(Math.round(all))}` };
+              });
+              return { checks: [...r.checks, ...byCat], summary: tc('sumMonths', { n: Object.keys(r.data).length }), payload: r.data };
             }}
             upload={async (p, file, prog) => {
               const n = await uploadRoutes(ws, 'sales', p as RouteMonthData, null, file, prog);
