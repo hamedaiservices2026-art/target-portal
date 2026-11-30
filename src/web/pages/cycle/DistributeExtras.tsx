@@ -474,7 +474,7 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
       {err && <div class="alert" role="alert">{err}</div>}
       {msg && <div class="small ok-text" role="status" data-testid="cat-split-msg">{msg}</div>}
       <div class="tablewrap"><table class="ad-table cy-table">
-        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th><th class="num" title={tc('catMovedHelp')}>{t('dsColMoved')}</th>{bench && <BenchHead team />}{people.map((c) => [<th key={c.key} class="num"><bdi>{c.label}</bdi>{c.sub && <div class="muted small">{c.sub}</div>}</th>, <th key={`s${c.key}`} class="num" title={tc('shareHelp')}>{tc('shareCol')}</th>, bench ? <BenchHead key={`b${c.key}`} /> : null])}</tr></thead>
+        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th><th class="num" title={tc('catMovedHelp')}>{t('dsColMoved')}</th>{bench && <BenchHead team />}{people.map((c) => [<th key={c.key} class="num"><bdi>{c.label}</bdi>{c.sub && <div class="muted small">{c.sub}</div>}</th>, <th key={`s${c.key}`} class="num share" title={tc('shareHelp')}>{tc('shareCol')}</th>, bench ? <BenchHead key={`b${c.key}`} /> : null])}</tr></thead>
         <tbody>{CATEGORIES.flatMap((c) => {
           const packs = inCat(c);
           if (!packs.length) return [];

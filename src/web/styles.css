@@ -5,6 +5,7 @@
   --brand: #0b4ea2; --ok: #1f8a4c; --ok-bg: #e7f5ec; --bad: #c62f2f; --bad-bg: #fbeaea; --row-bg: #fbeaea; --row-line: #ead7d7; --err-bg: #ffd28a; --err-ink: #7a3300;
   --warn: #a66300; --warn-bg: #fdf3e1; --chip: #eef2f7; --input: #ffffff; --grp: #e9eef6;
   --on-brand: #ffffff;
+  --th-bg: #0b4ea2; --th-ink: #ffffff; --th-share-bg: #d6e4f7; --th-share-ink: #0b4ea2; --th-bench-bg: #fdf3e1; --th-bench-ink: #7a4a00;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -12,6 +13,7 @@
     --brand: #6aa5ff; --ok: #5fd08f; --ok-bg: #16301f; --bad: #ff7a7a; --bad-bg: #3a1c1c; --row-bg: #2a1f22; --row-line: #3d2e32; --err-bg: #5a3a0a; --err-ink: #ffd28a;
     --warn: #f2b45a; --warn-bg: #3a2c14; --chip: #232b36; --input: #11161d; --grp: #1f2836;
     --on-brand: #0b1220;
+    --th-bg: #1d3f73; --th-ink: #ffffff; --th-share-bg: #1e2f48; --th-share-ink: #9cc3ff; --th-bench-bg: #3a2c14; --th-bench-ink: #f2b45a;
   }
 }
 :root[data-theme="dark"] {
@@ -19,6 +21,7 @@
   --brand: #6aa5ff; --ok: #5fd08f; --ok-bg: #16301f; --bad: #ff7a7a; --bad-bg: #3a1c1c; --row-bg: #2a1f22; --row-line: #3d2e32; --err-bg: #5a3a0a; --err-ink: #ffd28a;
   --warn: #f2b45a; --warn-bg: #3a2c14; --chip: #232b36; --input: #11161d; --grp: #1f2836;
   --on-brand: #0b1220;
+  --th-bg: #1d3f73; --th-ink: #ffffff; --th-share-bg: #1e2f48; --th-share-ink: #9cc3ff; --th-bench-bg: #3a2c14; --th-bench-ink: #f2b45a;
 }
 
 * { box-sizing: border-box; }
@@ -500,3 +503,12 @@ td.bench .gsub { display: block; font-size: 11px; }
 .ft-table tbody tr[style] td.ft-pack { background: var(--ft-bg); }
 .warn-text { color: var(--warn); }
 .hc-table th:not(.num), .hc-table td:not(.num) { text-align: start; }
+
+/* Table headers: navy for the main columns, light blue for Share, light amber for the sales columns
+   (Avg sales, PAGO, YAGO). The filter row under a header stays plain. */
+table thead tr:not(.h2) th { background: var(--th-bg); color: var(--th-ink); border-color: color-mix(in srgb, var(--th-ink) 25%, var(--th-bg)); }
+table thead tr:not(.h2) th :is(.sub, .muted, .small, a, .btn.link) { color: inherit; opacity: .85; }
+table thead tr:not(.h2) th.share { background: var(--th-share-bg); color: var(--th-share-ink); }
+table thead tr:not(.h2) th.bench { background: var(--th-bench-bg); color: var(--th-bench-ink); }
+.tablewrap :not(.ft-table) > thead > tr:not(.h2) > th:first-child { background: var(--th-bg); color: var(--th-ink); }
+.tablewrap thead tr:not(.h2) th.mem .who { color: inherit; }

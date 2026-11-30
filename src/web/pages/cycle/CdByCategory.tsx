@@ -268,8 +268,8 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
         {editable && fixable && <>{' '}<button type="button" class="btn" data-testid="cd-balance-packs" title={tc('cdBalanceHelp')} onClick={balanceAll}>{tc('cdBalance')}</button></>}</p>}
       {err && <div class="alert" role="alert">{err}</div>}
       <div class="tablewrap"><table class="ad-table cy-table">
-        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>{showB && <BenchHead team />}{heads.map((h) => [<th key={h.id} class="num"><bdi>{split(h) ? tc('totalOf', { name: h.name }) : h.name}</bdi></th>, <th key={`s${h.id}`} class="num" title={tc('shareHelp')}>{tc('shareCol')}</th>, showB ? <BenchHead key={`b${h.id}`} /> : null,
-          ...(split(h) ? h.chans.flatMap((c) => [<th key={`${h.id}-${c}`} class="num cd-chan"><bdi>{c}</bdi></th>, <th key={`s${h.id}-${c}`} class="num cd-chan" title={tc('shareHelp')}>{tc('shareCol')}</th>, showB ? <BenchHead key={`b${h.id}-${c}`} /> : null]) : [])])}{editable && <th><span class="visually-hidden">{tc('catReset')}</span></th>}</tr></thead>
+        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>{showB && <BenchHead team />}{heads.map((h) => [<th key={h.id} class="num"><bdi>{split(h) ? tc('totalOf', { name: h.name }) : h.name}</bdi></th>, <th key={`s${h.id}`} class="num share" title={tc('shareHelp')}>{tc('shareCol')}</th>, showB ? <BenchHead key={`b${h.id}`} /> : null,
+          ...(split(h) ? h.chans.flatMap((c) => [<th key={`${h.id}-${c}`} class="num cd-chan"><bdi>{c}</bdi></th>, <th key={`s${h.id}-${c}`} class="num cd-chan share" title={tc('shareHelp')}>{tc('shareCol')}</th>, showB ? <BenchHead key={`b${h.id}-${c}`} /> : null]) : [])])}{editable && <th><span class="visually-hidden">{tc('catReset')}</span></th>}</tr></thead>
         <tbody>{CATEGORIES.flatMap((c) => {
           const list = inCat(c);
           if (!list.length) return [];
