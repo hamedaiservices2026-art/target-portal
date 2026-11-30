@@ -352,6 +352,22 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
     return gap ? [`${c.label} ${g} ${gap > 0 ? '+' : ''}${fmtNum(gap)}`] : [];
   }));
   const canSubmit = canSave && allOk && catChecks.ok && noSalesman.length === 0;
+  // Why Submit waits, in words: each pack and category that does not pass, and what it needs.
+  const why: string[] = [];
+  if (editable && !canSubmit) {
+    if (stale) why.push(tc('whyStale'));
+    if (anyInvalid) why.push(tc('whyInvalid'));
+    const bad = codes.filter((p) => !info(p).check.ok);
+    for (const p of bad.slice(0, 12)) {
+      const ck = info(p).check;
+      why.push(ck.status === 'moved_too_much' ? tc('whyMoved', { p, m: fmtNum(ck.moved), c: fmtNum(ck.cap) })
+        : ck.status === 'person_over_cap' ? tc('whyPerson', { p, list: ws.children.map((c, i) => ({ c, d: Math.abs((info(p).nums[i] ?? 0) - (base[p]?.[i] ?? 0)), cap: ck.caps[i] ?? ck.cap })).filter((x) => x.d > x.cap).map((x) => `${x.c.label} ${fmtNum(x.d)} / ${fmtNum(x.cap)}`).join(', ') })
+        : `${p}: ${statusText(ck)}`);
+    }
+    if (bad.length > 12) why.push(tc('whyMore', { n: bad.length - 12 }));
+    for (const [c, ck] of Object.entries(catChecks.byCat)) if (!ck.ok) why.push(tc('whyCat', { c, m: fmtNum(ck.moved), cap: fmtNum(ck.cap) }));
+    if (noSalesman.length) why.push(tc('whySalesman', { n: noSalesman.length }));
+  }
 
   function handleError(e: unknown) {
     if (e instanceof ApiError) {
@@ -564,6 +580,12 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
           </>
         )}
       </div>
+      {why.length > 0 && (
+        <div class="banner warn small" role="status" data-testid="submit-why">
+          <b>{tc('whyTitle')}</b>
+          <ul style={{ margin: '4px 0 0', paddingInlineStart: '18px' }}>{why.map((w) => <li key={w}>{w}</li>)}</ul>
+        </div>
+      )}
       {editable && noSalesman.length > 0 && (
         <div class="banner warn" role="status" data-testid="salesman-missing">
           {tc('salesmanMissing', { n: noSalesman.length, list: noSalesman.slice(0, 10).join(', ') + (noSalesman.length > 10 ? '…' : '') })}

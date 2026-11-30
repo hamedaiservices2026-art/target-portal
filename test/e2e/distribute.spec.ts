@@ -34,6 +34,7 @@ test('a short pack blocks submit; moving the cases to another route makes it OK'
 
   await cell(page, PET, '314023').fill('4815');
   await expect(status(page, PET)).toHaveText('Short by 200');
+  await expect(page.getByTestId('submit-why')).toContainText(`${PET}: Short by 200`);
   await expect(page.getByTestId(`hint-${PET}-0`)).toHaveText('-200 from 5,015');
   await expect(submitBtn(page)).toBeDisabled();
 
