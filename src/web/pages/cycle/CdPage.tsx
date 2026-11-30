@@ -19,7 +19,7 @@ import { errText, PageHead } from '../../components/AdminBits';
 import { fmtNum, useLang } from '../../i18n';
 import { useSession } from '../../session';
 import {
-  catMap, companyMonth, salesChannelKey, subMap, withSalesPacks, keepCategoryTotals, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, segmentAdjust, sumCat,
+  catMap, companyMonth, salesChannelKey, subMap, withSalesPacks, keepCategoryTotals, categoryFirstSplit, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, segmentAdjust, sumCat,
   type CdRow, type ChannelHist, type Grid,
 } from '../../cycle/compute';
 import { deptColumns, orderedDeptCols } from '../../cycle/deptOrder';
@@ -382,6 +382,8 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
   const [view, setView] = useState<View>('cases');
   const [hideZero, setHideZero] = useState(true);
   const [byCat, setByCat] = useState(true);
+  // The whole split above the category table: by category, then by pack (default), or by pack directly.
+  const [splitMode, setSplitMode] = useState<'cat' | 'pack'>('cat');
   const [upChecks, setUpChecks] = useState<Check[] | null>(null);
   const [sh, setSh] = useState<{ p: string; from: string; to: string; n: string }>({ p: '', from: '', to: '', n: '' });
   // A target sent already split by department: the CD may still choose to distribute it by sales.
@@ -491,6 +493,8 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
   /** Above the category table: the whole target split again (the category table changes too). */
   function splitWhole(how: How) {
     const r = splitFor(work, l, work.nt, how);
+    // By category, then by pack: the Heads' category totals by (PAGO + average sales) ÷ 2 first.
+    if (how === 'sales' && splitMode === 'cat') categoryFirstSplit({ dm: r.dm, nt: work.nt, org: l.org, sales: l.bench.sales, period: l.cycle.period, avgMonths: cdMonths(work, l) });
     setWork({ ...work, dm: r.dm, basis: r.basis, splitNt: { ...work.nt } });
   }
   function split(how: How) {
@@ -571,6 +575,10 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
       {hasSplit && byCat && edit && calcOn && (
         <div class="toolbar cd-split-bar" data-testid="split-bar-cat">
           <b class="small">{tc('splitAllTitle')}</b>
+          <select value={splitMode} aria-label={tc('splitModeLabel')} data-testid="cd-split-mode" onChange={(e) => setSplitMode(e.currentTarget.value as 'cat' | 'pack')}>
+            <option value="cat">{tc('splitModeCat')}</option>
+            <option value="pack">{tc('splitModePack')}</option>
+          </select>
           {prevOk && <button type="button" class="btn" data-testid="split-prev-cat" onClick={() => splitWhole('prev')}>{tc('splitByPrev')}</button>}
           <button type="button" class="btn" data-testid="split-avg-cat" onClick={() => splitWhole('sales')}>{tc('splitAll')}</button>
         </div>

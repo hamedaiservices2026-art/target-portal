@@ -390,10 +390,10 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   }
 
   /** PUT the draft; returns the new version. */
-  async function putDraft(over?: { values: Record<string, number[]>; split: Record<string, Record<string, number>> }): Promise<number> {
+  async function putDraft(over?: { values: Record<string, number[]>; split: Record<string, Record<string, number>>; cats?: CatTargets }): Promise<number> {
     const values = Object.fromEntries(ws!.children.map((c, i) => [c.key, Object.fromEntries(codes.map((p) => [p, over?.values[p]?.[i] ?? info(p).nums[i]!]))]));
     const res = await api<{ version: number }>('PUT', `/api/months/${mid}/nodes/${nid}/draft`, {
-      values, version, cats: Object.keys(cats).length ? cats : null, split: over ? over.split : split,
+      values, version, cats: (() => { const c = over?.cats ?? cats; return Object.keys(c).length ? c : null; })(), split: over ? over.split : split,
     });
     clearMirrors(mid, nid);
     setDirty(false);
@@ -419,18 +419,19 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
 
   /** Save and split by pack: the packs split by average sales within the category totals (not counted in
    *  the threshold), saved; the shifts made after it are measured from this split. */
-  async function onSaveSplit(next: Record<string, number[]> | null) {
+  async function onSaveSplit(next: Record<string, number[]> | null, newCats?: CatTargets) {
     if (!canSave || !ws) return;
     const vals = next ?? Object.fromEntries(codes.map((p) => [p, info(p).nums.map((n) => (Number.isFinite(n) ? n : 0))]));
     const full = Object.fromEntries(codes.map((p) => [p, vals[p] ?? info(p).nums.map((n) => (Number.isFinite(n) ? n : 0))]));
     const sp = Object.fromEntries(ws.children.map((c, i) => [c.key, Object.fromEntries(codes.map((p) => [p, full[p]![i] ?? 0]))]));
     setRaw((prev) => ({ ...prev, ...Object.fromEntries(Object.entries(full).map(([p, v]) => [p, v.map(fmtNum)])) }));
     setSplitState(sp);
+    if (newCats) setCatsState(newCats);
     setBusy('save');
     setNotice(null);
     setError(null);
     try {
-      await putDraft({ values: full, split: sp });
+      await putDraft({ values: full, split: sp, cats: newCats });
       setNotice('dsSaved');
     } catch (e) {
       handleError(e);
@@ -602,7 +603,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       <BenchControls ws={ws} b={bench} />
       <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} cats={cats} onCats={setCats} onSplit={onSplit} />
       <ByCategory ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn}
-        onApply={apply} onSaveSplit={canSave ? (v) => void onSaveSplit(v) : undefined} saving={busy !== null} cats={cats} onCats={setCats}
+        onApply={apply} onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} cats={cats} onCats={setCats}
         catCheck={(c) => catChecks.byCat[c]} onReset={onResetAll} />
       {catGaps.length > 0 && <div class="banner warn small" data-testid="cat-gaps">{tc('catGapsBanner', { list: catGaps.join(' · ') })}</div>}
       {ws.children.some((c) => c.key.startsWith('l:')) && <SalesmanPanel ws={ws} mid={mid} onChanged={() => void load()} />}

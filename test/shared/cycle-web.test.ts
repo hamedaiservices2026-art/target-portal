@@ -323,3 +323,39 @@ describe('checkHierarchy', () => {
     expect(r.noCd).toBe(false);
   });
 });
+
+describe('split by (PAGO + average sales) ÷ 2', () => {
+  it('splits a category as in the Excel: CSD 554,964 between three supervisors', async () => {
+    const { mixWeight, splitByWeights } = await import('../../src/web/cycle/split');
+    const w = [{ avg: 222615, pago: 208102 }, { avg: 191799, pago: 175399 }, { avg: 233659, pago: 215206 }].map(mixWeight);
+    expect(w).toEqual([215358.5, 183599, 224432.5]);
+    const per = splitByWeights(554964, w, [0, 0, 0]);
+    expect(per).toEqual([191720, 163446, 199798]);
+    expect(per.reduce((a, b) => a + b, 0)).toBe(554964);
+  });
+  it('falls back to the cases now, then evenly', async () => {
+    const { splitByWeights } = await import('../../src/web/cycle/split');
+    expect(splitByWeights(100, [0, 0], [30, 10])).toEqual([75, 25]);
+    expect(splitByWeights(10, [0, 0], [0, 0])).toEqual([5, 5]);
+  });
+});
+
+describe('categoryFirstSplit', () => {
+  it('splits each category between the Heads by (PAGO + Avg) ÷ 2 of the category, then balances the packs', async () => {
+    const { categoryFirstSplit, defaultDeptSplit: dds } = await import('../../src/web/cycle/compute');
+    const o: Org = { ...org, packs: [...org.packs, { code: 'CSD_PET1000', grp: 'CSD', active: true, sort: 3 }] };
+    const s = {
+      '2026-07': { R1: { CSD_CANS150: 30 }, M1: { CSD_PET1000: 10 } },
+      '2026-08': { R1: { CSD_CANS150: 30 }, M1: { CSD_PET1000: 10 } },
+      '2026-09': { R1: { CSD_CANS150: 30 }, M1: { CSD_PET1000: 10 } },
+    };
+    const nt = { CSD_CANS150: 600, CSD_PET1000: 400 };
+    const r = dds({ period: '2026-10', nt, org: o, sales: s, avgMonths: ['2026-07', '2026-08', '2026-09'], deptChannel: {} });
+    expect(categoryFirstSplit({ dm: r.dm, nt, org: o, sales: s, period: '2026-10', avgMonths: ['2026-07', '2026-08', '2026-09'] })).toBe(true);
+    const dept = (d: string) => Object.values(r.dm[d] ?? {}).reduce((a, g) => a + (g.CSD_CANS150 ?? 0) + (g.CSD_PET1000 ?? 0), 0);
+    // CSD weights: TT (30 + 30) / 2 = 30, MT (10 + 10) / 2 = 10 -> 750 / 250 of 1,000.
+    expect([dept('1'), dept('2')]).toEqual([750, 250]);
+    const pack = (p: string) => Object.values(r.dm).reduce((a, ch) => a + Object.values(ch).reduce((b, g) => b + (g[p] ?? 0), 0), 0);
+    expect([pack('CSD_CANS150'), pack('CSD_PET1000')]).toEqual([600, 400]);
+  });
+});

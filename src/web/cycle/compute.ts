@@ -655,3 +655,42 @@ export function segmentAdjust(org: Org, routes: Record<string, Grid>, seg: Recor
   }
   return out;
 }
+
+/**
+ * The CD's split "by category, then by pack": each category's target between the Heads by
+ * (PAGO + average sales of the months) ÷ 2 of the category, each Head's channels keeping their share of
+ * the category in the split given, then the packs balanced within those totals (seeded by the split given,
+ * which is by pack with the same formula). The split given (dm) is changed in place; false when a category
+ * could not be balanced (it keeps the split given).
+ */
+export function categoryFirstSplit(args: {
+  dm: Record<string, Record<string, Grid>>; nt: Grid; org: Org; sales: RouteMonthData; period: Month; avgMonths: Month[];
+}): boolean {
+  const { dm, nt, org, sales, period, avgMonths } = args;
+  const cats = catMap(org);
+  const idx = routeIndex(org);
+  const pm = pagoOf(period);
+  const byDept = groupSales(sales, (r) => { const i = idx.get(r); return i ? String(i.deptId) : null; });
+  const depts = Object.keys(dm);
+  const cols: [string, string][] = depts.flatMap((d) => Object.keys(dm[d] ?? {}).map((c): [string, string] => [d, c]));
+  let ok = true;
+  for (const c of CATEGORIES) {
+    const list = Object.keys(nt).filter((p) => (cats.get(p) ?? 'LRB-Others') === c && (nt[p] ?? 0) > 0);
+    if (!list.length) continue;
+    const target = list.reduce((s, p) => s + Math.round(nt[p] ?? 0), 0);
+    const w = Object.fromEntries(depts.map((d) => [d,
+      (list.reduce((s, p) => s + avgOf(byDept, d, p, avgMonths), 0) + list.reduce((s, p) => s + (byDept[pm]?.[d]?.[p] ?? 0), 0)) / 2]));
+    if (!depts.some((d) => (w[d] ?? 0) > 0)) continue;
+    const perDept = splitByWeights(target, depts, w);
+    const want: number[] = [];
+    for (const d of depts) {
+      const chans = Object.keys(dm[d] ?? {});
+      const cw = Object.fromEntries(chans.map((ch) => [ch, list.reduce((s, p) => s + (dm[d]?.[ch]?.[p] ?? 0), 0)]));
+      const any = chans.some((ch) => (cw[ch] ?? 0) > 0);
+      const per = chans.length === 1 ? { [chans[0]!]: perDept[d] ?? 0 } : splitByWeights(perDept[d] ?? 0, chans, any ? cw : Object.fromEntries(chans.map((ch) => [ch, 1])));
+      for (const ch of chans) want.push(per[ch] ?? 0);
+    }
+    if (!balancePacks(dm, list, cols, nt, want)) ok = false;
+  }
+  return ok;
+}
