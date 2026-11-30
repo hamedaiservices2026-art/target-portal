@@ -34,15 +34,40 @@ export async function writeXlsx(fileName: string, columns: string[], rows: (stri
   await write([header, ...toCells(rows, kinds)] as never).toFile(fileName);
 }
 
-/** Builds an .xlsx with several sheets (each with a bold header row) and downloads it. */
-export async function writeXlsxSheets(fileName: string, sheets: { name: string; columns: string[]; rows: (string | number)[][] }[]): Promise<void> {
+/** Header colours as on screen: navy for the main columns, light blue for Share, light amber for the sales columns. */
+const HEAD_STYLE = {
+  main: { backgroundColor: '#0b4ea2', textColor: '#ffffff' },
+  share: { backgroundColor: '#d6e4f7', textColor: '#0b4ea2' },
+  bench: { backgroundColor: '#fdf3e1', textColor: '#7a4a00' },
+} as const;
+export type HeadKind = keyof typeof HEAD_STYLE;
+
+/**
+ * Builds an .xlsx with several sheets and downloads it: the header row in the screen's colours (by `kinds`),
+ * numbers with a thousands separator, rows in `bold` (e.g. totals) in bold on light blue, borders, frozen header.
+ */
+export async function writeXlsxSheets(fileName: string, sheets: { name: string; columns: string[]; kinds?: HeadKind[]; rows: (string | number)[][]; bold?: (row: (string | number)[]) => boolean }[]): Promise<void> {
   const { default: write } = await import('write-excel-file/browser');
-  const data = sheets.map((s) => ({ sheet: s.name.slice(0, 31), stickyRowsCount: 1, data: [s.columns.map((value) => ({ value, fontWeight: 'bold' as const })), ...toCells(s.rows)] }));
+  const border = { borderColor: '#d0d5dc', borderStyle: 'thin' };
+  const data = sheets.map((s) => ({
+    sheet: s.name.slice(0, 31), stickyRowsCount: 1,
+    columns: s.columns.map((c, i) => ({ width: Math.min(40, Math.max(10, c.length + 2, ...s.rows.map((r) => String(r[i] ?? '').length + 3))) })),
+    data: [
+      s.columns.map((value, i) => ({ value, fontWeight: 'bold' as const, wrap: true, align: i === 0 ? 'left' : 'center', ...HEAD_STYLE[s.kinds?.[i] ?? 'main'], ...border })),
+      ...s.rows.map((r) => {
+        const b = s.bold?.(r) ?? false;
+        return r.map((v) => ({
+          value: v, ...(typeof v === 'number' ? { type: Number, format: Number.isInteger(v) ? '#,##0' : '#,##0.0' } : { type: String }),
+          ...(b ? { fontWeight: 'bold' as const, backgroundColor: '#e9eef6' } : {}), ...border,
+        }));
+      }),
+    ],
+  }));
   await write(data as never).toFile(fileName);
 }
 
-/** Rows as they are (the first row in bold) into an .xlsx, downloaded. */
-export async function writeXlsxRows(fileName: string, rows: (string | number)[][]): Promise<void> {
-  const [head, ...body] = rows;
-  await writeXlsx(fileName, (head ?? []).map(String), body);
+/** One styled sheet (cells as write-excel-file takes them) into an .xlsx, downloaded. */
+export async function writeXlsxStyled(fileName: string, sheet: { data: unknown[][]; columns: { width: number }[]; heads: number }): Promise<void> {
+  const { default: write } = await import('write-excel-file/browser');
+  await write(sheet.data as never, { columns: sheet.columns, stickyRowsCount: sheet.heads } as never).toFile(fileName);
 }

@@ -18,7 +18,7 @@ import { useAsync } from '../../cycle/load';
 import { fmtGap, gapClass, MonthPicker, NumCell } from '../../cycle/ui';
 import { balancePacks, keepCategoryTotals, type Grid } from '../../cycle/compute';
 import { mixWeight, splitByWeights } from '../../cycle/split';
-import { writeXlsxSheets } from '../../excel';
+import { writeXlsxSheets, type HeadKind } from '../../excel';
 import { TableWrap } from '../../components/TableWrap';
 
 type PackMeta = Record<string, { grp: string; sub: string | null }>;
@@ -566,6 +566,10 @@ export function DownloadTables({ ws, codes, info, totals, bench, cats = {} }: {
   const r1 = (x: number) => Math.round(x * 10) / 10;
   const personCols = (name: string) => [name, `${name} · ${tc('shareCol')} %`, ...(bench ? [`${name} · ${tc('avgSales')}`, `${name} · PAGO`, `${name} · YAGO`] : [])];
   const head = (first: string[]) => [...first, tc('target'), ...(bench ? [tc('avgSales'), 'PAGO', 'YAGO'] : []), ...people.flatMap((c) => personCols(c.sub ? `${c.label} (${c.sub})` : c.label))];
+  // The header colours as on screen: navy, Share light blue, the sales columns light amber.
+  const kinds = (n: number): HeadKind[] => [...Array<HeadKind>(n + 1).fill('main'), ...(bench ? Array<HeadKind>(3).fill('bench') : []),
+    ...people.flatMap((): HeadKind[] => ['main', 'share', ...(bench ? Array<HeadKind>(3).fill('bench') : [])])];
+  const isBold = (r: (string | number)[]) => r[0] === tc('total') || r[1] === '';
   const benchCells = (b: Bench) => (bench ? [Math.round(b.avg), Math.round(b.pago), Math.round(b.yago)] : []);
   const line = (first: string[], packs: string[], val: (i: number) => number) => {
     const tgt = packs.reduce((a, p) => a + (totals[p] ?? 0), 0);
@@ -593,8 +597,8 @@ export function DownloadTables({ ws, codes, info, totals, bench, cats = {} }: {
       packRows.push(line([tc('total'), '', ''], codes, (i) => sum(codes, i)));
       const name = `${ws.month.period}_${ws.node.name}`.replace(/[^\p{L}\p{N}_-]+/gu, '_');
       await writeXlsxSheets(`target_${name}.xlsx`, [
-        { name: tc('distByCategory'), columns: head([tc('category'), tc('subCategory')]), rows: catRows },
-        { name: tc('distByPack'), columns: head([tc('category'), tc('subCategory'), tc('pack')]), rows: packRows },
+        { name: tc('distByCategory'), columns: head([tc('category'), tc('subCategory')]), kinds: kinds(2), rows: catRows, bold: isBold },
+        { name: tc('distByPack'), columns: head([tc('category'), tc('subCategory'), tc('pack')]), kinds: kinds(3), rows: packRows, bold: (r) => r[0] === tc('total') },
       ]);
     } catch (e) {
       setErr(errText(e));

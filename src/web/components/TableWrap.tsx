@@ -2,10 +2,10 @@
 // (header rows, then the rows shown; typed numbers from their inputs) goes into an .xlsx.
 import type { ComponentChildren } from 'preact';
 import { useRef, useState } from 'preact/hooks';
-import { tableRows } from '../cycle/tableRows';
+import { tableSheet } from '../cycle/tableRows';
 import { tc } from '../cycle/i18n';
 import { useLang } from '../i18n';
-import { writeXlsxRows } from '../excel';
+import { writeXlsxStyled } from '../excel';
 
 type Props = { class?: string; children?: ComponentChildren; [attr: string]: unknown };
 
@@ -30,7 +30,7 @@ export function TableWrap({ class: cls, children, ...rest }: Props) {
     setBusy(true);
     try {
       const name = titleOf(box.current!).replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_|_$/g, '').slice(0, 60) || 'table';
-      await writeXlsxRows(`${name}_${new Date().toISOString().slice(0, 10)}.xlsx`, tableRows(table));
+      await writeXlsxStyled(`${name}_${new Date().toISOString().slice(0, 10)}.xlsx`, tableSheet(table));
     } finally {
       setBusy(false);
     }
