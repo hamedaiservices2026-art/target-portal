@@ -962,6 +962,7 @@ export const CY = {
   splitDirectTitle: ["Split each pack directly between the team:", "توزيع كل عبوة مباشرة على الفريق:"],
   distDownload: ["Download Excel", "تنزيل Excel"],
   distDownloadHelp: ["Both tables (by category and by pack) with each person's cases, share % and sales, as they are on screen now.", "الجدولان (حسب الفئة وحسب العبوة) مع حالات كل شخص وحصته % ومبيعاته، كما تظهر الآن على الشاشة."],
+  tableDownload: ["Download Excel", "تنزيل Excel"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

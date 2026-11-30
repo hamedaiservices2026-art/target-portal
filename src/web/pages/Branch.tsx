@@ -8,6 +8,7 @@ import { api, ApiError } from '../api';
 import { StatusPill } from '../components/StatusPill';
 import { fmtPeriod } from '../format';
 import { fmtNum, t, useLang, type TextKey } from '../i18n';
+import { TableWrap } from '../components/TableWrap';
 
 const GROUPS: { grp: PackGroup; label: TextKey; id: string }[] = [
   { grp: 'CSD', label: 'dsTabCSD', id: 'csd' },
@@ -92,7 +93,7 @@ export function Branch({ mid = '', nid = '' }: { mid?: string; nid?: string }) {
         </div>
         <a class="btn" href={`/m/${mid}/n/${nid}`}>{t('backToDistribution')}</a>
       </div>
-      <div class="card tablewrap">
+      <TableWrap class="card">
         <table class="branch-table" data-testid="branch-table">
           <thead>
             <tr>
@@ -116,7 +117,7 @@ export function Branch({ mid = '', nid = '' }: { mid?: string; nid?: string }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableWrap>
     </section>
   );
 }

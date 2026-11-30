@@ -12,6 +12,7 @@ import { fmtDateTime } from '../../format';
 import { t, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
 import { useSession } from '../../session';
+import { TableWrap } from '../../components/TableWrap';
 
 type Data = { accounts: AccountDto[]; missing: number };
 const ws = (w?: string) => (w === 'ka' ? tc('wsKa') : tc('wsOps'));
@@ -328,7 +329,7 @@ export function Users() {
             <button type="button" class="btn" data-testid="dl-logins" onClick={downloadLogins}>{tc('urDownload')}</button>
           </div>
           {adding && <AddAccount taken={new Set(accounts.map((a) => a.username))} positions={posList} onPositions={setPositions} onDone={(m) => { setAdding(false); setFlash({ ok: true, text: m }); res.reload(); }} />}
-          <div class="tablewrap" style={{ maxHeight: '620px' }}>
+          <TableWrap style={{ maxHeight: '620px' }}>
             <table class="ad-table">
               <thead><tr>
                 <th>{tc('urEmpId')}</th><th>{tc('ppName')}</th><th>{t('username')}</th><th>{tc('urEmail')}</th><th>{tc('urRoles')}</th><th>{tc('status')}</th>
@@ -373,7 +374,7 @@ export function Users() {
                 })}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         </>
       )}
     </section>

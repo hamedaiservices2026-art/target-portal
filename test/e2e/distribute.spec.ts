@@ -197,6 +197,21 @@ test('Download Excel gives both tables: by category and by pack, with each perso
   expect(rows.some((r) => r[2] === PET)).toBe(true);
 });
 
+test('every table has its own Download Excel: the table by pack as on screen', async ({ page }) => {
+  await open(page);
+  const table = page.getByTestId('distribution-table');
+  const btn = page.locator('.table-tools:has(+ .tablewrap [data-testid="distribution-table"]) [data-testid="table-download"]');
+  const [dl] = await Promise.all([page.waitForEvent('download'), btn.click()]);
+  const { default: readXlsx } = await import('read-excel-file/node');
+  const sheets = (await readXlsx(await dl.path())) as unknown as { sheet: string; data: unknown[][] }[];
+  const rows = sheets[0]!.data;
+  expect(String(rows[0]![0])).toBe('Pack');
+  const pet = rows.find((r) => r[0] === PET)!;
+  expect(pet).toBeTruthy();
+  expect(pet).toContain(Number((await cell(page, PET, '314023').inputValue()).replace(/,/g, '')));
+  await expect(table).toBeVisible();
+});
+
 test('a category total typed for each person is split by pack with no Remaining, and Save keeps it', async ({ page }) => {
   await open(page);
   const byCat = page.getByTestId('by-category');

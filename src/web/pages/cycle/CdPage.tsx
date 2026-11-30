@@ -33,6 +33,7 @@ import { CdByCategory } from './CdByCategory';
 import { approvalLines } from '../../cycle/approval';
 import { hasLayout, orderPacks } from '../../../shared/calc/packOrder';
 import { defaultPeriod, rowColour, fmtGap, gapClass, MonthPicker, monthsLabel, NumCell, Section, Tabs, useMyWorkspaces, writeWorkbook, WsPeriod } from '../../cycle/ui';
+import { TableWrap } from '../../components/TableWrap';
 
 type TabId = 'gm' | 'dept';
 
@@ -180,7 +181,7 @@ function HeadSales({ work, l, cols, byChan, refMonth }: {
   return (
     <Section title={tc('hsalesTitle')}>
       <p class="small muted">{tc('hsalesHelp', { m: refMonth })}</p>
-      <div class="tablewrap"><table class="ad-table cy-table" data-testid="head-sales-month">
+      <TableWrap><table class="ad-table cy-table" data-testid="head-sales-month">
         <thead><tr><th>{tc('monthWord')}</th>{cols.map((d) => <th key={d.id} class="num">{d.name}</th>)}<th class="num">{tc('total')}</th></tr></thead>
         <tbody>{byMonth.map((r) => {
           const all = r.heads.reduce((a, b) => a + b, 0);
@@ -192,9 +193,9 @@ function HeadSales({ work, l, cols, byChan, refMonth }: {
             </tr>
           );
         })}</tbody>
-      </table></div>
+      </table></TableWrap>
       <h3>{tc('hsalesByCat', { m: refMonth })}</h3>
-      <div class="tablewrap"><table class="ad-table cy-table" data-testid="head-sales-cat">
+      <TableWrap><table class="ad-table cy-table" data-testid="head-sales-cat">
         <thead>
           <tr><th rowSpan={2}>{tc('head')}</th>{groups.map((g) => <th key={g.label} colSpan={4} class="grp">{g.label}</th>)}</tr>
           <tr>{groups.map((g) => [
@@ -224,7 +225,7 @@ function HeadSales({ work, l, cols, byChan, refMonth }: {
             ])}
           </tr>
         </tbody>
-      </table></div>
+      </table></TableWrap>
     </Section>
   );
 }
@@ -331,7 +332,7 @@ function GmTab({ work, edit, l, setWork, onApproved }: { work: CdWork; edit: boo
       )}>
         <p class="muted small">{work.ntOk ? tc('ntApproved') : tc('ntHelp')}{cap !== null && <> {tc('capRule', { n: cap })}</>}</p>
         {over.size > 0 && <div class="banner bad" role="alert">{tc('overCapPacks', { n: over.size, cap: cap ?? 0, list: [...over].slice(0, 8).join(', ') })}</div>}
-        <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="gm-table">
+        <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="gm-table">
           <thead><tr>
             <th>{tc('pack')}</th><th class="num">{tc('newTarget')}</th>
             <th class="num bench">{tc('yagoSales')}<div class="small muted">{tc('salesOf', { m: yagoOf(l.cycle.period) })}</div></th><th class="num">{tc('targetVsYago')}</th>
@@ -367,7 +368,7 @@ function GmTab({ work, edit, l, setWork, onApproved }: { work: CdWork; edit: boo
               </tr>
             );
           })}</tbody>
-        </table></div>
+        </table></TableWrap>
       </Section>
     </>
   );
@@ -614,7 +615,7 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
           </div>
         )}
         {hasSplit && (
-          <div class="tablewrap cy-tall"><table class="ad-table cy-table cy-grid-table" data-testid="dept-table">
+          <TableWrap class="cy-tall"><table class="ad-table cy-table cy-grid-table" data-testid="dept-table">
             <thead>
               <tr><th rowSpan={2}>{tc('pack')}</th>
                 {heads.map((h) => (h.kind === 'dept'
@@ -653,7 +654,7 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
                 </tr>
               );
             })}</tbody>
-          </table></div>
+          </table></TableWrap>
         )}
         <p class="small muted">{view === 'cases' ? tc('deptFoot') : tc('deptFootGap', { m: view === 'pago' ? pm : ym })}</p>
       </Section>

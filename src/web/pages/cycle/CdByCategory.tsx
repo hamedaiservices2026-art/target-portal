@@ -14,6 +14,7 @@ import { balancePacks, deptPack, keepCategoryTotals, rescalePack, type Grid } fr
 import { tc } from '../../cycle/i18n';
 import { NumCell } from '../../cycle/ui';
 import { BenchCells, BenchHead, sumBench } from './DistributeExtras';
+import { TableWrap } from '../../components/TableWrap';
 
 type Bench = { avg: number; pago: number; yago: number };
 export type CdHead = { id: string; name: string; chans: string[] };
@@ -267,7 +268,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
       {packs.some(packOff) && <p class="banner warn small" data-testid="cd-rem-note">{tc('cdRemainingNote')}
         {editable && fixable && <>{' '}<button type="button" class="btn" data-testid="cd-balance-packs" title={tc('cdBalanceHelp')} onClick={balanceAll}>{tc('cdBalance')}</button></>}</p>}
       {err && <div class="alert" role="alert">{err}</div>}
-      <div class="tablewrap"><table class="ad-table cy-table">
+      <TableWrap><table class="ad-table cy-table">
         <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>{showB && <BenchHead team />}{heads.map((h) => [<th key={h.id} class="num"><bdi>{split(h) ? tc('totalOf', { name: h.name }) : h.name}</bdi></th>, <th key={`s${h.id}`} class="num share" title={tc('shareHelp')}>{tc('shareCol')}</th>, showB ? <BenchHead key={`b${h.id}`} /> : null,
           ...(split(h) ? h.chans.flatMap((c) => [<th key={`${h.id}-${c}`} class="num cd-chan"><bdi>{c}</bdi></th>, <th key={`s${h.id}-${c}`} class="num cd-chan share" title={tc('shareHelp')}>{tc('shareCol')}</th>, showB ? <BenchHead key={`b${h.id}-${c}`} /> : null]) : [])])}{editable && <th><span class="visually-hidden">{tc('catReset')}</span></th>}</tr></thead>
         <tbody>{CATEGORIES.flatMap((c) => {
@@ -285,7 +286,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
           ];
         })}
         {packs.length > 0 && row('all', <b>{tc('total')}</b>, packs, 'sub l1 cd-cat-total', true)}</tbody>
-      </table></div>
+      </table></TableWrap>
     </section>
   );
 }

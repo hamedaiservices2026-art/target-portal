@@ -14,6 +14,7 @@ import { tc } from '../../cycle/i18n';
 import { useAsync } from '../../cycle/load';
 import { Section } from '../../cycle/ui';
 import { workflowSteps } from './Reports';
+import { TableWrap } from '../../components/TableWrap';
 
 type Loaded = { cycle: CycleDto; org: OrgDto };
 type Progress = { monthId: number | null; deadline: string | null; nodes: ProgressNode[] };
@@ -103,7 +104,7 @@ export function WorkflowTab({ ws, period, l }: { ws: Workspace; period: string; 
                   {isOpen ? '▾' : '▸'} {tc('progressText', { s: counts.submitted ?? 0, o: counts.in_progress ?? 0, w: counts.waiting ?? 0 })}
                 </button>
                 {isOpen && (
-                  <div class="tablewrap"><table class="ad-table cy-table">
+                  <TableWrap><table class="ad-table cy-table">
                     <thead><tr><th>{tc('name')}</th><th>{tc('level')}</th><th>{tc('user')}</th><th>{tc('status')}</th><th>{tc('openedAt')}</th><th>{tc('submittedAt')}</th><th /></tr></thead>
                     <tbody>{withDepth.sort((a, b) => a.d - b.d || a.n.name.localeCompare(b.n.name)).map(({ n, d }) => (
                       <tr key={n.nodeId}>
@@ -119,7 +120,7 @@ export function WorkflowTab({ ws, period, l }: { ws: Workspace; period: string; 
                         )}</td>
                       </tr>
                     ))}</tbody>
-                  </table></div>
+                  </table></TableWrap>
                 )}
               </>
             )}

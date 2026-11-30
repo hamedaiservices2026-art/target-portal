@@ -17,6 +17,7 @@ import { getCycle, getOrg, loadMonthData, loadRouteData, useAsync } from '../../
 import type { RouteMonthData } from '../../cycle/parsers';
 import { api } from '../../api';
 import { defaultPeriod, downloadCsv, fmtGap, gapClass, MonthPicker, monthsLabel, Section, Tabs, useMyWorkspaces, WsPeriod } from '../../cycle/ui';
+import { TableWrap } from '../../components/TableWrap';
 
 type TabId = 'flow' | 'avg' | 'summary' | 'dash' | 'cdd';
 type Loaded = { cycle: CycleDto; org: OrgDto };
@@ -53,7 +54,7 @@ function Flow({ l }: { l: Loaded }) {
           </li>
         ))}
       </ol>
-      <div class="tablewrap"><table class="ad-table cy-table">
+      <TableWrap><table class="ad-table cy-table">
         <thead><tr><th>{tc('head')}</th><th>{tc('status')}</th><th>{tc('progress')}</th></tr></thead>
         <tbody>{l.cycle.heads.map((h) => {
           const p = l.cycle.progress[String(h.deptId)];
@@ -65,7 +66,7 @@ function Flow({ l }: { l: Loaded }) {
             </tr>
           );
         })}</tbody>
-      </table></div>
+      </table></TableWrap>
     </Section>
   );
 }
@@ -94,13 +95,13 @@ function Averages({ l, sales, months, setMonths, available }: { l: Loaded; sales
       <MonthPicker period={l.cycle.period} months={months} onChange={setMonths} available={available} title={tc('avgPickTitle')} />
       {!months.length && <p class="small muted">{tc('pickMonths')}</p>}
       <p class="small muted">{tc('avgOver', { months: months.join(', ') })}</p>
-      <div class="tablewrap"><table class="ad-table cy-table">
+      <TableWrap><table class="ad-table cy-table">
         <thead><tr><th>{tc('head')}</th>{CATEGORIES.map((c) => <th key={c} class="num">{c}</th>)}<th class="num">{tc('total')}</th></tr></thead>
         <tbody>{org.depts.map((d) => {
           const g = deptAvg(String(d.id));
           return <tr key={d.id}><td>{d.name}</td>{CATEGORIES.map((c) => <td key={c} class="num">{fmtNum(Math.round(sumCat(g, cats, c)))}</td>)}<td class="num">{fmtNum(Math.round(total(g)))}</td></tr>;
         })}</tbody>
-      </table></div>
+      </table></TableWrap>
     </Section>
   );
 }
@@ -138,7 +139,7 @@ function Comparison({ l, n, initial, onRemove }: { l: Loaded; n: number; initial
       </div>
       <MonthPicker period={cycle.period} months={months} onChange={setMonths} available={avail.data ? new Set(avail.data.months) : null} title={tc('tsCmpMonths')} />
       {!months.length ? <p class="small muted">{tc('pickMonths')}</p> : sales.loading && !sales.data ? <p class="muted">{tc('loading')}</p> : (
-        <div class="tablewrap"><table class="ad-table cy-table">
+        <TableWrap><table class="ad-table cy-table">
           <thead><tr><th>{tc('head')}</th>{groups.map((g) => <th key={g.label} class="num">{g.label}</th>)}</tr></thead>
           <tbody>
             {rows.map((r) => (
@@ -149,7 +150,7 @@ function Comparison({ l, n, initial, onRemove }: { l: Loaded; n: number; initial
             ))}
           </tbody>
           <tfoot><tr><td>{tc('total')}</td>{groups.map((g) => { const v = gap(g.f(all.t), g.f(all.s)); return <td key={g.label} class="num"><span class={gapClass(v)}>{fmtGap(v)}</span></td>; })}</tr></tfoot>
-        </table></div>
+        </table></TableWrap>
       )}
       <p class="small muted">{tc('tsCmpHelp')}</p>
     </section>
@@ -174,7 +175,7 @@ function Summary({ l }: { l: Loaded }) {
     <>
     <Section title={tc('tabSummary')} right={<button type="button" class="btn" disabled={!cycle.dept} onClick={csv}>{tc('downloadCsv')}</button>}>
       {!cycle.dept ? <p class="muted">{tc('noDeptTarget')}</p> : (
-        <div class="tablewrap"><table class="ad-table cy-table">
+        <TableWrap><table class="ad-table cy-table">
           <thead><tr><th>{tc('head')}</th>{CATEGORIES.map((c) => <th key={c} class="num">{c}</th>)}<th class="num">{tc('total')}</th><th>{tc('status')}</th></tr></thead>
           <tbody>
             {org.depts.map((d) => {
@@ -188,7 +189,7 @@ function Summary({ l }: { l: Loaded }) {
           </tbody>
           <tfoot><tr><td>{tc('total')}</td>{CATEGORIES.map((c) => <td key={c} class="num">{fmtNum(Object.values(dept).reduce((s, g) => s + sumCat(g, cats, c), 0))}</td>)}
             <td class="num">{fmtNum(Object.values(dept).reduce((s, g) => s + total(g), 0))}</td><td /></tr></tfoot>
-        </table></div>
+        </table></TableWrap>
       )}
     </Section>
     {cycle.dept && cmps.map((c, k) => (
@@ -439,7 +440,7 @@ function DashComparison({ l, n, lvl, calc, initial, onRemove }: {
         </>
       )}
       {data && shape === 'table' && (
-        <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid={`dash-table-${n}`}>
+        <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid={`dash-table-${n}`}>
           <thead>
             <tr><th rowSpan={2}>{tc('nameWord')}</th>{data.map((g) => <th key={g.cat} colSpan={3} class="grp">{g.cat}</th>)}</tr>
             <tr>{data.map((g) => [<th key={`${g.cat}t`} class="num">{tc('newTarget')}</th>, <th key={`${g.cat}s`} class="num">{vs === 'aop' ? 'AOP' : tc('salesWord')}</th>, <th key={`${g.cat}g`} class="num">%</th>])}</tr>
@@ -453,7 +454,7 @@ function DashComparison({ l, n, lvl, calc, initial, onRemove }: {
               })}
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></TableWrap>
       )}
       {data && shape === 'cards' && (
         <div class="cy-cards">

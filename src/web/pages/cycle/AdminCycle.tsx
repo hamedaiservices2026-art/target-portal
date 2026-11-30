@@ -35,6 +35,7 @@ import {
   type Check, type FileRow, type RouteMonthData,
 } from '../../cycle/parsers';
 import { Checks, defaultPeriod, rowColour, PacksAdded, PacksVersion, downloadCsv, fmtCases, NumCell, Section, Tabs, writeWorkbook, WsPeriod } from '../../cycle/ui';
+import { TableWrap } from '../../components/TableWrap';
 
 export type Loaded = { cycle: CycleDto; org: OrgDto; status: DataStatus; ops?: CycleDto; links?: KaLink[]; ka?: CycleDto };
 type NtUpload = { mode: 'pack' | 'dept' | 'leaf' | 'aop'; byPack: Grid; byChannel?: Record<string, Grid>; byLeaf?: Record<string, Grid>; byKam?: Record<string, Grid>; file?: string; layout?: FileRow[] };
@@ -459,7 +460,7 @@ function SendStep({ ws, period, l, onDone, missing }: { ws: Workspace; period: s
               <p>{tc('ntSource')}: <b>{srcLabel[preview.source]}</b> · {tc('ntTotal')}: <b>{fmtNum(total(preview.nt))}</b>
                 {' · '}{CATEGORIES.map((c) => `${c} ${fmtNum(sumCat(preview.nt, cats, c))}`).join(' · ')}</p>
               <div class="banner info small" data-testid="preview-split">{preview.upload?.mode === 'dept' ? tc('previewSplitUploaded') : `${preview.splitBasis ?? ''} ${tc('previewSplitCd')}`}</div>
-              <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="nt-preview">
+              <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="nt-preview">
                 <thead>
                   {grid && <tr><th /><th />{grid.heads.map((h) => (h.kind === 'dept' ? <th key={`h${h.d.id}`} colSpan={h.span} class="grp">{h.d.name}</th> : <th key={`t${h.label}`} />))}<th /></tr>}
                   <tr><th>{tc('pack')}</th><th>{tc('subCategory')}</th>{deptCols.map((d) => <th key={d.id} class={`num${d.tot ? ' tot' : ''}`}>{d.name}</th>)}<th class="num">{grid ? 'ABC' : tc('newTarget')}</th></tr>
@@ -475,7 +476,7 @@ function SendStep({ ws, period, l, onDone, missing }: { ws: Workspace; period: s
                     </tr>
                   );
                 })}</tbody>
-              </table></div>
+              </table></TableWrap>
               <div class="banner info cy-approval" data-testid="admin-forecast">
                 <b>{tc('pfAdminTitle')}</b> <span class="small">{tc('pfAdminHelp')}</span>
                 <PagoForecast ws={ws} period={period} fc={fc} onChange={setFc} />
@@ -692,7 +693,7 @@ function FileTargetTable({ org, g, layout: layoutRaw, base, onChange }: {
         {heads.map((h) => <span key={h.name} class="ft-chip"><span>{h.name}</span><b>{fmtNum(h.n)}</b><i>{grand ? `${((h.n / grand) * 100).toFixed(1)}%` : ''}</i></span>)}
         <span class="ft-chip total"><span>{tc('total')}</span><b>{fmtNum(grand)}</b></span>
       </div>
-      <div class="tablewrap cy-tall"><table class="ad-table cy-table ft-table" data-testid="file-target-table">
+      <TableWrap class="cy-tall"><table class="ad-table cy-table ft-table" data-testid="file-target-table">
         <thead>
           <tr><th class="ft-pack" />{grid.heads.map((h) => (h.kind === 'dept' ? <th key={`h${h.d.id}`} colSpan={h.span} class="grp">{h.d.name}</th> : <th key={`t${h.label}`} />))}<th /></tr>
           <tr><th class="ft-pack">{tc('pack')}</th>{grid.flat.map((x) => (x.kind === 'cell' ? <th key={`${x.d.id}${x.c}`} class="num">{x.c}</th> : <th key={`t${x.label}`} class="num tot">{x.label}</th>))}<th class="num ft-sum">{tc('total')}</th></tr>
@@ -724,7 +725,7 @@ function FileTargetTable({ org, g, layout: layoutRaw, base, onChange }: {
             </tr>
           )}
         </tbody>
-      </table></div>
+      </table></TableWrap>
     </div>
   );
 }
@@ -883,7 +884,7 @@ function AopTargetStep({ ws, period, org, saved, locked, modePicker, onSaved, on
         <>
           <p class="small">{tc('ntTotal')}: <b data-testid="aop-total">{fmtNum(total(g))}</b> · {CATEGORIES.map((c) => `${c} ${fmtNum(sumCat(g, cats, c))}`).join(' · ')}
             {done && !edited && <span class="pill ok">{tc('aopSavedPill')}</span>}{edited && <span class="pill warn">{tc('notSavedYet')}</span>}</p>
-          <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="aop-table">
+          <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="aop-table">
             <thead><tr><th>{tc('pack')}</th><th class="num">{tc('aopCol')}</th><th class="num">{tc('newTarget')}</th><th /></tr></thead>
             <tbody>{packs.map((r) => {
               if (r.kind === 'sub') {
@@ -898,7 +899,7 @@ function AopTargetStep({ ws, period, org, saved, locked, modePicker, onSaved, on
                 </tr>
               );
             })}</tbody>
-          </table></div>
+          </table></TableWrap>
           {!locked && (
             <div class="toolbar">
               <select aria-label={tc('addPack')} value={add} onChange={(e) => setAdd(e.currentTarget.value)}>
@@ -964,7 +965,7 @@ function KaFromOpsStep({ period, l, modePicker, onChanged }: { period: string; l
       </div>
       {modePicker}
       {org.depts.length === 0 ? <div class="banner warn">{tc('kaNoDepts')}</div> : (
-        <div class="tablewrap"><table class="ad-table cy-table" data-testid="ka-links">
+        <TableWrap><table class="ad-table cy-table" data-testid="ka-links">
           <thead><tr><th>{tc('kaDept')}</th><th>{tc('kaOpsDept')}</th><th class="num">{tc('kaOpsTarget', { period })}</th></tr></thead>
           <tbody>{org.depts.map((d) => {
             const lk = links.find((x) => x.kaDeptId === d.id);
@@ -982,7 +983,7 @@ function KaFromOpsStep({ period, l, modePicker, onChanged }: { period: string; l
               </tr>
             );
           })}</tbody>
-        </table></div>
+        </table></TableWrap>
       )}
       {!opsDept && linked.length > 0 && <p class="banner warn small">{tc('kaOpsWaiting', { period })}</p>}
       <p class="muted small">{tc('kaLinkHelp')}</p>
@@ -1396,7 +1397,7 @@ function ControlTab({ ws, period, l, reload }: { ws: Workspace; period: string; 
       {!ready && <p class="muted">{tc('controlNotReady')}</p>}
       {kaNote && <div class="banner" role="status" data-testid="ka-send-note">{kaNote}</div>}
       {err && <div class="alert" role="alert">{err}</div>}
-      <div class="tablewrap"><table class="ad-table cy-table">
+      <TableWrap><table class="ad-table cy-table">
         <thead><tr>
           <th><span class="visually-hidden">{tc('select')}</span></th>
           <th>{tc('head')}</th><th>{tc('status')}</th><th class="num">{tc('sentTotal')}</th><th>{tc('sentAt')}</th><th>{tc('progress')}</th><th>{tc('comment')}</th><th />
@@ -1422,7 +1423,7 @@ function ControlTab({ ws, period, l, reload }: { ws: Workspace; period: string; 
             </tr>
           );
         })}</tbody>
-      </table></div>
+      </table></TableWrap>
       <p class="muted small">{tc('controlHelp')}</p>
     </Section>
   );
@@ -1504,12 +1505,12 @@ function RoutesTab({ ws, period, l }: { ws: Workspace; period: string; l: Loaded
       <FinalSummary ws={ws} period={period} org={org} calc={calc} rows={rows} />
       <Section title={tc('varianceTitle')}>
         {variance.length === 0 ? <p class="muted">{tc('noVariance')}</p> : (
-          <div class="tablewrap"><table class="ad-table cy-table">
+          <TableWrap><table class="ad-table cy-table">
             <thead><tr><th>{ws === 'ka' ? 'KAE' : tc('route')}</th><th>{tc('pack')}</th><th class="num">{tc('sent')}</th><th class="num">{tc('finalCol')}</th><th class="num">{tc('diff')}</th></tr></thead>
             <tbody>{variance.slice(0, 500).map((v, i) => (
               <tr key={i}><td><bdi>{v.route}</bdi></td><td><bdi>{v.pack}</bdi></td><td class="num">{fmtNum(v.sent)}</td><td class="num">{fmtNum(v.final)}</td><td class="num">{fmtNum(v.final - v.sent)}</td></tr>
             ))}</tbody>
-          </table></div>
+          </table></TableWrap>
         )}
       </Section>
     </>
@@ -1560,7 +1561,7 @@ function FinalSummary({ ws, period, org, calc, rows }: { ws: Workspace; period: 
       </div>
     }>
       <p class="small muted">{tc('fsHelp')}</p>
-      <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="final-summary">
+      <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="final-summary">
         <thead><tr><th>{label[lvl]}</th><th>{tc('fsUnder')}</th><th class="num">{tc('fsUploaded')}</th><th class="num">{tc('fsSet')}</th><th class="num">{tc('diff')}</th><th class="num">%</th></tr></thead>
         <tbody>{list.map((r) => (
           <tr key={r.key}>
@@ -1570,7 +1571,7 @@ function FinalSummary({ ws, period, org, calc, rows }: { ws: Workspace; period: 
           </tr>
         ))}</tbody>
         <tfoot><tr class="sub l1"><td>{tc('total')}</td><td /><td class="num">{fmtNum(tot.up)}</td><td class="num">{fmtNum(tot.set)}</td><td class="num">{fmtNum(tot.set - tot.up)}</td><td class="num small">{pct(tot.up, tot.set)}</td></tr></tfoot>
-      </table></div>
+      </table></TableWrap>
     </Section>
   );
 }

@@ -15,6 +15,7 @@ import { fmtNum, t, tf, useLang, type TextKey } from '../../i18n';
 import { groupTotals, parseSheet1, toBatches, type Sheet1 } from '../../monthUpload';
 import { DeptStatePill, deptStateLabel } from './Months';
 import { tc } from '../../cycle/i18n';
+import { TableWrap } from '../../components/TableWrap';
 
 type Month = MonthListDto;
 type Dept = Month['depts'][number];
@@ -134,7 +135,7 @@ function IssueTable({ issues, kind }: { issues: Issue[]; kind: 'error' | 'warnin
   if (issues.length === 0) return null;
   const shown = issues.slice(0, MAX_SHOWN);
   return (
-    <div class="tablewrap">
+    <TableWrap>
       <table class="ad-table issues">
         <thead><tr><th class="s">{t('mcLine')}</th><th class="s">{t('mcProblem')}</th><th class="s">{t('mcDetail')}</th></tr></thead>
         <tbody>
@@ -148,7 +149,7 @@ function IssueTable({ issues, kind }: { issues: Issue[]; kind: 'error' | 'warnin
         </tbody>
       </table>
       {issues.length > shown.length && <p class="muted small">{tf('adMapMoreErrors', { n: fmtNum(issues.length - shown.length) })}</p>}
-    </div>
+    </TableWrap>
   );
 }
 
@@ -184,7 +185,7 @@ function CheckReport({ c }: { c: Checked }) {
           ) : (
             <>
               <p class="muted">{plural(c.sheet1.diffs.length, 'mcSheet1Diff1', 'mcSheet1DiffN')}</p>
-              <div class="tablewrap">
+              <TableWrap>
                 <table class="ad-table narrow-table">
                   <thead>
                     <tr><th class="s">{t('dsColPack')}</th><th>{t('mcForecast')}</th><th>{t('mcSheet1')}</th><th>{t('mcDifference')}</th></tr>
@@ -199,7 +200,7 @@ function CheckReport({ c }: { c: Checked }) {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableWrap>
             </>
           )}
         </>
@@ -453,7 +454,7 @@ function Board({ month, dept, onDeptChanged }: { month: Month; dept: Dept; onDep
       {res.error && <LoadError message={res.error} onRetry={res.reload} />}
       {!res.data && !res.error && <p class="muted">{t('loading')}</p>}
       {res.data && (
-        <div class="tablewrap">
+        <TableWrap>
           <table class="ad-table board-table">
             <thead>
               <tr>
@@ -493,7 +494,7 @@ function Board({ month, dept, onDeptChanged }: { month: Month; dept: Dept; onDep
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
     </div>
   );

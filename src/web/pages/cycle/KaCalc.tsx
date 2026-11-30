@@ -21,6 +21,7 @@ import type { Loaded } from './AdminCycle';
 import { useSession } from '../../session';
 import { writeTargetFile, type TargetLine } from '../../cycle/targetFiles';
 import { RouteUpload, SourcePicker, type Source } from './RouteUpload';
+import { TableWrap } from '../../components/TableWrap';
 
 type Upload = { mode: string; byPack: Grid; byLeaf?: Record<string, Grid> };
 
@@ -224,7 +225,7 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
       {calc && calc.problems.length > 0 && <div class="banner warn small">{calc.problems.join(' · ')}</div>}
       {depts.length > 0 && (
         <Section title={tc('kaSummaryTitle', { period })}>
-          <div class="tablewrap"><table class="ad-table cy-table" data-testid="ka-dept-summary">
+          <TableWrap><table class="ad-table cy-table" data-testid="ka-dept-summary">
             <thead><tr><th>{tc('kaDept')}</th>{CATEGORIES.map((c) => <th key={c} class="num">{c}<div class="small muted">{tc('kaOpsVsKa')}</div></th>)}<th class="num">{tc('kaOpsTotal')}</th><th class="num">{tc('kaKaTotal')}</th><th class="num">{tc('kaUpliftPct')}</th><th class="num">{tc('kaAdded')}</th></tr></thead>
             <tbody>{depts.map((x) => (
               <tr key={x.key}><td><b>{x.dept}</b></td>
@@ -232,13 +233,13 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
                 <td class="num">{fmtNum(total(x.base))}</td><td class="num tot"><b>{fmtNum(total(x.target))}</b></td>
                 <td class="num">{fmtPct(pct(x), 2)}</td><td class="num">{fmtNum(added(x))}</td></tr>
             ))}</tbody>
-          </table></div>
+          </table></TableWrap>
         </Section>
       )}
       {lines.length > 0 && (
         <Section title={tc('kaByKamKae')} right={<Tabs<'kae' | 'pack'> value={view} onChange={setView} items={[{ id: 'kae', label: tc('kaViewPeople') }, { id: 'pack', label: tc('byPack') }]} />}>
           {view === 'kae' ? (
-            <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="ka-people">
+            <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="ka-people">
               <thead><tr>
                 <th>{tc('name')}</th><th>{tc('level')}</th><th class="num">{tc('kaAvgSales')}</th>
                 <th class="num">{tc('kaUpliftPct')}</th><th class="num">{tc('kaAdded')}</th><th class="num">{tc('kaKaTarget')}</th><th><span class="visually-hidden">{tc('kaResetRow')}</span></th>
@@ -264,7 +265,7 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
                   )}</td>
                 </tr>
               ))}</tbody>
-            </table></div>
+            </table></TableWrap>
           ) : shown && (
             <>
               <div class="toolbar">
@@ -274,7 +275,7 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
                   </select>
                 </label>
               </div>
-              <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="ka-packs">
+              <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="ka-packs">
                 <thead><tr><th>{tc('pack')}</th><th class="num">{tc('kaAvgSales')}</th><th class="num">{tc('kaUpliftPct')}</th><th class="num">{tc('kaAdded')}</th><th class="num">{tc('kaKaTarget')}</th></tr></thead>
                 <tbody>{packRows.map((p) => {
                   const b = shown.base[p] ?? 0;
@@ -287,7 +288,7 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
                 })}</tbody>
                 <tfoot><tr class="sub l1"><td>{tc('total')}</td><td class="num">{fmtNum(avgTot(shown))}</td>
                   <td class="num">{fmtPct(pct(shown), 2)}</td><td class="num">{fmtNum(added(shown))}</td><td class="num">{fmtNum(total(shown.target))}</td></tr></tfoot>
-              </table></div>
+              </table></TableWrap>
             </>
           )}
           <p class="small muted">{tc('kaPeopleHelp')}</p>

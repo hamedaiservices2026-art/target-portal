@@ -9,6 +9,7 @@ import { writeXlsx } from '../../excel';
 import { fmtNum, t, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
 import { BAD, checkHierarchy, norm, type CheckRow, type Issue } from '../../cycle/hierarchyCheck';
+import { TableWrap } from '../../components/TableWrap';
 
 const ISSUE_TEXT: Record<Issue, Parameters<typeof tc>[0]> = {
   noAccount: 'hcNoAccount', disabled: 'hcDisabled', locked: 'hcLocked', pending: 'hcPending',
@@ -72,7 +73,7 @@ export function HierarchyCheck() {
             <input type="search" placeholder={tc('urSearch')} aria-label={tc('urSearch')} value={q} onInput={(e) => setQ(e.currentTarget.value)} style={{ flex: 1, maxWidth: '320px' }} />
             <button type="button" class="btn" data-testid="hc-download" onClick={download}>{tc('hcDownload')}</button>
           </div>
-          <div class="tablewrap" style={{ maxHeight: '620px' }}><table class="ad-table hc-table" data-testid="hc-table">
+          <TableWrap style={{ maxHeight: '620px' }}><table class="ad-table hc-table" data-testid="hc-table">
             <thead><tr>
               <th>{tc('ppPosition')}</th><th>{tc('department')}</th><th>{tc('ppName')}</th><th>{tc('hcReportsTo')}</th><th class="num">{tc('hcRoutes')}</th>
               <th>{t('username')}</th><th>{tc('urEmpId')}</th><th>{tc('hcResult')}</th>
@@ -97,15 +98,15 @@ export function HierarchyCheck() {
                 );
               })}
             </tbody>
-          </table></div>
+          </table></TableWrap>
           {res.orphans.length > 0 && (
             <>
               <h2 class="cy-step-title">{tc('hcOrphansTitle')}</h2>
               <p class="muted small">{tc('hcOrphansHelp')}</p>
-              <div class="tablewrap"><table class="ad-table hc-table" data-testid="hc-orphan-table">
+              <TableWrap><table class="ad-table hc-table" data-testid="hc-orphan-table">
                 <thead><tr><th>{tc('ppName')}</th><th>{t('username')}</th><th>{tc('urEmpId')}</th></tr></thead>
                 <tbody>{res.orphans.map((a) => <tr key={a.id}><td><bdi>{a.name}</bdi></td><td><code>{a.username}</code></td><td>{a.employeeId ?? '—'}</td></tr>)}</tbody>
-              </table></div>
+              </table></TableWrap>
             </>
           )}
         </>

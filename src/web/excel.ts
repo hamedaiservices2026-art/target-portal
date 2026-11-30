@@ -40,3 +40,9 @@ export async function writeXlsxSheets(fileName: string, sheets: { name: string; 
   const data = sheets.map((s) => ({ sheet: s.name.slice(0, 31), stickyRowsCount: 1, data: [s.columns.map((value) => ({ value, fontWeight: 'bold' as const })), ...toCells(s.rows)] }));
   await write(data as never).toFile(fileName);
 }
+
+/** Rows as they are (the first row in bold) into an .xlsx, downloaded. */
+export async function writeXlsxRows(fileName: string, rows: (string | number)[][]): Promise<void> {
+  const [head, ...body] = rows;
+  await writeXlsx(fileName, (head ?? []).map(String), body);
+}

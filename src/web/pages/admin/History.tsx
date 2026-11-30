@@ -6,6 +6,7 @@ import { api } from '../../api';
 import { errText, Field, LoadError, PageHead, useResource } from '../../components/AdminBits';
 import { fmtDateTime, fmtPeriod } from '../../format';
 import { fmtNum, t, tf, useLang, type TextKey } from '../../i18n';
+import { TableWrap } from '../../components/TableWrap';
 
 const PAGE = 50;
 
@@ -142,7 +143,7 @@ export function History() {
       {err && <LoadError message={err} onRetry={() => setTick((n) => n + 1)} />}
       {!rows && !err && <p class="muted">{t('loading')}</p>}
       {rows && (
-        <div class="tablewrap">
+        <TableWrap>
           <table class="ad-table">
             <thead>
               <tr>
@@ -166,7 +167,7 @@ export function History() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
       {rows && next !== null && (
         <div class="actions">

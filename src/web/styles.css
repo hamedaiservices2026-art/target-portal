@@ -512,3 +512,5 @@ table thead tr:not(.h2) th.share { background: var(--th-share-bg); color: var(--
 table thead tr:not(.h2) th.bench { background: var(--th-bench-bg); color: var(--th-bench-ink); }
 .tablewrap :not(.ft-table) > thead > tr:not(.h2) > th:first-child { background: var(--th-bg); color: var(--th-ink); }
 .tablewrap thead tr:not(.h2) th.mem .who { color: inherit; }
+.table-tools { display: flex; justify-content: flex-end; margin-block: 2px 4px; }
+.table-tools .btn.link { font-size: 12px; padding: 2px 4px; }

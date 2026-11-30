@@ -22,6 +22,7 @@ import { loadMonthData, loadRouteData, useAsync } from '../../cycle/load';
 import { Checks, fmtPct, MonthPicker, monthsLabel, NumCell, Section, Tabs, writeWorkbook } from '../../cycle/ui';
 import { writeTargetFile, type TargetLine } from '../../cycle/targetFiles';
 import { RouteUpload, SourcePicker, type Source } from './RouteUpload';
+import { TableWrap } from '../../components/TableWrap';
 
 type Loaded = { cycle: CycleDto; org: OrgDto; links?: { kaDeptId: number; opsDeptId: number | null }[] };
 type Basis = 'sales' | 'uploaded';
@@ -108,7 +109,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   // ---------- 1. what the CD returned ----------
   const returned = (
     <Section title={tc('returnedTitle')} right={<span class="muted small">{cycle.cdStatus === 'submitted' ? tc('cd_submitted') : ''}</span>}>
-      <div class="tablewrap"><table class="ad-table cy-table">
+      <TableWrap><table class="ad-table cy-table">
         <thead><tr><th>{tc('head')}</th>{CATEGORIES.map((c) => <th key={c} class="num">{c}</th>)}<th class="num">{tc('total')}</th></tr></thead>
         <tbody>
           {deptIds.map((d) => (
@@ -119,7 +120,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
           <tr class="sub l1"><td>{tc('newTotalTarget')}</td>{CATEGORIES.map((c) => <td key={c} class="num">{fmtNum(deptIds.reduce((s, d) => s + byCat(dept[d], c), 0))}</td>)}
             <td class="num">{fmtNum(deptIds.reduce((s, d) => s + total(dept[d]), 0))}</td></tr>
         </tfoot>
-      </table></div>
+      </table></TableWrap>
     </Section>
   );
 
@@ -127,7 +128,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   const routesOf = (d: string) => org.leaves.filter((x) => String(x.deptId) === d).map((x) => x.routeCode);
   const avgTable = (
     <Section title={tc('avgByHead')} right={<span class="muted small">{tc('avgOver', { months: monthsLabel(months) })}</span>}>
-      <div class="tablewrap"><table class="ad-table cy-table">
+      <TableWrap><table class="ad-table cy-table">
         <thead><tr><th>{tc('head')}</th><th class="num">{ws === 'ka' ? tc('kaesWithSales') : tc('routesWithSales')}</th>{CATEGORIES.map((c) => <th key={c} class="num">{tc('avgOf', { c })}</th>)}<th class="num">{tc('avgTotal')}</th></tr></thead>
         <tbody>{deptIds.map((d) => {
           const rs = routesOf(d);
@@ -143,7 +144,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
               {CATEGORIES.map((c) => <td key={c} class="num">{fmtNum(Math.round(byCat(g, c)))}</td>)}<td class="num tot">{fmtNum(Math.round(total(g)))}</td></tr>
           );
         })}</tbody>
-      </table></div>
+      </table></TableWrap>
       {uploadedLeaf && (
         <div class="toolbar" role="radiogroup" aria-label={tc('splitBasis')}>
           <span class="small">{tc('splitBasis')}:</span>
@@ -193,7 +194,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   const rowById = new Map(rows.map((r) => [r.id, r]));
 
   const byCategory = (
-    <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="contribution-cat">
+    <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="contribution-cat">
       <thead>
         <tr><th rowSpan={2}>{tc('name')}</th><th rowSpan={2}>{tc('level')}</th>{CATEGORIES.map((c) => <th key={c} colSpan={3} class="grp">{c}</th>)}<th rowSpan={2} class="num">{tc('newTargetAll')}</th></tr>
         <tr>{CATEGORIES.flatMap((c) => [<th key={`${c}a`} class="num">{tc('avgSales')}</th>, <th key={`${c}s`} class="num">{tc('share')}</th>, <th key={`${c}t`} class="num">{tc('newTarget')}</th>])}</tr>
@@ -221,7 +222,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
           </tr>
         );
       })}</tbody>
-    </table></div>
+    </table></TableWrap>
   );
 
   const shown = rowById.get(showSel) ?? rows[0] ?? null;
@@ -249,7 +250,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
           </select>
         </label>
       </div>
-      <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="contribution-pack">
+      <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="contribution-pack">
         <thead><tr>
           <th>{tc('pack')}</th><th class="num">{tc('avgSales')}</th>
           <th class="num">{shown.level === 0 ? tc('shareOfDeptCat') : tc('shareOfParent', { name: shownParent?.name ?? '' })}</th>
@@ -284,7 +285,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
             }),
           ];
         })}</tbody>
-      </table></div>
+      </table></TableWrap>
       <p class="small muted">{shown.level === 0 ? tc('packHeadHelp') : tc('packEditHelp')}</p>
     </>
   );
@@ -316,7 +317,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
     <Section title={tc('checkTitle')} right={<span class={`status ${anyOver || overAbc ? 'bad' : 'ok'}`}>{anyOver || overAbc ? tc('overSomeTotal') : tc('notOverAny')}</span>}>
       <p class="muted small">{tc('checkHelp')}</p>
       <Checks checks={issueChecks} />
-      <div class="tablewrap"><table class="ad-table cy-table" data-testid="calc-check">
+      <TableWrap><table class="ad-table cy-table" data-testid="calc-check">
         <thead><tr><th>{tc('head')}</th>{CATEGORIES.map((c) => <th key={c} class="num">{c}<div class="small muted">{tc('calcVsTarget')}</div></th>)}<th class="num">{tc('total')}<div class="small muted">{tc('calcVsTarget')}</div></th><th>{tc('checkCol')}</th></tr></thead>
         <tbody>
           {lines.map((x) => {
@@ -334,7 +335,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
           {abc && <tr class="sub l1"><td>{tc('companyTotal')}</td>{abc.map((v, i) => <td key={i} class="num">{fmtNum(allCalc[i]!)}<div class="small muted">{tc('targetN', { n: fmtNum(v) })}</div></td>)}
             <td>{cellCheck(allCalc[3]!, abc[3]!)}</td></tr>}
         </tfoot>
-      </table></div>
+      </table></TableWrap>
     </Section>
   );
 

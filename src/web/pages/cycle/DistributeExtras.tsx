@@ -19,6 +19,7 @@ import { fmtGap, gapClass, MonthPicker, NumCell } from '../../cycle/ui';
 import { balancePacks, keepCategoryTotals, type Grid } from '../../cycle/compute';
 import { mixWeight, splitByWeights } from '../../cycle/split';
 import { writeXlsxSheets } from '../../excel';
+import { TableWrap } from '../../components/TableWrap';
 
 type PackMeta = Record<string, { grp: string; sub: string | null }>;
 type Bench = { avg: number; pago: number; yago: number; prev?: number };
@@ -473,7 +474,7 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
       </div>
       {err && <div class="alert" role="alert">{err}</div>}
       {msg && <div class="small ok-text" role="status" data-testid="cat-split-msg">{msg}</div>}
-      <div class="tablewrap"><table class="ad-table cy-table">
+      <TableWrap><table class="ad-table cy-table">
         <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th><th class="num" title={tc('catMovedHelp')}>{t('dsColMoved')}</th>{bench && <BenchHead team />}{people.map((c) => [<th key={c.key} class="num"><bdi>{c.label}</bdi>{c.sub && <div class="muted small">{c.sub}</div>}</th>, <th key={`s${c.key}`} class="num share" title={tc('shareHelp')}>{tc('shareCol')}</th>, bench ? <BenchHead key={`b${c.key}`} /> : null])}</tr></thead>
         <tbody>{CATEGORIES.flatMap((c) => {
           const packs = inCat(c);
@@ -489,7 +490,7 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
             ...(isOpen ? subs.map((s) => row(`${c}/${s}`, <span style={{ paddingInlineStart: '18px' }}>{s}</span>, packs.filter((p) => sub(p) === s), '')) : []),
           ];
         })}</tbody>
-      </table></div>
+      </table></TableWrap>
     </section>
   );
 }
@@ -529,7 +530,7 @@ export function SalesmanPanel({ ws, mid, onChanged }: { ws: Workspace; mid: stri
       {missing > 0 && <p class="banner warn small">{tc('salesmenMissing', { n: missing })}</p>}
       {msg && <div class="banner ok" role="status">{msg}</div>}
       {err && <div class="alert" role="alert">{err}</div>}
-      <div class="tablewrap cy-fit"><table class="ad-table cy-table">
+      <TableWrap class="cy-fit"><table class="ad-table cy-table">
         <thead><tr><th>{tc('route')}</th><th>{tc('salesman')}</th></tr></thead>
         <tbody>{routes.map((c) => (
           <tr key={c.key}>
@@ -537,7 +538,7 @@ export function SalesmanPanel({ ws, mid, onChanged }: { ws: Workspace; mid: stri
             <td><input class="cy-repid" value={edits[c.key] ?? c.sub ?? ''} placeholder={tc('salesmanPh')} aria-label={`${tc('salesman')} ${c.label}`} onInput={(e) => setEdits({ ...edits, [c.key]: e.currentTarget.value })} /></td>
           </tr>
         ))}</tbody>
-      </table></div>
+      </table></TableWrap>
       <div class="actions">
         <button type="button" class="btn primary" data-testid="salesmen-save" disabled={busy || !changed.length} onClick={() => void saveAll()}>{tc('salesmenSave', { n: changed.length })}</button>
       </div>

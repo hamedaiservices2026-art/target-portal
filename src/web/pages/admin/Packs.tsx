@@ -8,6 +8,7 @@ import { tc } from '../../cycle/i18n';
 import { ImportPanel } from '../../components/ImportPanel';
 import { PackMappingCard } from './PackMapping';
 import { t, useLang } from '../../i18n';
+import { TableWrap } from '../../components/TableWrap';
 
 export const PACK_GROUPS = ['CSD', 'Water', 'LRB-Others'] as const;
 
@@ -177,7 +178,7 @@ export function Packs() {
         <>
           <p class="muted">{t('adPacksNote')}</p>
           <p class="muted small">{tc('pkUnderHelp')}</p>
-          <div class="tablewrap">
+          <TableWrap>
             <table class="ad-table">
               <thead>
                 <tr><th class="s">{t('adPackCode')}</th><th class="s">{t('adGroup')}</th><th class="s" title={tc('pkUnderHelp')}>{tc('pkUnder')}</th><th class="s">{t('adStatus')}</th><th class="s" /></tr>
@@ -189,7 +190,7 @@ export function Packs() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         </>
       )}
     </section>

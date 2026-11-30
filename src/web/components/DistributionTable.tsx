@@ -10,6 +10,7 @@ import { FilterRow, type FilterLabels, type FilterState } from './Filters';
 import { StatusBadge } from './StatusBadge';
 import { BenchCells, BenchHead, sumBench, type BenchFn } from '../pages/cycle/DistributeExtras';
 import { tc } from '../cycle/i18n';
+import { TableWrap } from './TableWrap';
 
 /** A pack's live state, derived from its raw cell texts (cached per raw array). */
 export interface PackInfo {
@@ -221,7 +222,7 @@ export function DistributionTable(props: {
   }
 
   return (
-    <div class="tablewrap">
+    <TableWrap>
       <table data-testid="distribution-table">
         <thead>
           <tr class="h1">
@@ -248,6 +249,6 @@ export function DistributionTable(props: {
           )}
         </tbody>
       </table>
-    </div>
+    </TableWrap>
   );
 }

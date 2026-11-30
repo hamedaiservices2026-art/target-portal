@@ -14,6 +14,7 @@ import { fmtNum, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
 import { useAsync } from '../../cycle/load';
 import { fmtCases, Tabs, WS_LABEL } from '../../cycle/ui';
+import { TableWrap } from '../../components/TableWrap';
 
 type Summary = {
   nodes: { id: number; parentId: number | null; name: string }[];
@@ -84,7 +85,7 @@ function HeadSummary({ a, meta }: { a: Approval; meta: PackMeta }) {
     <div class="cy-head-summary" data-testid="head-summary">
       <Tabs<'mgr' | 'pack'> value={view} onChange={setView} items={[{ id: 'mgr', label: tc('byManager') }, { id: 'pack', label: tc('byPack') }]} />
       {view === 'mgr' ? (
-        <div class="tablewrap"><table class="ad-table cy-table">
+        <TableWrap><table class="ad-table cy-table">
           <thead><tr><th>{tc('lvManager')}</th>{CATEGORIES.map((c) => <th key={c} class="num">{c}</th>)}<th class="num">{tc('total')}</th></tr></thead>
           <tbody>
             {managers.flatMap((m) => rowOf(m, 0))}
@@ -93,9 +94,9 @@ function HeadSummary({ a, meta }: { a: Approval; meta: PackMeta }) {
             )}
           </tbody>
           <tfoot><tr class="sub l1"><td>{tc('total')}</td>{CATEGORIES.map((c) => <td key={c} class="num">{fmtNum(catSum(rootSum, c))}</td>)}<td class="num">{fmtNum(all(rootSum))}</td></tr></tfoot>
-        </table></div>
+        </table></TableWrap>
       ) : (
-        <div class="tablewrap cy-tall"><table class="ad-table cy-table">
+        <TableWrap class="cy-tall"><table class="ad-table cy-table">
           <thead><tr><th>{tc('pack')}</th><th class="num">{tc('target')}</th>{managers.map((m) => <th key={m} class="num">{agg.names.get(m)}</th>)}</tr></thead>
           <tbody>{CATEGORIES.flatMap((c) => {
             const inCat = inPackOrder(packs.filter((p) => catOf(p) === c), Object.keys(meta));
@@ -112,7 +113,7 @@ function HeadSummary({ a, meta }: { a: Approval; meta: PackMeta }) {
               }),
             ];
           })}</tbody>
-        </table></div>
+        </table></TableWrap>
       )}
     </div>
   );

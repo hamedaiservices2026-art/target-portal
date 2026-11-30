@@ -12,6 +12,7 @@ import { fmtNum, t, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
 import { HierarchyUpload } from './HierarchyUpload';
 import { KaCleanup } from './KaCleanup';
+import { TableWrap } from '../../components/TableWrap';
 
 type Node = NodeDto & { dept_id: number; depth: number; head: Node | null; mgr: Node | null };
 
@@ -210,7 +211,7 @@ export function Hierarchy() {
 
       <div class="card ad-card">
         <h2>{L.heads} <span class="muted">({fmtNum(heads.length)})</span></h2>
-        <div class="tablewrap"><table class="ad-table" data-testid="hz-heads">
+        <TableWrap><table class="ad-table" data-testid="hz-heads">
           <thead><tr><th>{tc('ppName')}</th><th>{tc('ppDept')}</th><th class="num">{L.mgrs}</th><th class="num">{L.sups}</th><th class="num">{L.routes}</th><th /></tr></thead>
           <tbody>{heads.map((h) => {
             const c = kids.get(h.id) ?? 0;
@@ -226,12 +227,12 @@ export function Hierarchy() {
               </tr>
             );
           })}</tbody>
-        </table></div>
+        </table></TableWrap>
       </div>
 
       <div class="card ad-card">
         <h2>{L.mgrs} <span class="muted">({fmtNum(managers.length)})</span></h2>
-        <div class="tablewrap"><table class="ad-table" data-testid="hz-managers">
+        <TableWrap><table class="ad-table" data-testid="hz-managers">
           <thead><tr><th>{tc('ppName')}</th><th>{L.head}</th><th class="num">{L.sups}</th><th class="num">{L.routes}</th><th /></tr></thead>
           <tbody>{managers.map((m) => {
             const c = kids.get(m.id) ?? 0;
@@ -245,12 +246,12 @@ export function Hierarchy() {
               </tr>
             );
           })}</tbody>
-        </table></div>
+        </table></TableWrap>
       </div>
 
       <div class="card ad-card">
         <h2>{L.sups} <span class="muted">({fmtNum(supervisors.length)})</span></h2>
-        <div class="tablewrap" style={{ maxHeight: '440px' }}><table class="ad-table" data-testid="hz-supervisors">
+        <TableWrap style={{ maxHeight: '440px' }}><table class="ad-table" data-testid="hz-supervisors">
           <thead><tr><th>{tc('ppName')}</th><th>{L.mgr}</th><th class="num">{L.routes}</th><th /></tr></thead>
           <tbody>{supervisors.map((s) => {
             const c = kids.get(s.id) ?? 0;
@@ -268,7 +269,7 @@ export function Hierarchy() {
               </tr>
             );
           })}</tbody>
-        </table></div>
+        </table></TableWrap>
       </div>
 
       <div class="card ad-card">
@@ -277,7 +278,7 @@ export function Hierarchy() {
           <input type="search" aria-label={tc('hzFilter')} placeholder={tc('hzFilter')} value={f} onInput={(e) => setF(e.currentTarget.value)} style={{ flex: 1, maxWidth: '420px' }} />
           <span class="muted">{tc('hzOf', { n: fmtNum(routes.length), total: fmtNum(leaves.length) })}</span>
         </div>
-        <div class="tablewrap" style={{ maxHeight: '480px' }}><table class="ad-table" data-testid="hz-routes">
+        <TableWrap style={{ maxHeight: '480px' }}><table class="ad-table" data-testid="hz-routes">
           <thead><tr><th>{L.route}</th><th>{tc('salesman')}</th><th>{t('adDeliverySystem')}</th><th>{L.sup}</th><th>{L.mgr}</th><th /></tr></thead>
           <tbody>{routes.slice(0, 400).map(({ l, node }) => (
             <tr key={l.id} data-testid="hz-route">
@@ -294,7 +295,7 @@ export function Hierarchy() {
               <td>{delBtn(`l${l.id}`, null, () => api('DELETE', `/api/admin/leaves/${l.id}`))}</td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></TableWrap>
         {routes.length > 400 && <p class="muted small">{tc('hzMore', { n: fmtNum(routes.length - 400) })}</p>}
       </div>
     </section>

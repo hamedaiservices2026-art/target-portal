@@ -14,6 +14,7 @@ import { tc } from '../../cycle/i18n';
 import { useAsync } from '../../cycle/load';
 import { Section, WS_LABEL } from '../../cycle/ui';
 import { SalesAttrForm } from './SalesAttr';
+import { TableWrap } from '../../components/TableWrap';
 
 function Saver({ busy, err, msg }: { busy: boolean; err: string | null; msg: string | null }) {
   return (
@@ -164,10 +165,10 @@ function DeptSetup() {
       <p class="muted small">{tc('deptSetupHelp')}</p>
       {(depts.error || orgs.error) && <div class="alert">{depts.error ?? orgs.error}</div>}
       {depts.data && orgs.data && (
-        <div class="tablewrap"><table class="ad-table cy-table">
+        <TableWrap><table class="ad-table cy-table">
           <thead><tr><th>{tc('head')}</th><th>{tc('workspace')}</th><th>{tc('order')}</th><th>{tc('channels')}</th><th /></tr></thead>
           <tbody>{depts.data.departments.map((d) => <DeptRow key={`${d.id}${d.workspace}${d.sort}${chans(d.id).map((c) => c.channel).join()}`} d={d} channels={chans(d.id)} onSaved={() => { depts.reload(); orgs.reload(); hist.reload(); }} />)}</tbody>
-        </table></div>
+        </table></TableWrap>
       )}
       <SetupHistory hist={hist} onUndone={() => { depts.reload(); orgs.reload(); hist.reload(); }} />
     </Section>
@@ -198,7 +199,7 @@ function SetupHistory({ hist, onUndone }: { hist: ReturnType<typeof useResource<
       {msg && <div class="banner ok" role="status">{msg}</div>}
       {err && <div class="alert" role="alert">{err}</div>}
       {list.length === 0 ? <p class="muted small">{tc('shNone')}</p> : (
-        <div class="tablewrap" style={{ maxHeight: '320px' }}><table class="ad-table cy-table">
+        <TableWrap style={{ maxHeight: '320px' }}><table class="ad-table cy-table">
           <thead><tr><th>{tc('shWhen')}</th><th>{tc('head')}</th><th>{tc('shWhat')}</th><th>{tc('shBefore')}</th><th>{tc('shAfter')}</th><th /></tr></thead>
           <tbody>{list.map((c) => (
             <tr key={c.id} data-testid="setup-change">
@@ -210,7 +211,7 @@ function SetupHistory({ hist, onUndone }: { hist: ReturnType<typeof useResource<
               <td>{c.undoable && <ConfirmButton label={tc('shUndo')} question={tc('shUndoQ', { dept: c.dept, value: c.before ?? '' })} yesLabel={tc('shUndo')} danger={false} testId="setup-undo" onConfirm={() => undo(c)} />}</td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></TableWrap>
       )}
     </details>
   );
@@ -238,7 +239,7 @@ function CdRoles() {
       <p class="muted small">{tc('cdRolesHelp')}</p>
       {err && <div class="alert" role="alert">{err}</div>}
       {users.data && roles.data && (
-        <div class="tablewrap"><table class="ad-table cy-table">
+        <TableWrap><table class="ad-table cy-table">
           <thead><tr><th>{tc('user')}</th><th>{WS_LABEL('ops')}</th><th>{WS_LABEL('ka')}</th></tr></thead>
           <tbody>{users.data.users.filter((u) => u.active).map((u) => (
             <tr key={u.id}>
@@ -248,7 +249,7 @@ function CdRoles() {
               ))}
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></TableWrap>
       )}
     </Section>
   );

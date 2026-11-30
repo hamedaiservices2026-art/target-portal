@@ -14,6 +14,7 @@ import { fmtNum, useLang } from '../../i18n';
 import { catMap, NO_CHANNEL, routeIndex, segmentAdjust, type Grid } from '../../cycle/compute';
 import { tc } from '../../cycle/i18n';
 import { loadMonthData, loadRouteData, useAsync } from '../../cycle/load';
+import { TableWrap } from '../../components/TableWrap';
 
 type Lvl = 'dep' | 'head' | 'manager' | 'supervisor' | 'route';
 type Row = { key: string; name: string; under: string; target: number; sales: number | null; aop: number | null };
@@ -275,7 +276,7 @@ export function CdDashboard({ ws, cycle, org }: { ws: Workspace; cycle: CycleDto
       {!data.hasRoutes && (lvl === 'manager' || lvl === 'supervisor' || lvl === 'route') && <p class="banner warn small">{tc('cddNoRoutes')}</p>}
       {(lvl === 'manager' || lvl === 'supervisor' || lvl === 'route') && <p class="small muted">{tc('cddNoAopBelow')}</p>}
       {shape !== 'table' && <PctChart shape={shape} pts={list.map((r) => ({ key: r.key, name: r.name, a: pct(r.target, r.sales), b: pct(r.target, r.aop) }))} />}
-      {shape === 'table' && <div class="tablewrap cy-tall"><table class="ad-table cy-table cdd-table" data-testid="cd-dashboard">
+      {shape === 'table' && <TableWrap class="cy-tall"><table class="ad-table cy-table cdd-table" data-testid="cd-dashboard">
         <thead><tr>
           <th>{labels[lvl]}</th>{lvl !== 'head' && <th>{tc('fsUnder')}</th>}<th class="num">{tc('newTarget')}</th>
           <th class="cdd-col">{tc('cddVsSales')}</th><th class="cdd-col">{tc('cddVsAop')}</th><th class="num">{tc('cddAopVsSales')}</th>
@@ -289,7 +290,7 @@ export function CdDashboard({ ws, cycle, org }: { ws: Workspace; cycle: CycleDto
             <td class="num small">{fmtPct(r.aop === null ? null : pct(r.aop, r.sales))}</td>
           </tr>
         ))}</tbody>
-      </table></div>}
+      </table></TableWrap>}
     </Section>
   );
 }

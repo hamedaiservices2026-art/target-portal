@@ -359,3 +359,17 @@ describe('categoryFirstSplit', () => {
     expect([pack('CSD_CANS150'), pack('CSD_PET1000')]).toEqual([600, 400]);
   });
 });
+
+describe('Download Excel of a table on screen', () => {
+  it('reads numbers with thousands commas and signs as numbers, keeps the rest as text', async () => {
+    const { cellValue } = await import('../../src/web/cycle/tableRows');
+    expect(cellValue('1,234')).toBe(1234);
+    expect(cellValue('+12')).toBe(12);
+    expect(cellValue('-5,000')).toBe(-5000);
+    expect(cellValue('3.5')).toBe(3.5);
+    expect(cellValue('25.0%')).toBe('25.0%');
+    expect(cellValue('—')).toBe('—');
+    expect(cellValue('CSD_CANS150')).toBe('CSD_CANS150');
+    expect(cellValue('314023')).toBe(314023);
+  });
+});
