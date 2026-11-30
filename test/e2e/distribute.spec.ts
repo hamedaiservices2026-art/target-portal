@@ -168,6 +168,23 @@ test('a change made elsewhere shows "Changed elsewhere — reload" instead of ov
   await expect(cell(page, PET, '314023')).toHaveValue('4,815');
 });
 
+test('Distribute: by category first, or directly by pack (as on the CD), and each split says what it changed', async ({ page }) => {
+  await open(page);
+  await expect(page.getByTestId('dist-cat')).toBeChecked();
+  await expect(page.getByTestId('by-category')).toBeVisible();
+  await page.getByTestId('dist-pack').check();
+  await expect(page.getByTestId('by-category')).toHaveCount(0);
+  await expect(page.getByTestId('split-bar-cat')).toHaveCount(0);
+  await expect(page.getByTestId('pack-save-split')).toBeVisible();
+  await page.getByTestId('split-avg-direct').click();
+  await expect(page.getByTestId('split-msg-direct')).toBeVisible();
+  await page.getByTestId('dist-cat').check();
+  await expect(page.getByTestId('by-category')).toBeVisible();
+  await page.getByTestId('split-avg-cat').click();
+  await expect(page.getByTestId('split-msg-cat')).toBeVisible();
+  await page.reload();
+});
+
 test('a category total typed for each person is split by pack with no Remaining, and Save keeps it', async ({ page }) => {
   await open(page);
   const byCat = page.getByTestId('by-category');

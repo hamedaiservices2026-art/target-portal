@@ -79,6 +79,8 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   const [raw, setRaw] = useState<Raw>({});
   // The category totals typed per person on the category table (kept while the packs change).
   const [cats, setCatsState] = useState<CatTargets>({});
+  // Distribute: by category first, then by pack (the category table), or directly by pack (no category table).
+  const [byCat, setByCat] = useState(true);
   // The split of the last "Save and split by pack" (per person, per pack): shifts after it are measured from it.
   const [split, setSplitState] = useState<Record<string, Record<string, number>> | null>(null);
   const [version, setVersion] = useState(0);
@@ -601,14 +603,27 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       )}
 
       <BenchControls ws={ws} b={bench} />
-      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} cats={cats} onCats={setCats} onSplit={onSplit} />
-      <ByCategory ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn}
+      {ws.children.length > 1 && (
+        <div class="toolbar cd-dist-how" role="radiogroup" aria-label={tc('cdDistHow')} data-testid="dist-how">
+          <b class="small">{tc('cdDistHow')}:</b>
+          <label class="small"><input type="radio" name="dist-how" checked={byCat} onChange={() => setByCat(true)} data-testid="dist-cat" /> {tc('cdDistCat')}</label>
+          <label class="small"><input type="radio" name="dist-how" checked={!byCat} data-testid="dist-pack"
+            onChange={() => { setByCat(false); if (Object.keys(cats).length) setCats({}); }} /> {tc('cdDistPack')}</label>
+        </div>
+      )}
+      {byCat && <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} cats={cats} onCats={setCats} onSplit={onSplit} />}
+      {byCat && <ByCategory ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn}
         onApply={apply} onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} cats={cats} onCats={setCats}
-        catCheck={(c) => catChecks.byCat[c]} onReset={onResetAll} />
-      {catGaps.length > 0 && <div class="banner warn small" data-testid="cat-gaps">{tc('catGapsBanner', { list: catGaps.join(' · ') })}</div>}
+        catCheck={(c) => catChecks.byCat[c]} onReset={onResetAll} />}
+      {byCat && catGaps.length > 0 && <div class="banner warn small" data-testid="cat-gaps">{tc('catGapsBanner', { list: catGaps.join(' · ') })}</div>}
       {ws.children.some((c) => c.key.startsWith('l:')) && <SalesmanPanel ws={ws} mid={mid} onChanged={() => void load()} />}
-      <h2 class="cy-step-title"><span class="n">2</span> {tc('distByPack')}</h2>
-      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep cats={cats} onCats={setCats} onSplit={onSplit} />
+      <h2 class="cy-step-title"><span class="n">{byCat ? 2 : 1}</span> {tc('distByPack')}</h2>
+      {!byCat && editable && <div class="toolbar">
+        <button type="button" class="btn" data-testid="reset-saved" disabled={busy !== null} title={tc('resetSavedHelp')} onClick={() => onResetAll('saved')}>{tc('resetSaved')}</button>
+        <button type="button" class="btn danger" data-testid="reset-start" disabled={busy !== null} title={tc('resetStartHelp')} onClick={() => onResetAll('start')}>{tc('resetStart')}</button>
+      </div>}
+      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep={byCat} direct={!byCat} cats={cats} onCats={setCats} onSplit={onSplit}
+        onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} />
       <ShiftBar ws={ws} codes={codes.filter((p) => (totals[p] ?? 0) > 0)} info={info} editable={editable} onApply={apply} />
 
       <DistributionTable

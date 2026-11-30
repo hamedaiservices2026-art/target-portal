@@ -955,9 +955,10 @@ export const CY = {
   whySalesman: ["{n} routes without a salesman ID.", "{n} مسارات بدون رقم مندوب."],
   shareCol: ["Share", "الحصة"],
   shareHelp: ["This person's share of the row's target: their cases ÷ the target. Save and split by pack sets it by (PAGO + average sales) ÷ 2.", "حصة هذا الشخص من هدف الصف: حالاته ÷ الهدف. حفظ وتوزيع حسب العبوة يحددها بـ (PAGO + متوسط المبيعات) ÷ 2."],
-  splitModeLabel: ["How to split", "طريقة التوزيع"],
-  splitModeCat: ["By category, then by pack", "حسب الفئة ثم حسب العبوة"],
-  splitModePack: ["By pack directly", "حسب العبوة مباشرة"],
+  splitChanged: ["Split done: {n} numbers changed.", "تم التوزيع: تغيّر {n} رقماً."],
+  splitSame: ["Already split this way: no number changes.", "موزّع بهذه الطريقة مسبقاً: لا يتغير أي رقم."],
+  splitFailed: ["The split did not work: {e}", "لم ينجح التوزيع: {e}"],
+  splitDirectTitle: ["Split each pack directly between the team:", "توزيع كل عبوة مباشرة على الفريق:"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],
