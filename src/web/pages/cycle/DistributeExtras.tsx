@@ -279,6 +279,7 @@ export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, ke
       <b class="small">{tc(direct ? 'splitDirectTitle' : keep ? 'splitPacksTitle' : 'splitAllTitle')}</b>
       <button type="button" class="btn" disabled={!bench || !hasPrev} title={hasPrev ? undefined : tc('splitNoPrev')} data-testid={`split-prev-${id}`} onClick={() => run('prev')}>{tc('splitByPrev')}</button>
       <button type="button" class="btn" disabled={!bench} data-testid={`split-avg-${id}`} onClick={() => run('mix')}>{tc('splitAll')}</button>
+      <span class="muted small" data-testid="split-note">{tc('splitAllNote')}</span>
       {direct && onSaveSplit && <button type="button" class="btn primary" disabled={!bench || saving} data-testid="pack-save-split" title={tc('catSaveSplitHelp')} onClick={() => run('mix', true)}>{tc('catSaveSplit')}</button>}
       {!bench && <span class="muted small">{tc('splitNeedsBench')}</span>}
       {msg && <span class={`small ${msg.bad ? 'bad-text' : 'ok-text'}`} role="status" data-testid={`split-msg-${id}`}>{msg.text}</span>}
