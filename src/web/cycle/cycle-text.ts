@@ -955,7 +955,7 @@ export const CY = {
   whyCat: ["Category {c}: {m} cases moved between people on the category table, the threshold is {cap}.", "الفئة {c}: نُقلت {m} حالة بين الأشخاص في جدول الفئات، والحد {cap}."],
   whySalesman: ["{n} routes without a salesman ID.", "{n} مسارات بدون رقم مندوب."],
   shareCol: ["Share", "الحصة"],
-  shareHelp: ["This person's share of the row's target: their cases ÷ the target. Save and split by pack sets it by (PAGO + average sales) ÷ 2.", "حصة هذا الشخص من هدف الصف: حالاته ÷ الهدف. حفظ وتوزيع حسب العبوة يحددها بـ (PAGO + متوسط المبيعات) ÷ 2."],
+  shareHelp: ["The share of the row's target: these cases ÷ the target. The split by Sales Contribution % sets it by (PAGO + Avg Sales) ÷ 2.", "الحصة من هدف الصف: هذه الحالات ÷ الهدف. التوزيع حسب نسبة المساهمة في المبيعات يحددها بـ (PAGO + متوسط المبيعات) ÷ 2."],
   splitChanged: ["Split done: {n} numbers changed.", "تم التوزيع: تغيّر {n} رقماً."],
   splitSame: ["Already split this way: no number changes.", "موزّع بهذه الطريقة مسبقاً: لا يتغير أي رقم."],
   splitFailed: ["The split did not work: {e}", "لم ينجح التوزيع: {e}"],
