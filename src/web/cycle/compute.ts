@@ -678,8 +678,11 @@ export function categoryFirstSplit(args: {
     const list = Object.keys(nt).filter((p) => (cats.get(p) ?? 'LRB-Others') === c && (nt[p] ?? 0) > 0);
     if (!list.length) continue;
     const target = list.reduce((s, p) => s + Math.round(nt[p] ?? 0), 0);
+    // The contribution counts every pack of the category with sales (no target too), as the table shows it.
+    const all = [...new Set([...list, ...Object.values(byDept).flatMap((m) => Object.values(m).flatMap((g) => Object.keys(g)))])]
+      .filter((p) => (cats.get(p) ?? 'LRB-Others') === c);
     const w = Object.fromEntries(depts.map((d) => [d,
-      (list.reduce((s, p) => s + avgOf(byDept, d, p, avgMonths), 0) + list.reduce((s, p) => s + (byDept[pm]?.[d]?.[p] ?? 0), 0)) / 2]));
+      Math.max(0, (all.reduce((s, p) => s + avgOf(byDept, d, p, avgMonths), 0) + all.reduce((s, p) => s + (byDept[pm]?.[d]?.[p] ?? 0), 0)) / 2)]));
     if (!depts.some((d) => (w[d] ?? 0) > 0)) continue;
     const perDept = splitByWeights(target, depts, w);
     const want: number[] = [];

@@ -150,6 +150,13 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await cd.getByTestId('reset-all-cat').click();
   await expect(cell).toHaveValue(/^30$/);
   await expect(cd.getByTestId('reset-all-cat')).toBeDisabled();
+  // A change of the split by department only (the target stays): Reset all categories undoes it too.
+  await cell.fill('500');
+  await cell.press('Tab');
+  await expect(cd.getByTestId('reset-all-cat')).toBeEnabled();
+  await cd.getByTestId('reset-all-cat').click();
+  await expect(cell).toHaveValue(/^30$/);
+  await expect(cd.getByTestId('pack-rem-CSD_CANS150')).toHaveText('0');
   await raise('500');
   await cd.getByTestId('uplift-pct').fill('10');
   await cd.getByTestId('uplift-apply').click();

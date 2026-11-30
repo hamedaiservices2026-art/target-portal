@@ -176,23 +176,29 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
     }
     setWork({ ...work, nt, splitNt: { ...nt }, dm });
   }
-  /** Every pack back to the uploaded target; each pack keeps its split by Head and channel. */
+  /**
+   * Every category back: each pack to the uploaded target (else the target last saved) and its split by Head
+   * and channel back to the split last saved (before the first save: as first made), resized to that target.
+   */
   function resetAll() {
     setErr(null);
-    const list = [...new Set([...Object.keys(work.nt), ...Object.keys(uploaded)])];
+    const hasUp = Object.keys(uploaded).length > 0;
+    const list = [...new Set([...Object.keys(work.nt), ...Object.keys(uploaded), ...Object.keys(base.nt)])];
     const dm = structuredClone(work.dm);
     const nt = { ...work.nt };
     for (const p of list) {
-      const v = Math.max(0, Math.round(uploaded[p] ?? 0));
-      if (v === (work.nt[p] ?? 0)) continue;
+      const v = Math.max(0, Math.round(hasUp ? uploaded[p] ?? 0 : base.nt[p] ?? 0));
+      for (const ch of Object.values(dm)) for (const g of Object.values(ch)) delete g[p];
+      for (const [d, ch] of Object.entries(base.dm)) for (const [c, g] of Object.entries(ch)) if (p in g) ((dm[d] ??= {})[c] ??= {})[p] = g[p]!;
       if (v > 0 && !heads.some((h) => deptPack(dm, h.id, p) > 0)) heads.forEach((h) => { const c = h.chans[0]; if (c) ((dm[h.id] ??= {})[c] ??= {})[p] = 1; });
-      rescalePack(dm, p, v);
+      if (v !== heads.reduce((a, h) => a + deptPack(dm, h.id, p), 0)) rescalePack(dm, p, v);
       nt[p] = v;
     }
     setPreUp(null);
     setWork({ ...work, nt, splitNt: { ...nt }, dm });
   }
-  const offUploaded = Object.keys(uploaded).length > 0 && [...new Set([...Object.keys(work.nt), ...Object.keys(uploaded)])].some((p) => (work.nt[p] ?? 0) !== Math.round(uploaded[p] ?? 0));
+  const offUploaded = () => (Object.keys(uploaded).length > 0 && [...new Set([...Object.keys(work.nt), ...Object.keys(uploaded)])].some((p) => (work.nt[p] ?? 0) !== Math.round(uploaded[p] ?? 0)))
+    || changed([...new Set([...Object.keys(work.nt), ...Object.keys(base.nt)])]);
   function resetUplift() {
     if (!preUp) return;
     restore(preUp.packs, preUp.snap);
@@ -252,7 +258,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
           <button type="button" class="btn primary" data-testid="uplift-apply" disabled={!upPct.trim() || !Number.isFinite(Number(upPct.replace(',', '.')))} onClick={uplift}>{tc('upliftApply')}</button>
           <button type="button" class="btn" data-testid="uplift-reset" disabled={!preUp} title={tc('upliftResetHelp')} onClick={resetUplift}>{tc('upliftReset')}</button>
           <span class="muted small">{tc('upliftHelp')}</span>
-          <button type="button" class="btn" data-testid="reset-all-cat" disabled={!offUploaded} title={tc('resetAllCatHelp')} onClick={resetAll}>{tc('resetAllCat')}</button>
+          <button type="button" class="btn" data-testid="reset-all-cat" disabled={!offUploaded()} title={tc('resetAllCatHelp')} onClick={resetAll}>{tc('resetAllCat')}</button>
         </div>
       )}
       <label class="small cy-bench-toggle">

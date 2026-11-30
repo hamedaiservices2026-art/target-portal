@@ -164,6 +164,8 @@ function teamSplit(kind: SplitKind, packs: string[], ws: Workspace, bench: Bench
 type SplitCtx = {
   ws: Workspace; packs: string[]; info: (p: string) => PackInfo; totals: Record<string, number>; bench: BenchFn;
   cat: Map<string, Category>; sub: (p: string) => string; cats: CatTargets;
+  /** Every pack on the screen (with no target too): their sales count in a category's contribution. */
+  allPacks?: string[];
 };
 /**
  * The numbers of a split by average sales (or previous targets) of the packs with a target: keep = the
@@ -214,7 +216,10 @@ export function catFirstNumbers(x: SplitCtx): { values: Record<string, number[]>
   for (const c of CATEGORIES) {
     const list = packs.filter((p) => (cat.get(p) ?? 'LRB-Others') === c);
     if (!list.length || people.some((pc) => cats[pc.key]?.[c] !== undefined)) continue;
-    const w = people.map((_p, i) => list.reduce((a, p) => a + mixWeight(bench(p, i)), 0));
+    // Each person's contribution in the category: (PAGO + average sales) ÷ 2 of all its packs, the packs
+    // with sales but no target too (the same sums as the category table shows).
+    const all = (x.allPacks ?? packs).filter((p) => (cat.get(p) ?? 'LRB-Others') === c);
+    const w = people.map((_p, i) => mixWeight(sumBench(all.map((p) => bench(p, i)))));
     const per = splitByWeights(list.reduce((a, p) => a + Math.round(totals[p] ?? 0), 0), w, people.map((_p, i) => packSum(i, c)));
     people.forEach((pc, i) => { next[pc.key]![c] = per[i] ?? 0; });
   }
@@ -256,7 +261,7 @@ export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, ke
     // Directly by pack: every pack by the formula, the category totals are what it gives (not kept).
     if (direct) return { values: splitNumbers(kind, false, ctx).values, cats: {} };
     // The whole target again, by category first, then by pack (the totals typed are replaced).
-    if (!keep && kind === 'mix') return catFirstNumbers({ ...ctx, cats: {} });
+    if (!keep && kind === 'mix') return catFirstNumbers({ ...ctx, cats: {}, allPacks: codes });
     return splitNumbers(kind, !!keep, ctx);
   }
   function run(kind: SplitKind, save?: boolean) {
@@ -419,7 +424,7 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
     setErr(null);
     setMsg(null);
     try {
-      const r = catFirstNumbers({ ws, packs: codes.filter((p) => (totals[p] ?? 0) > 0), info, totals, bench, cat, sub, cats });
+      const r = catFirstNumbers({ ws, packs: codes.filter((p) => (totals[p] ?? 0) > 0), info, totals, bench, cat, sub, cats, allPacks: codes });
       const n = changedCells(r.values, info);
       onSaveSplit?.(r.values, r.cats);
       setMsg(n ? tc('splitChanged', { n: fmtNum(n) }) : tc('splitSame'));

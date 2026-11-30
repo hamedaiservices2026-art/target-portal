@@ -358,6 +358,18 @@ describe('categoryFirstSplit', () => {
     const pack = (p: string) => Object.values(r.dm).reduce((a, ch) => a + Object.values(ch).reduce((b, g) => b + (g[p] ?? 0), 0), 0);
     expect([pack('CSD_CANS150'), pack('CSD_PET1000')]).toEqual([600, 400]);
   });
+
+  it('counts the sales of the category packs with no target in the contribution, as the table shows them', async () => {
+    const { categoryFirstSplit, defaultDeptSplit: dds } = await import('../../src/web/cycle/compute');
+    const o: Org = { ...org, packs: [...org.packs, { code: 'CSD_PET1000', grp: 'CSD', active: true, sort: 3 }] };
+    const s = { '2026-09': { R1: { CSD_CANS150: 30 }, M1: { CSD_PET1000: 10 } } };
+    const nt = { CSD_CANS150: 1000 };
+    const r = dds({ period: '2026-10', nt, org: o, sales: s, avgMonths: ['2026-09'], deptChannel: {} });
+    categoryFirstSplit({ dm: r.dm, nt, org: o, sales: s, period: '2026-10', avgMonths: ['2026-09'] });
+    const dept = (d: string) => Object.values(r.dm[d] ?? {}).reduce((a, g) => a + (g.CSD_CANS150 ?? 0), 0);
+    // CSD contribution: TT (30 + 30) / 2 = 30, MT (10 + 10) / 2 = 10 (from its pack with no target).
+    expect([dept('1'), dept('2')]).toEqual([750, 250]);
+  });
 });
 
 describe('Download Excel of a table on screen', () => {
