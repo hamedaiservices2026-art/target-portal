@@ -129,6 +129,27 @@ function toMatrix(packs: string[], n: number, v: (p: string, i: number) => numbe
 }
 
 /**
+ * Each pack's target split over the team by the people's average sales (or previous targets) of the months
+ * ticked; a pack nobody sold: by their share of its category, else by the starting split, else evenly. The
+ * same numbers every time for the same months (it never looks at the cells as they are now).
+ */
+function teamSplit(kind: 'avg' | 'prev', packs: string[], ws: Workspace, bench: BenchFn, totals: Record<string, number>, cat: Map<string, Category>): Record<string, Record<string, Grid>> {
+  const people = ws.children;
+  const w = (p: string, i: number) => Math.max(0, bench(p, i)?.[kind] ?? 0);
+  const catW = (p: string, i: number) => packs.filter((x) => cat.get(x) === cat.get(p)).reduce((s, x) => s + w(x, i), 0);
+  const next = toMatrix(packs, people.length, () => 0);
+  for (const p of packs) {
+    const ws1 = people.map((_c, i) => w(p, i));
+    const ws2 = ws1.some((x) => x > 0) ? ws1 : people.map((_c, i) => catW(p, i));
+    const ws3 = ws2.some((x) => x > 0) ? ws2 : people.map((c) => Math.max(0, c.starts[p] ?? 0));
+    const ws4 = ws3.some((x) => x > 0) ? ws3 : people.map(() => 1);
+    const per = largestRemainder(ws4.map((v, i) => ({ key: String(i), value: v })), Math.max(0, Math.round(totals[p] ?? 0)));
+    people.forEach((_c, i) => { next.m![String(i)]![p] = per[String(i)] ?? 0; });
+  }
+  return next;
+}
+
+/**
  * Split by average sales or by previous targets (the ticked months), as on the CD screen. Above the category
  * table: everything is split again. Above the table by pack (keep): only the packs move, each person keeps
  * their category (sub category) totals. Each pack adds up to its locked target.
@@ -145,18 +166,7 @@ export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, ke
   const hasPrev = !!bench && packs.some((p) => people.some((_c, i) => (bench(p, i)?.prev ?? 0) > 0));
   function run(kind: 'avg' | 'prev') {
     if (!bench) return;
-    const w = (p: string, i: number) => Math.max(0, bench(p, i)?.[kind] ?? 0);
-    // A pack nobody sold (or had a target in): the person's share of the pack's category, else their current cases.
-    const catW = (p: string, i: number) => packs.filter((x) => cat.get(x) === cat.get(p)).reduce((s, x) => s + w(x, i), 0);
-    const next: Record<string, Record<string, Grid>> = toMatrix(packs, people.length, () => 0);
-    for (const p of packs) {
-      const ws1 = people.map((_c, i) => w(p, i));
-      const ws2 = ws1.some((x) => x > 0) ? ws1 : people.map((_c, i) => catW(p, i));
-      const ws3 = ws2.some((x) => x > 0) ? ws2 : people.map((_c, i) => fin(info(p).nums[i]));
-      const ws4 = ws3.some((x) => x > 0) ? ws3 : people.map(() => 1);
-      const per = largestRemainder(ws4.map((v, i) => ({ key: String(i), value: v })), Math.round(totals[p] ?? 0));
-      people.forEach((_c, i) => { next.m![String(i)]![p] = per[String(i)] ?? 0; });
-    }
+    const next = teamSplit(kind, packs, ws, bench, totals, cat);
     if (keep) {
       const old = toMatrix(packs, people.length, (p, i) => fin(info(p).nums[i]));
       keepCategoryTotals(next, old, Object.fromEntries(packs.map((p) => [p, totals[p] ?? 0])), memberCols(people.length), (p) => cat.get(p) ?? 'LRB-Others', sub);
@@ -217,9 +227,11 @@ export function ShiftBar({ ws, codes, info, editable, onApply }: {
  * categories; type a new total for one person and the packs of that row are
  * rebalanced across the team (the pack totals stay locked).
  */
-export function ByCategory({ ws, codes, info, totals, editable, onApply, bench }: {
+export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, onSave, saving }: {
   ws: Workspace; codes: string[]; info: (p: string) => PackInfo; totals: Record<string, number>;
   editable: boolean; onApply: (next: Record<string, string[]>) => void; bench?: BenchFn;
+  /** Saves the draft: the category totals typed, split by pack over the team. */
+  onSave?: () => void; saving?: boolean;
 }) {
   useLang();
   const { cat, sub } = usePackMeta(ws);
@@ -240,16 +252,34 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench }
     // Only packs with a target take a share (a pack with no target stays 0).
     if (packs.some((p) => (totals[p] ?? 0) > 0)) packs = packs.filter((p) => (totals[p] ?? 0) > 0);
     setErr(null);
+    // The person's new total over the row's packs by their average sales of the months ticked, else their
+    // current cases, else the pack targets.
+    const avg = packs.map((p) => Math.max(0, bench?.(p, who)?.avg ?? 0));
     const cur = packs.map((p) => fin(info(p).nums[who]));
     const tw = packs.map((p) => totals[p] ?? 0);
-    const w = cur.some((x) => x > 0) ? cur : tw.some((x) => x > 0) ? tw : packs.map(() => 1);
+    const w = avg.some((x) => x > 0) ? avg : cur.some((x) => x > 0) ? cur : tw.some((x) => x > 0) ? tw : packs.map(() => 1);
     const per = largestRemainder(packs.map((p, i) => ({ key: p, value: w[i]! })), Math.max(0, Math.round(n)));
     const next = Object.fromEntries(packs.map((p) => [p, info(p).nums.map((x, i) => (i === who ? per[p] ?? 0 : fin(x)))]));
     // Once the row adds up to its Target (Remaining 0): the packs are balanced so each pack keeps its target
     // (no Remaining in the table by pack) and every person keeps the total typed.
+    const cols = memberCols(people.length);
     const m = toMatrix(packs, people.length, (p, i) => next[p]![i]!);
-    if (balancePacks(m, packs, memberCols(people.length), totals)) for (const p of packs) next[p] = people.map((_c, i) => m.m![String(i)]![p] ?? 0);
-    onApply(Object.fromEntries(packs.map((p) => [p, next[p]!.map(fmtNum)])));
+    const want = cols.map(([, c]) => packs.reduce((s, p) => s + (m.m![c]![p] ?? 0), 0));
+    let out: Record<string, number[]> = Object.fromEntries(packs.map((p) => [p, next[p]!]));
+    if (want.reduce((a, b) => a + b, 0) === packs.reduce((s, p) => s + Math.round(totals[p] ?? 0), 0)) {
+      // The row adds up (Remaining 0): its packs by the team's average sales, each person keeping the total typed,
+      // then the whole category as "Split by average sales" (packs only) does it, so that button changes nothing.
+      const catList = codes.filter((p) => ((totals[p] ?? 0) > 0 || packs.includes(p)) && (cat.get(p) ?? 'LRB-Others') === (cat.get(packs[0]!) ?? 'LRB-Others'));
+      const seed = bench ? teamSplit('avg', catList, ws, bench, totals, cat) : toMatrix(catList, people.length, (p, i) => (packs.includes(p) ? next[p]![i]! : fin(info(p).nums[i])));
+      const row = structuredClone(seed);
+      if (balancePacks(row, packs, cols, totals, want)) {
+        const now = toMatrix(catList, people.length, (p, i) => (packs.includes(p) ? row.m![String(i)]![p] ?? 0 : fin(info(p).nums[i])));
+        const fin2 = structuredClone(seed);
+        keepCategoryTotals(fin2, now, Object.fromEntries(catList.map((p) => [p, totals[p] ?? 0])), cols, (p) => cat.get(p) ?? 'LRB-Others', sub);
+        out = Object.fromEntries(catList.map((p) => [p, people.map((_c, i) => fin2.m![String(i)]![p] ?? 0)]));
+      }
+    }
+    onApply(Object.fromEntries(Object.entries(out).map(([p, v]) => [p, v.map(fmtNum)])));
   }
 
   const row = (key: string, label: preact.ComponentChild, packs: string[], cls: string) => {
@@ -280,6 +310,7 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench }
       <div class="cy-section-head">
         <h2><span class="n">1</span> {tc('distByCategory')}</h2>
         <span class="muted small">{tc('distByCategoryHelp')}</span>
+        {editable && onSave && <button type="button" class="btn primary" data-testid="cat-save-split" disabled={saving} title={tc('catSaveSplitHelp')} onClick={onSave}>{tc('catSaveSplit')}</button>}
       </div>
       {err && <div class="alert" role="alert">{err}</div>}
       <div class="tablewrap"><table class="ad-table cy-table">

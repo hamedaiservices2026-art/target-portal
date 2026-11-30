@@ -499,7 +499,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       <BenchControls ws={ws} b={bench} />
       <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} />
       <ByCategory ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn}
-        onApply={apply} />
+        onApply={apply} onSave={canSave ? () => void onSave() : undefined} saving={busy !== null} />
       {ws.children.some((c) => c.key.startsWith('l:')) && <SalesmanPanel ws={ws} mid={mid} onChanged={() => void load()} />}
       <h2 class="cy-step-title"><span class="n">2</span> {tc('distByPack')}</h2>
       <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep />

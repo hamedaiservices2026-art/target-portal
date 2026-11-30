@@ -309,11 +309,12 @@ function SendStep({ ws, period, l, onDone, missing }: { ws: Workspace; period: s
     try {
       // The PAGO forecast checked here goes with the cycle: the CD's approval uses the same closing.
       await api('PUT', `/api/admin/cycle/${ws}/${period}/settings`, { pagoFc: fc });
-      // Packs sold in the PAGO or YAGO month with no target go with 0: every table lists them.
+      // Packs sold in the PAGO, YAGO or average-sales months with no target go with 0: every table lists them.
       const pm = pagoOf(period), ym = yagoOf(period);
-      const sold = await loadRouteData(ws, 'sales', [pm, ym]).catch(() => null);
+      const sm = [...new Set([pm, ym, ...cycle.settings.avgMonths])];
+      const sold = await loadRouteData(ws, 'sales', sm).catch(() => null);
       const known = catMap(org);
-      const nt = sold ? withSalesPacks(preview.nt, sold.data, [pm, ym], (p) => known.has(p)) : preview.nt;
+      const nt = sold ? withSalesPacks(preview.nt, sold.data, sm, (p) => known.has(p)) : preview.nt;
       await api('POST', `/api/admin/cycle/${ws}/${period}/cd/send`, { nt });
       setPreview(null);
       onDone();

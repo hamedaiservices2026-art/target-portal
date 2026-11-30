@@ -129,13 +129,14 @@ function fileOrderRows(layout: FileRow[], packs: string[], cats: Map<string, Cat
 }
 
 /**
- * Packs sold in the PAGO or YAGO month with no target are listed with 0 (also in a target sent before
+ * Packs sold in the PAGO, YAGO or average-sales months with no target are listed with 0 (also in a target sent before
  * this rule): every table shows them and their sales. A split already made keeps them at 0 too.
  */
 function withSold(cd: CdWork | null, l: Loaded): CdWork | null {
   if (!cd) return cd;
   const p = l.cycle.period;
-  const ms = [pagoOf(p), yagoOf(p)];
+  // Every month loaded (PAGO, YAGO and the average-sales months): a pack sold in any of them is listed.
+  const ms = [...new Set([pagoOf(p), yagoOf(p), ...Object.keys(l.bench.sales)])];
   const cats = catMap(l.org);
   const nt = withSalesPacks(cd.nt, l.bench.sales, ms, (x) => cats.has(x));
   const added = Object.keys(nt).filter((x) => !(x in cd.nt));

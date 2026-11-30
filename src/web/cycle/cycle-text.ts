@@ -906,6 +906,8 @@ export const CY = {
   cdUploadPick: ["Choose Excel file", "اختر ملف Excel"],
   cdUploadHelp: ["Your file (same layout as the template: a row per pack, a column per department channel) becomes the split as it is. Each pack's New Target and the category table take the file's totals. Press Save to keep it, or Reset to go back.", "ملفك (بنفس شكل النموذج: صف لكل عبوة وعمود لكل قناة قسم) يصبح التوزيع كما هو. يأخذ الهدف الجديد لكل عبوة وجدول الفئات إجماليات الملف. اضغط حفظ للاحتفاظ به أو إعادة للرجوع."],
   cdUploadDone: ["Uploaded: {n} packs, {total} cases. The category table now shows the file's totals.", "تم الرفع: {n} عبوة، {total} كرتونة. يعرض جدول الفئات الآن إجماليات الملف."],
+  catSaveSplit: ["Save and split by pack", "حفظ وتوزيع حسب العبوة"],
+  catSaveSplitHelp: ["Saves the draft. Each category total typed is already split over the packs of each person by the team's average sales of the months ticked above.", "يحفظ المسودة. كل إجمالي فئة مُدخل يُوزَّع على عبوات كل شخص حسب متوسط مبيعات الفريق للأشهر المحددة أعلاه."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],
