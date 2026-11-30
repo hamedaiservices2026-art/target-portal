@@ -387,19 +387,22 @@ export type PersonDto = {
   userId: number | null;
   routes: number;
   workspaces?: string[];
+  /** The department's workspace (Operation or Key Account). */
+  ws?: 'ops' | 'ka';
 };
 
 /** Every node of the hierarchy as a position (top = Channel Head, then Sales Manager, then Sales Supervisor), plus the CDs. */
 export async function listPeople(db: D1Database): Promise<PersonDto[]> {
   const [nodes, depts, leaves, cds] = await Promise.all([
     all<NodeRow & { manager_user_id: number | null }>(db, `SELECT id, dept_id, parent_id, name, manager_user_id FROM nodes`),
-    all<DeptRow>(db, `SELECT id, code, name FROM departments`),
+    all<DeptRow & { workspace: 'ops' | 'ka' }>(db, `SELECT id, code, name, workspace FROM departments`),
     all<{ node_id: number }>(db, `SELECT node_id FROM leaves`),
     all<{ user_id: number; name: string; workspace: string }>(db,
       `SELECT r.user_id, u.name, r.workspace FROM user_roles r JOIN users u ON u.id = r.user_id WHERE r.role = 'cd' ORDER BY u.name, r.workspace`),
   ]);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const deptName = new Map(depts.map((d) => [d.id, d.code]));
+  const deptWs = new Map(depts.map((d) => [d.id, d.workspace]));
   const routes = new Map<number, number>();
   for (const l of leaves) for (let n = byId.get(l.node_id); n; n = n.parent_id === null ? undefined : byId.get(n.parent_id)) routes.set(n.id, (routes.get(n.id) ?? 0) + 1);
   const depth = (n: NodeRow) => { let d = 0; for (let p = n.parent_id; p !== null; p = byId.get(p)?.parent_id ?? null) d++; return d; };
@@ -413,7 +416,7 @@ export async function listPeople(db: D1Database): Promise<PersonDto[]> {
       position: d === 0 ? 'head' : d === 1 ? 'manager' : 'supervisor',
       nodeId: n.id, name: n.name, deptId: n.dept_id, dept: deptName.get(n.dept_id) ?? null,
       parent: n.parent_id === null ? null : byId.get(n.parent_id)?.name ?? null,
-      userId: n.manager_user_id, routes: routes.get(n.id) ?? 0,
+      userId: n.manager_user_id, routes: routes.get(n.id) ?? 0, ws: deptWs.get(n.dept_id) ?? 'ops',
     });
   }
   const order: Record<Position, number> = { cd: 0, head: 1, manager: 2, supervisor: 3 };

@@ -40,6 +40,7 @@ export const en = {
   navSettings: 'Settings',
   navGeneral: 'General',
   navHierarchy: 'Hierarchy',
+  navHierarchyCheck: 'Hierarchy check',
   navMonths: 'Months',
   navHistory: 'History',
 

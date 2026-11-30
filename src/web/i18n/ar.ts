@@ -42,6 +42,7 @@ export const ar: Record<TextKey, string> = {
   navSettings: 'الإعدادات',
   navGeneral: 'عام',
   navHierarchy: 'الهيكل التنظيمي',
+  navHierarchyCheck: 'فحص الهيكل',
   navMonths: 'الأشهر',
   navHistory: 'السجل',
 

@@ -499,3 +499,4 @@ td.bench .gsub { display: block; font-size: 11px; }
 .cy-table tbody tr.cd-cat-total td:first-child { background: #0000FF; color: #fff; }
 .ft-table tbody tr[style] td.ft-pack { background: var(--ft-bg); }
 .warn-text { color: var(--warn); }
+.hc-table th:not(.num), .hc-table td:not(.num) { text-align: start; }

@@ -297,3 +297,29 @@ describe('keepCategoryTotals from a category-level change', () => {
     expect(thrice).toEqual(once);
   });
 });
+
+describe('checkHierarchy', () => {
+  it('flags missing, disabled, renamed and shared accounts, and lists accounts linked to nobody', async () => {
+    const { checkHierarchy } = await import('../../src/web/cycle/hierarchyCheck');
+    const person = (nodeId: number, name: string, position: 'head' | 'manager' | 'supervisor', userId: number | null, ws: 'ops' | 'ka' = 'ops', routes = 3) =>
+      ({ position, nodeId, name, deptId: 1, dept: 'D', parent: null, userId, routes, ws });
+    const acct = (id: number, name: string, status: 'active' | 'disabled' | 'norole', employeeId: string | null = 'E1') =>
+      ({ id, username: `u${id}`, name, role: 'manager' as const, active: status !== 'disabled', roles: [], status, firstPw: null, lastLogin: null, position: null, employeeId, email: null });
+    const people = [
+      person(1, 'Ali', 'head', 1), person(2, 'Sara', 'manager', 2), person(3, 'Omar', 'supervisor', null),
+      person(4, 'Mona', 'supervisor', 3), person(5, 'Mona B', 'supervisor', 3, 'ops', 0), person(6, 'KA Top', 'head', null, 'ka'),
+      { position: 'cd' as const, nodeId: null, name: 'CD', deptId: null, dept: null, parent: null, userId: 9, routes: 0 },
+    ];
+    const accounts = [acct(1, ' ali ', 'active'), acct(2, 'Sarah', 'active', null), acct(3, 'Mona', 'disabled'), acct(4, 'Gone', 'norole'), acct(9, 'CD', 'active')];
+    const r = checkHierarchy(people, accounts);
+    const of = (n: number) => r.rows.find((x) => x.p.nodeId === n)!.issues;
+    expect(of(1)).toEqual([]);
+    expect(of(2)).toEqual(['nameDiff', 'noEmpId']);
+    expect(of(3)).toEqual(['noAccount']);
+    expect(of(4)).toEqual(['disabled', 'shared']);
+    expect(of(5)).toEqual(['disabled', 'nameDiff', 'noRoutes', 'shared']);
+    expect(of(6)).toEqual([]);
+    expect(r.orphans.map((a) => a.username)).toEqual(['u4']);
+    expect(r.noCd).toBe(false);
+  });
+});

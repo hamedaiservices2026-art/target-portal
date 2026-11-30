@@ -11,6 +11,7 @@ export const ADMIN_NAV: { path: string; label: TextKey }[] = [
   { path: '/admin/packs', label: 'navPacks' },
   { path: '/admin/users', label: 'navUsers' },
   { path: '/admin/hierarchy', label: 'navHierarchy' },
+  { path: '/admin/hierarchy-check', label: 'navHierarchyCheck' },
   { path: '/admin/history', label: 'navHistory' },
   { path: '/admin/departments', label: 'navDepartments' },
 ];

@@ -16,6 +16,7 @@ import { MonthDetail } from './pages/admin/MonthDetail';
 import { Months } from './pages/admin/Months';
 import { Packs } from './pages/admin/Packs';
 import { Users } from './pages/admin/Users';
+import { HierarchyCheck } from './pages/admin/HierarchyCheck';
 import { Admin, NotAllowed, NotFound } from './pages/Placeholders';
 import { AdminCycle } from './pages/cycle/AdminCycle';
 import { Approve } from './pages/cycle/Approve';
@@ -33,6 +34,7 @@ function adminOnly<P extends object>(Page: (props: P) => preact.JSX.Element): (p
   };
 }
 const AdminUsers = adminOnly(Users);
+const AdminHierarchyCheck = adminOnly(HierarchyCheck);
 const AdminDepartments = adminOnly(Departments);
 const AdminPacks = adminOnly(Packs);
 // The old General tab (the single cap %) is gone: the cap is set in Cycle setup.
@@ -95,6 +97,7 @@ function Routes() {
         <Route path="/admin/packs" component={AdminPacks} />
         <Route path="/admin/settings" component={AdminSettings} />
         <Route path="/admin/hierarchy" component={AdminHierarchy} />
+        <Route path="/admin/hierarchy-check" component={AdminHierarchyCheck} />
         <Route path="/admin/months" component={AdminMonths} />
         <Route path="/admin/months/:mid" component={AdminMonthDetail} />
         <Route path="/admin/history" component={AdminHistory} />

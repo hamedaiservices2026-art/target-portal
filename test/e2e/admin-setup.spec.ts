@@ -43,7 +43,7 @@ test('admin sets up a manager, a department, a two-level tree, a route mapping, 
   await expect(page.getByTestId('dept-row').filter({ hasText: DEPT_CODE })).toBeVisible();
 
   // --- Hierarchy (v16 layout): a Head, a manager, a supervisor and a route.
-  await page.getByRole('link', { name: 'Hierarchy' }).click();
+  await page.getByRole('link', { name: 'Hierarchy', exact: true }).click();
   const addBox = page.getByTestId('hz-add');
   await addBox.getByLabel('New Channel Head name').fill(ROOT);
   await addBox.getByRole('button', { name: 'Add' }).first().click();
