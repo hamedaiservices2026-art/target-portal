@@ -10,7 +10,7 @@ import { useLocation } from 'preact-iso';
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 import { checkPack, parseCaseInput, type PackCheck } from '../../shared/rules';
 import type { PackGroup } from '../../shared/types';
-import type { Workspace } from '../../worker/services/distribution';
+import type { CatTargets, Workspace } from '../../worker/services/distribution';
 import { api, ApiError } from '../api';
 import { DistributionTable, type Member, type PackInfo, type TableGroup } from '../components/DistributionTable';
 import { emptyFilters, parseNumFilter, type FilterLabels, type FilterState } from '../components/Filters';
@@ -77,6 +77,8 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   const bench = useBench(ws, mid, nid);
   const [loadErr, setLoadErr] = useState<TextKey | null>(null);
   const [raw, setRaw] = useState<Raw>({});
+  // The category totals typed per person on the category table (kept while the packs change).
+  const [cats, setCatsState] = useState<CatTargets>({});
   const [version, setVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<'save' | 'submit' | null>(null);
@@ -116,6 +118,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       setWs(w);
       setVersion(w.version);
       setRaw(r);
+      setCatsState(w.cats ?? {});
       setDirty(back);
       setRestored(back);
       setStale(false);
@@ -229,6 +232,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
     touched();
   }, [ws]);
   const apply = useCallback((next: Record<string, string[]>) => { setRaw((prev) => ({ ...prev, ...next })); touched(); }, []);
+  const setCats = useCallback((next: CatTargets) => { setCatsState(next); touched(); }, []);
   const onToggle = useCallback((g: string) => {
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -309,7 +313,13 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   const canSave = editable && !stale && busy === null && !anyInvalid;
   // A supervisor submits only once every route has a salesman ID.
   const noSalesman = ws.node.level === 'head' || ws.node.workspace === 'ka' ? [] : ws.children.filter((c) => c.key.startsWith('l:') && !c.sub?.trim()).map((c) => c.label);
-  const canSubmit = canSave && allOk && noSalesman.length === 0;
+  // The table by pack against the category totals typed: each person and category still off.
+  const grpOf = new Map(ws.packs.map((p) => [p.code, p.grp]));
+  const catGaps = ws.children.flatMap((c, i) => Object.entries(cats[c.key] ?? {}).flatMap(([g, n]) => {
+    const gap = n - codes.filter((p) => (grpOf.get(p) ?? 'LRB-Others') === g).reduce((a, p) => a + (Number.isFinite(info(p).nums[i]) ? info(p).nums[i]! : 0), 0);
+    return gap ? [`${c.label} ${g} ${gap > 0 ? '+' : ''}${fmtNum(gap)}`] : [];
+  }));
+  const canSubmit = canSave && allOk && noSalesman.length === 0 && catGaps.length === 0;
 
   function handleError(e: unknown) {
     if (e instanceof ApiError) {
@@ -334,7 +344,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   /** PUT the draft; returns the new version. */
   async function putDraft(): Promise<number> {
     const values = Object.fromEntries(ws!.children.map((c, i) => [c.key, Object.fromEntries(codes.map((p) => [p, info(p).nums[i]!]))]));
-    const res = await api<{ version: number }>('PUT', `/api/months/${mid}/nodes/${nid}/draft`, { values, version });
+    const res = await api<{ version: number }>('PUT', `/api/months/${mid}/nodes/${nid}/draft`, { values, version, cats: Object.keys(cats).length ? cats : null });
     clearMirrors(mid, nid);
     setDirty(false);
     setRestored(false);
@@ -497,12 +507,13 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       )}
 
       <BenchControls ws={ws} b={bench} />
-      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} />
+      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} cats={cats} onCats={setCats} />
       <ByCategory ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn}
-        onApply={apply} onSave={canSave ? () => void onSave() : undefined} saving={busy !== null} />
+        onApply={apply} onSave={canSave ? () => void onSave() : undefined} saving={busy !== null} cats={cats} onCats={setCats} />
+      {catGaps.length > 0 && <div class="banner warn small" data-testid="cat-gaps">{tc('catGapsBanner', { list: catGaps.join(' · ') })}</div>}
       {ws.children.some((c) => c.key.startsWith('l:')) && <SalesmanPanel ws={ws} mid={mid} onChanged={() => void load()} />}
       <h2 class="cy-step-title"><span class="n">2</span> {tc('distByPack')}</h2>
-      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep />
+      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep cats={cats} onCats={setCats} />
       <ShiftBar ws={ws} codes={codes.filter((p) => (totals[p] ?? 0) > 0)} info={info} editable={editable} onApply={apply} />
 
       <DistributionTable

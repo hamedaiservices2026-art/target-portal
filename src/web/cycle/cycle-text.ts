@@ -937,6 +937,9 @@ export const CY = {
   hcShared: ["Same account on {n} positions", "نفس الحساب على {n} مناصب"],
   hcOrphansTitle: ["Accounts linked to nobody", "حسابات غير مرتبطة بأحد"],
   hcOrphansHelp: ["These accounts have no position in the hierarchy (for example the person was removed or renamed). Link them in Users (Edit) or disable them.", "هذه الحسابات بلا منصب في الهيكل (مثلاً حُذف الشخص أو تغير اسمه). اربطها في المستخدمين (تعديل) أو عطّلها."],
+  catGap: ["{n} in packs", "{n} في العبوات"],
+  catGapHelp: ["The total typed here stays as it is. The table by pack does not add up to it yet: add (+) or take off (-) this many cases in this person's packs of the category, or press \"Split by average sales\" above the table by pack.", "يبقى الإجمالي المُدخل هنا كما هو. جدول العبوات لا يساويه بعد: أضف (+) أو اخصم (-) هذا العدد من الحالات في عبوات هذا الشخص ضمن الفئة، أو اضغط \"التوزيع حسب متوسط المبيعات\" فوق جدول العبوات."],
+  catGapsBanner: ["The table by pack does not match the category totals typed yet (submit waits for it): {list}", "جدول العبوات لا يطابق إجماليات الفئات المُدخلة بعد (الإرسال ينتظر ذلك): {list}"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

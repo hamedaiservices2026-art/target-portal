@@ -109,7 +109,7 @@ export async function reopenNode(
     // node resubmits); otherwise they are held and restored when the node resubmits unchanged.
     db.prepare(opts.team
       ? `${SUBTREE}
-       UPDATE month_nodes SET held_status = NULL, status = 'waiting', draft_json = NULL, opened_at = NULL, submitted_at = NULL, version = version + 1
+       UPDATE month_nodes SET held_status = NULL, status = 'waiting', draft_json = NULL, cats_json = NULL, opened_at = NULL, submitted_at = NULL, version = version + 1
        WHERE month_id = ? AND node_id IN (SELECT id FROM sub) AND held_status IS NULL AND ${reopened.sql}`
       : `${SUBTREE}
        UPDATE month_nodes SET held_status = status, status = 'waiting', version = version + 1

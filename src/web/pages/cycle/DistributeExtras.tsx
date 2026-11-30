@@ -7,7 +7,7 @@ import { largestRemainder } from '../../../shared/rounding';
 import { CATEGORIES, type Category } from '../../../shared/calc';
 import { subCategoryByName, subsOf } from '../../../shared/calc/packs';
 import { addMonths } from '../../../shared/calc/periods';
-import type { Workspace } from '../../../worker/services/distribution';
+import type { CatTargets, Workspace } from '../../../worker/services/distribution';
 import { api } from '../../api';
 import { errText } from '../../components/AdminBits';
 import type { PackInfo } from '../../components/DistributionTable';
@@ -154,9 +154,11 @@ function teamSplit(kind: 'avg' | 'prev', packs: string[], ws: Workspace, bench: 
  * table: everything is split again. Above the table by pack (keep): only the packs move, each person keeps
  * their category (sub category) totals. Each pack adds up to its locked target.
  */
-export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, keep }: {
+export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, keep, cats = {}, onCats }: {
   ws: Workspace; codes: string[]; info: (p: string) => PackInfo; totals: Record<string, number>;
   editable: boolean; onApply: (next: Record<string, string[]>) => void; bench?: BenchFn; keep?: boolean;
+  /** The category totals typed: the packs-only split splits them; the whole split replaces them. */
+  cats?: CatTargets; onCats?: (next: CatTargets) => void;
 }) {
   useLang();
   const { cat, sub } = usePackMeta(ws);
@@ -169,9 +171,21 @@ export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, ke
     const next = teamSplit(kind, packs, ws, bench, totals, cat);
     if (keep) {
       const old = toMatrix(packs, people.length, (p, i) => fin(info(p).nums[i]));
+      // A category with totals typed: each person gets the total typed (the packs by average sales), when
+      // the totals typed add up to the category's target; else the packs as they are.
+      const cols = memberCols(people.length);
+      for (const c of new Set(packs.map((p) => cat.get(p) ?? 'LRB-Others'))) {
+        if (!people.some((pc) => cats[pc.key]?.[c] !== undefined)) continue;
+        const list = packs.filter((p) => (cat.get(p) ?? 'LRB-Others') === c);
+        const want = people.map((pc, i) => cats[pc.key]?.[c] ?? list.reduce((a, p) => a + fin(info(p).nums[i]), 0));
+        const t = structuredClone(next);
+        if (!balancePacks(t, list, cols, totals, want)) continue;
+        for (const [d, k] of cols) for (const p of list) old[d]![k]![p] = t[d]![k]![p] ?? 0;
+      }
       keepCategoryTotals(next, old, Object.fromEntries(packs.map((p) => [p, totals[p] ?? 0])), memberCols(people.length), (p) => cat.get(p) ?? 'LRB-Others', sub);
     }
     onApply(Object.fromEntries(packs.map((p) => [p, people.map((_c, i) => fmtNum(next.m![String(i)]![p] ?? 0))])));
+    if (!keep) onCats?.({});
   }
   return (
     <div class="toolbar cd-split-bar" data-testid={keep ? 'split-bar-packs' : 'split-bar-cat'}>
@@ -227,11 +241,13 @@ export function ShiftBar({ ws, codes, info, editable, onApply }: {
  * categories; type a new total for one person and the packs of that row are
  * rebalanced across the team (the pack totals stay locked).
  */
-export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, onSave, saving }: {
+export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, onSave, saving, cats = {}, onCats }: {
   ws: Workspace; codes: string[]; info: (p: string) => PackInfo; totals: Record<string, number>;
   editable: boolean; onApply: (next: Record<string, string[]>) => void; bench?: BenchFn;
   /** Saves the draft: the category totals typed, split by pack over the team. */
   onSave?: () => void; saving?: boolean;
+  /** The category totals typed per person (child key → category → cases): they stay as typed when packs change. */
+  cats?: CatTargets; onCats?: (next: CatTargets) => void;
 }) {
   useLang();
   const { cat, sub } = usePackMeta(ws);
@@ -243,12 +259,25 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
   const sold = (p: string) => !!bench && people.some((_c, i) => { const b = bench(p, i); return !!b && (b.avg !== 0 || b.pago !== 0 || b.yago !== 0); });
   const inCat = (c: Category) => codes.filter((p) => (cat.get(p) ?? 'LRB-Others') === c && ((totals[p] ?? 0) > 0 || sold(p)));
 
+  /** A person's cases in a category by pack, and the total typed for it (else the packs). */
+  const packSum = (who: number, c: Category) => codes.filter((p) => (cat.get(p) ?? 'LRB-Others') === c).reduce((a, p) => a + fin(info(p).nums[who]), 0);
+  const typed = (who: number, c: Category) => cats[people[who]!.key]?.[c];
+  const catTotal = (who: number, c: Category) => typed(who, c) ?? packSum(who, c);
+
   /**
    * A new total for one person on a row: only that person's cells change (spread over the row's packs by
    * their current cases); the others stay. The Remaining column shows what is left to give, and the
    * threshold (cap) checks of each pack still apply.
    */
-  function change(packs: string[], who: number, n: number) {
+  function change(packs: string[], who: number, n: number, rowCat?: Category) {
+    // The total typed is kept on the category table: a later change in the table by pack shows a variance
+    // against it instead of changing it. A sub category row moves its category's total by the same amount.
+    const c0 = rowCat ?? (cat.get(packs[0]!) ?? 'LRB-Others');
+    const me = people[who]!.key;
+    const before = packs.reduce((a, p) => a + fin(info(p).nums[who]), 0);
+    const catNow = catTotal(who, c0);
+    const nextCats: CatTargets = { ...cats, [me]: { ...(cats[me] ?? {}), [c0]: rowCat ? n : Math.max(0, catNow + (n - before)) } };
+    onCats?.(nextCats);
     // Only packs with a target take a share (a pack with no target stays 0).
     if (packs.some((p) => (totals[p] ?? 0) > 0)) packs = packs.filter((p) => (totals[p] ?? 0) > 0);
     setErr(null);
@@ -264,7 +293,9 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
     // (no Remaining in the table by pack) and every person keeps the total typed.
     const cols = memberCols(people.length);
     const m = toMatrix(packs, people.length, (p, i) => next[p]![i]!);
-    const want = cols.map(([, c]) => packs.reduce((s, p) => s + (m.m![c]![p] ?? 0), 0));
+    // What each person should have on the row: for a category row the totals typed (the others' too), else the packs.
+    const want = cols.map(([, c], i) => (rowCat && i !== who && nextCats[people[i]!.key]?.[rowCat] !== undefined
+      ? nextCats[people[i]!.key]![rowCat]! : packs.reduce((s, p) => s + (m.m![c]![p] ?? 0), 0)));
     let out: Record<string, number[]> = Object.fromEntries(packs.map((p) => [p, next[p]!]));
     if (want.reduce((a, b) => a + b, 0) === packs.reduce((s, p) => s + Math.round(totals[p] ?? 0), 0)) {
       // The row adds up (Remaining 0): its packs by the team's average sales, each person keeping the total typed,
@@ -282,10 +313,12 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
     onApply(Object.fromEntries(Object.entries(out).map(([p, v]) => [p, v.map(fmtNum)])));
   }
 
-  const row = (key: string, label: preact.ComponentChild, packs: string[], cls: string) => {
+  const row = (key: string, label: preact.ComponentChild, packs: string[], cls: string, rowCat?: Category) => {
     const canEdit = editable;
     const tgt = packs.reduce((s, p) => s + (totals[p] ?? 0), 0);
-    const rem = tgt - packs.reduce((s, p) => s + info(p).nums.reduce((t, x) => t + fin(x), 0), 0);
+    // A category row: each person's total typed (else their packs); a sub category row: the packs.
+    const val = (i: number) => (rowCat ? catTotal(i, rowCat) : packs.reduce((s, p) => s + fin(info(p).nums[i]), 0));
+    const rem = tgt - people.reduce((s, _c, i) => s + val(i), 0);
     return (
       <tr key={key} class={cls}>
         <td>{label}</td>
@@ -293,10 +326,13 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
         <td class={`num cd-rem${rem ? ' bad' : ''}`} data-testid={`cat-rem-${key}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>
         {bench && <BenchCells v={tgt} b={sumBench(packs.flatMap((p) => people.map((_c, i) => bench(p, i))))} team />}
         {people.map((c, i) => {
-          const v = packs.reduce((s, p) => s + fin(info(p).nums[i]), 0);
+          const v = val(i);
+          // The table by pack against the total typed: what is still to add (+) or take off (-) in the packs.
+          const gap = rowCat ? v - packSum(i, rowCat) : 0;
           return [
             <td key={c.key} class="num">
-              {canEdit ? <NumCell value={v} label={`${key} ${c.label}`} onChange={(n) => change(packs, i, n)} /> : fmtNum(v)}
+              {canEdit ? <NumCell value={v} label={`${key} ${c.label}`} onChange={(n) => change(packs, i, n, rowCat)} /> : fmtNum(v)}
+              {gap !== 0 && <div class="small warn-text" data-testid={`cat-gap-${key}-${i}`} title={tc('catGapHelp')}>{tc('catGap', { n: `${gap > 0 ? '+' : ''}${fmtNum(gap)}` })}</div>}
             </td>,
             bench ? <BenchCells key={`b${c.key}`} v={v} b={sumBench(packs.map((p) => bench(p, i)))} /> : null,
           ];
@@ -325,7 +361,7 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
             ? <button type="button" class="btn link" aria-expanded={isOpen} onClick={() => { const n = new Set(open); if (isOpen) n.delete(c); else n.add(c); setOpen(n); }}>{isOpen ? '▾' : '▸'} {c}</button>
             : c;
           return [
-            row(c, label, packs, 'sub l1'),
+            row(c, label, packs, 'sub l1', c),
             ...(isOpen ? subs.map((s) => row(`${c}/${s}`, <span style={{ paddingInlineStart: '18px' }}>{s}</span>, packs.filter((p) => sub(p) === s), '')) : []),
           ];
         })}</tbody>

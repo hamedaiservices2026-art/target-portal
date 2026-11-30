@@ -230,6 +230,7 @@ describe('workspace', () => {
       ],
       totals: start,
       children: [{ key: `n:${area}`, label: 'Area', sub: 'Name area', starts: start, values: start }],
+      cats: null,
       version: 1,
       editable: true,
     });

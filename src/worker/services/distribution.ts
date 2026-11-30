@@ -50,6 +50,8 @@ export interface Workspace {
   packs: MonthPack[];
   totals: Grid;
   children: { key: ChildKey; label: string; sub: string; starts: Grid; values: Grid }[];
+  /** The category totals typed per person on the category table (null: none, the packs decide). */
+  cats: Record<string, Record<string, number>> | null;
   version: number;
   editable: boolean;
 }
@@ -180,7 +182,7 @@ export async function loadDept(db: D1Database, monthId: number, nodeId: number, 
     ).bind(monthId, nodeId),
     db.prepare(
       `SELECT mn.node_id, mn.parent_id, mn.name, mn.manager_user_id, u.name AS manager_name, mn.status, mn.held_status,
-              mn.baseline_json, mn.draft_json, mn.version
+              mn.baseline_json, mn.draft_json, mn.cats_json, mn.version
        FROM month_nodes mn LEFT JOIN users u ON u.id = mn.manager_user_id
        WHERE mn.month_id = ? AND mn.dept_id = ${deptOf}
        ORDER BY mn.name, mn.node_id`,
@@ -266,7 +268,7 @@ function openTurnsIf(db: D1Database, g: Guard, monthId: number, items: { id: num
   return db.prepare(
     `WITH j(id, b) AS MATERIALIZED (SELECT json_extract(value, '$.id'), json_extract(value, '$.b') FROM json_each(?))
      UPDATE month_nodes
-        SET status = 'in_progress', held_status = NULL, baseline_json = j.b, draft_json = NULL,
+        SET status = 'in_progress', held_status = NULL, baseline_json = j.b, draft_json = NULL, cats_json = NULL,
             opened_at = ?, version = month_nodes.version + 1
        FROM j
       WHERE month_nodes.month_id = ? AND month_nodes.node_id = j.id AND ${g.sql}`,
@@ -310,6 +312,7 @@ export function setNodesIf(db: D1Database, g: Guard, monthId: number, rows: Node
         SET status = j.ns, held_status = NULL,
             baseline_json = CASE j.mode WHEN 'keep' THEN month_nodes.baseline_json ELSE j.b END,
             draft_json = CASE j.mode WHEN 'keep' THEN month_nodes.draft_json ELSE NULL END,
+            cats_json = CASE j.mode WHEN 'keep' THEN month_nodes.cats_json ELSE NULL END,
             opened_at = CASE j.mode WHEN 'open' THEN ? WHEN 'clear' THEN NULL ELSE month_nodes.opened_at END,
             submitted_at = CASE j.mode WHEN 'keep' THEN month_nodes.submitted_at ELSE NULL END,
             version = month_nodes.version + 1
@@ -393,6 +396,7 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
     packs: d.packs,
     totals: gridOf(totals.get(nodeId)!, d.codes),
     children,
+    cats: parseCats(node.cats_json ?? null),
     version: node.version,
     editable: node.manager_user_id === user.id && node.status === 'in_progress',
   };
@@ -479,6 +483,34 @@ function parseValues(raw: unknown, keys: ChildKey[], codes: string[]): Record<Ch
   return out;
 }
 
+/** Category totals per person: {childKey: {category: whole cases}}. */
+export type CatTargets = Record<string, Record<string, number>>;
+
+function parseCats(json: string | null): CatTargets | null {
+  if (!json) return null;
+  try { const v = JSON.parse(json) as unknown; return v && typeof v === 'object' ? v as CatTargets : null; } catch { return null; }
+}
+
+/** The category totals sent with a draft (null clears them): known people, whole cases of at least 0. */
+function cleanCats(raw: unknown, keys: string[]): CatTargets | null {
+  if (raw === null) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw bad('cats must be an object');
+  const known = new Set(keys);
+  const out: CatTargets = {};
+  for (const [k, g] of Object.entries(raw as Record<string, unknown>)) {
+    if (!known.has(k)) throw bad(`cats: unknown child ${k}`);
+    if (!g || typeof g !== 'object' || Array.isArray(g)) throw bad(`cats for ${k} must be an object`);
+    const clean: Record<string, number> = {};
+    for (const [c, n] of Object.entries(g as Record<string, unknown>)) {
+      if (c.length > 60) throw bad('cats: category name too long');
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > MAX_VALUE) throw bad(`cats for ${k}, ${c} must be a whole number of at least 0`);
+      clean[c] = n;
+    }
+    out[k] = clean;
+  }
+  return out;
+}
+
 /** Saves the manager's draft. Not rule-checked (the screen shows the rules); version-checked. */
 export async function saveDraft(db: D1Database, actorId: number, monthId: number, nodeId: number, body: Obj): Promise<{ version: number }> {
   const expected = version(body.version);
@@ -486,6 +518,7 @@ export async function saveDraft(db: D1Database, actorId: number, monthId: number
   if (node.manager_user_id !== actorId) throw forbidden();
   if (node.status !== 'in_progress') throw conflict('not_in_progress');
   const values = parseValues(body.values, childKeys(d, nodeId), d.codes);
+  const cats = body.cats === undefined ? undefined : cleanCats(body.cats, childKeys(d, nodeId));
   if (node.version !== expected) throw stale();
 
   const now = new Date().toISOString();
@@ -493,9 +526,9 @@ export async function saveDraft(db: D1Database, actorId: number, monthId: number
   const res = await batch(db, [
     auditIf(db, g, actorId, 'node.draft', monthId, nodeId, { version: expected + 1 }, now),
     db.prepare(
-      `UPDATE month_nodes SET draft_json = ?, version = version + 1
+      `UPDATE month_nodes SET draft_json = ?, cats_json = CASE WHEN ? THEN ? ELSE cats_json END, version = version + 1
        WHERE month_id = ? AND node_id = ? AND version = ? AND status = 'in_progress'`,
-    ).bind(JSON.stringify(values), monthId, nodeId, expected),
+    ).bind(JSON.stringify(values), cats === undefined ? 0 : 1, cats ? JSON.stringify(cats) : null, monthId, nodeId, expected),
   ]);
   if ((res[1]!.meta.changes ?? 0) !== 1) throw stale();
   return { version: expected + 1 };

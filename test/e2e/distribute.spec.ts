@@ -197,6 +197,20 @@ test('a category total typed for each person is split by pack with no Remaining,
   await page.waitForTimeout(300);
   expect(await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(before);
   await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
+  // A change in the table by pack leaves the category total typed as it is and shows what is left to fix.
+  const firstCell = cells.first();
+  const was = Number((await firstCell.inputValue()).replace(/,/g, ''));
+  await firstCell.fill(String(was + 50));
+  await firstCell.press('Tab');
+  await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
+  await expect(byCat.getByTestId('cat-gap-CSD-0')).toHaveText('-50 in packs');
+  await expect(page.getByTestId('cat-gaps')).toContainText('CSD -50');
+  await expect(submitBtn(page)).toBeDisabled();
+  // Split by average sales (packs only) splits the totals typed again: no variance left.
+  await page.getByTestId('split-avg-packs').click();
+  await expect(byCat.getByTestId('cat-gap-CSD-0')).toHaveCount(0);
+  await expect(page.getByTestId('cat-gaps')).toHaveCount(0);
+  expect(await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(before);
   // Save and split by pack saves the draft: after a reload the numbers are back.
   await byCat.getByTestId('cat-save-split').click();
   await expect(page.getByText('Draft saved.')).toBeVisible();
@@ -205,8 +219,15 @@ test('a category total typed for each person is split by pack with no Remaining,
   await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
   await expect(csd.nth(1)).toHaveValue((b - 100).toLocaleString('en-US'));
   expect(await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(before);
-  // Back to the seeded draft for the next test.
-  for (let i = 0; i < start.length; i++) if (before[i] !== start[i]) await cells.nth(i).fill(start[i]!);
+  // Back to the seeded draft for the next test: the category totals as they started, then the packs.
+  await csd.nth(0).fill(String(a));
+  await csd.nth(0).press('Enter');
+  await csd.nth(1).fill(String(b));
+  await csd.nth(1).press('Enter');
+  await expect(byCat.getByTestId('cat-rem-CSD')).toHaveText('0');
+  const now = await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+  for (let i = 0; i < start.length; i++) if (now[i] !== start[i]) await cells.nth(i).fill(start[i]!);
+  await expect(page.getByTestId('cat-gaps')).toHaveCount(0);
   await saveBtn(page).click();
   await expect(page.getByText('Draft saved.')).toBeVisible();
 });
