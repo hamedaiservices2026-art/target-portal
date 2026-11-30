@@ -8,7 +8,7 @@
 // not lose them; the mirror is restored when the same version is loaded again.
 import { useLocation } from 'preact-iso';
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
-import { checkPack, parseCaseInput, type PackCheck } from '../../shared/rules';
+import { categoryBaseline, checkPack, parseCaseInput, type PackCheck } from '../../shared/rules';
 import type { PackGroup } from '../../shared/types';
 import type { CatTargets, Workspace } from '../../worker/services/distribution';
 import { api, ApiError } from '../api';
@@ -178,9 +178,21 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
     rule2: ws.rules.rule2, rule3: ws.rules.rule3, personCapPct: ws.rules.personCapPct.map((x) => x ?? undefined), personBase: ws.rules.base,
   } : {}), [ws]);
 
-  // Per-pack checks, cached by the identity of the pack's raw array: an edit
-  // replaces one pack's array, so only that pack is re-checked.
-  const cache = useMemo(() => new WeakMap<string[], PackInfo>(), [ws]);
+  // Each person's start resized to their category totals (the ones typed on the category table, else the
+  // packs now): a category total set on purpose is not counted as cases moved; a shift of a pack between
+  // people is (the server checks the same on submit).
+  const base = useMemo<Record<string, number[]>>(() => {
+    if (!ws) return {};
+    const grp = new Map(ws.packs.map((p) => [p.code, p.grp]));
+    const people = ws.children.map((_c, i) => i);
+    const st = people.map((i) => Object.fromEntries(codes.map((p) => [p, starts[p]?.[i] ?? 0])));
+    const val = people.map((i) => Object.fromEntries(codes.map((p) => [p, parseCaseInput(raw[p]?.[i] ?? '') ?? 0])));
+    const b = categoryBaseline(st, val, codes, (p) => grp.get(p) ?? 'LRB-Others', (i, c) => cats[ws.children[i]!.key]?.[c]);
+    return Object.fromEntries(codes.map((p) => [p, people.map((i) => b[i]![p] ?? 0)]));
+  }, [ws, codes, starts, raw, cats]);
+  // Per-pack checks, cached by the identity of the pack's raw array (and the baseline): an edit
+  // replaces one pack's array, so only that pack is re-checked unless the baseline moved.
+  const cache = useMemo(() => new WeakMap<string[], PackInfo>(), [ws, base]);
   const info = useCallback((pack: string): PackInfo => {
     const r = raw[pack] ?? [];
     let hit = cache.get(r);
@@ -189,12 +201,12 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       const invalid = nums.map((n) => Number.isNaN(n));
       hit = {
         nums, invalid, anyInvalid: invalid.some(Boolean),
-        check: checkPack(totals[pack] ?? 0, starts[pack] ?? [], nums, ws?.capPct ?? 0, ruleOpts),
+        check: checkPack(totals[pack] ?? 0, base[pack] ?? [], nums, ws?.capPct ?? 0, ruleOpts),
       };
       cache.set(r, hit);
     }
     return hit;
-  }, [raw, cache, totals, starts, ws, ruleOpts]);
+  }, [raw, cache, totals, base, ws, ruleOpts]);
 
   // Mirror unsaved edits for this version.
   useEffect(() => {
@@ -319,7 +331,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
     const gap = n - codes.filter((p) => (grpOf.get(p) ?? 'LRB-Others') === g).reduce((a, p) => a + (Number.isFinite(info(p).nums[i]) ? info(p).nums[i]! : 0), 0);
     return gap ? [`${c.label} ${g} ${gap > 0 ? '+' : ''}${fmtNum(gap)}`] : [];
   }));
-  const canSubmit = canSave && allOk && noSalesman.length === 0 && catGaps.length === 0;
+  const canSubmit = canSave && allOk && noSalesman.length === 0;
 
   function handleError(e: unknown) {
     if (e instanceof ApiError) {
@@ -517,7 +529,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       <ShiftBar ws={ws} codes={codes.filter((p) => (totals[p] ?? 0) > 0)} info={info} editable={editable} onApply={apply} />
 
       <DistributionTable
-        groups={groups} members={members} vis={vis} totals={totals} starts={starts} raw={raw} packIdx={packIdx}
+        groups={groups} members={members} vis={vis} totals={totals} starts={base} raw={raw} packIdx={packIdx}
         info={info} collapsed={collapsed} onToggle={onToggle} editable={editable} lang={lang}
         filters={filters} onFilters={setFilters} filterLabels={filterLabels}
         onCell={onCell} onCommit={onCommit} onReset={onReset} bench={bench.fn}

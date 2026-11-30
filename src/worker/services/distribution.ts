@@ -21,7 +21,7 @@
 // compact number array on read and rebuilds the object on write, so the Worker
 // never parses or builds the 42-key objects. Leaves are loaded for the node's
 // subtree only (a supervisor never touches the whole department).
-import { checkAll, type RuleOptions } from '../../shared/rules';
+import { categoryBaseline, checkAll, type RuleOptions } from '../../shared/rules';
 import { levelOf, parseRules, personCaps, type RulesSettings } from './rulesSettings';
 import { ancestors } from '../../shared/tree';
 import type { ChildKey, Grid, NodeStatus } from '../../shared/types';
@@ -594,7 +594,12 @@ export async function submitWith(
   const rc = ruleContext(d, nodeId, childLabels(d, keys));
   const attempt = (values: Record<ChildKey, Grid>) => {
     const valueList = keys.map((k) => pick(values[k], codes));
-    const check = checkAll(total, startList, valueList, codes, rc.capPct, rc.opts);
+    // Category totals set on purpose are not moves: each person is measured from their start resized to
+    // the category totals typed (else their packs now), as the screen shows it.
+    const grp = new Map(d.packs.map((p) => [p.code, p.grp]));
+    const typed = parseCats(node.cats_json ?? null);
+    const base = categoryBaseline(startList, valueList, codes, (p) => grp.get(p) ?? 'LRB-Others', (i, c) => typed?.[keys[i]!]?.[c]);
+    const check = checkAll(total, base, valueList, codes, rc.capPct, rc.opts);
     if (!check.ok) throw new ApiError(400, { error: 'rules_failed', detail: 'some packs do not pass the rules', byPack: check.byPack });
     try {
       return { valueList, plan: planSubmit(d, nodeId, keys, valueList.map((g) => vecOf(g, codes)), totals) };

@@ -185,7 +185,12 @@ export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, ke
       keepCategoryTotals(next, old, Object.fromEntries(packs.map((p) => [p, totals[p] ?? 0])), memberCols(people.length), (p) => cat.get(p) ?? 'LRB-Others', sub);
     }
     onApply(Object.fromEntries(packs.map((p) => [p, people.map((_c, i) => fmtNum(next.m![String(i)]![p] ?? 0))])));
-    if (!keep) onCats?.({});
+    // The whole split sets every person's category totals: they are kept from here as if typed.
+    if (!keep) onCats?.(Object.fromEntries(people.map((pc, i) => {
+      const g: Record<string, number> = {};
+      for (const p of packs) { const c = cat.get(p) ?? 'LRB-Others'; g[c] = (g[c] ?? 0) + (next.m![String(i)]![p] ?? 0); }
+      return [pc.key, g];
+    })));
   }
   return (
     <div class="toolbar cd-split-bar" data-testid={keep ? 'split-bar-packs' : 'split-bar-cat'}>

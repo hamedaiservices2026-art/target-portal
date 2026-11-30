@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capFor, checkAll, checkPack, parseCaseInput } from '../../src/shared/rules';
+import { capFor, categoryBaseline, checkAll, checkPack, parseCaseInput } from '../../src/shared/rules';
 
 describe('capFor', () => {
   it('is floor(capPct * total / 100)', () => {
@@ -203,5 +203,37 @@ describe('threshold on each person\'s own target', () => {
     expect(checkPack(1000, [700, 300], [650, 350], 5, { personBase: 'own' }).caps).toEqual([35, 15]);
     // The team base (default) still allows 50 either way.
     expect(checkPack(1000, [700, 300], [650, 350], 5).status).toBe('ok');
+  });
+});
+
+describe('categoryBaseline', () => {
+  const cat = (p: string) => (p.startsWith('C') ? 'CSD' : 'Water');
+  const packs = ['C1', 'C2', 'W1'];
+  it('resizes each start to the category totals, so a category change alone moves nothing', () => {
+    const starts = [{ C1: 600, C2: 400, W1: 100 }, { C1: 300, C2: 700, W1: 100 }];
+    // Person 0 gives 500 CSD cases to person 1, each in their own starting pack mix: nothing moved.
+    const values = [{ C1: 300, C2: 200, W1: 100 }, { C1: 450, C2: 1050, W1: 100 }];
+    const base = categoryBaseline(starts, values, packs, cat, (i, c) => (c === 'CSD' ? [500, 1500][i] : undefined));
+    expect(base).toEqual(values);
+    // Without totals set, the starts as they are.
+    expect(categoryBaseline(starts, values, packs, cat)).toEqual(starts);
+    const totals = { C1: 750, C2: 1250, W1: 200 };
+    expect(checkAll(totals, base, values, packs, 5).ok).toBe(true);
+    expect(checkAll(totals, starts, values, packs, 5).ok).toBe(false);
+  });
+  it('measures from the totals typed: a shift of a pack between people still counts', () => {
+    const starts = [{ C1: 600, C2: 400, W1: 100 }, { C1: 300, C2: 700, W1: 100 }];
+    const typed = (i: number, c: string) => (c === 'CSD' ? [500, 1500][i] : undefined);
+    // The packs as split to the totals typed, then 200 C1 cases shifted from person 1 to person 0.
+    const values = [{ C1: 500, C2: 200, W1: 100 }, { C1: 250, C2: 1050, W1: 100 }];
+    const base = categoryBaseline(starts, values, packs, cat, typed);
+    expect(base).toEqual([{ C1: 300, C2: 200, W1: 100 }, { C1: 450, C2: 1050, W1: 100 }]);
+    expect(checkAll({ C1: 750, C2: 1250, W1: 200 }, base, values, packs, 5).byPack.C1!.moved).toBe(200);
+  });
+  it('keeps whole cases; a category with no start is measured from now', () => {
+    const base = categoryBaseline([{ C1: 1, C2: 2, W1: 0 }], [{ C1: 5, C2: 5, W1: 7 }], packs, cat, (_i, c) => (c === 'CSD' ? 10 : 7));
+    expect(base[0]!.C1! + base[0]!.C2!).toBe(10);
+    expect(Number.isInteger(base[0]!.C1)).toBe(true);
+    expect(base[0]!.W1).toBe(7);
   });
 });

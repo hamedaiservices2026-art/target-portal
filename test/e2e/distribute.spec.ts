@@ -191,6 +191,8 @@ test('a category total typed for each person is split by pack with no Remaining,
   const rems = page.getByTestId('distribution-table').locator('[data-testid^="rem-"]');
   expect(await rems.count()).toBeGreaterThan(0);
   for (const r of await rems.allInnerTexts()) expect(r.trim()).toBe('0');
+  // The category totals typed are not counted as cases moved: every pack passes the threshold.
+  await expect(page.getByTestId('distribution-table').locator('[data-testid^="status-"]').filter({ hasNotText: 'OK' })).toHaveCount(0);
   // The split is the one "Split by average sales" (packs only) makes: pressing it changes nothing.
   const before = await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
   await page.getByTestId('split-avg-packs').click();
@@ -205,7 +207,6 @@ test('a category total typed for each person is split by pack with no Remaining,
   await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
   await expect(byCat.getByTestId('cat-gap-CSD-0')).toHaveText('-50 in packs');
   await expect(page.getByTestId('cat-gaps')).toContainText('CSD -50');
-  await expect(submitBtn(page)).toBeDisabled();
   // Split by average sales (packs only) splits the totals typed again: no variance left.
   await page.getByTestId('split-avg-packs').click();
   await expect(byCat.getByTestId('cat-gap-CSD-0')).toHaveCount(0);
