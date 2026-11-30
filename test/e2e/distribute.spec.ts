@@ -167,6 +167,50 @@ test('a change made elsewhere shows "Changed elsewhere — reload" instead of ov
   await expect(cell(page, PET, '314023')).toHaveValue('4,815');
 });
 
+test('a category total typed for each person is split by pack with no Remaining, and Save keeps it', async ({ page }) => {
+  await open(page);
+  const byCat = page.getByTestId('by-category');
+  const csd = byCat.getByRole('textbox', { name: /^CSD \d+$/ });
+  await expect(csd).toHaveCount(4);
+  const cells = page.getByTestId('distribution-table').getByRole('textbox', { name: / · Route / });
+  const start = await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+  // Every category split by average sales first (packs only), so the other categories don't move below.
+  await page.getByTestId('split-avg-packs').click();
+  const num = async (i: number) => Number((await csd.nth(i).inputValue()).replace(/,/g, ''));
+  const a = await num(0), b = await num(1);
+  // +100 for the first route, then -100 for the second: the row adds up again.
+  await csd.nth(0).fill(String(a + 100));
+  await csd.nth(0).press('Enter');
+  await expect(byCat.getByTestId('cat-rem-CSD')).toHaveText('-100');
+  await csd.nth(1).fill(String(b - 100));
+  await csd.nth(1).press('Enter');
+  await expect(byCat.getByTestId('cat-rem-CSD')).toHaveText('0');
+  await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
+  await expect(csd.nth(1)).toHaveValue((b - 100).toLocaleString('en-US'));
+  // Every pack keeps its target: no Remaining anywhere in the table by pack.
+  const rems = page.getByTestId('distribution-table').locator('[data-testid^="rem-"]');
+  expect(await rems.count()).toBeGreaterThan(0);
+  for (const r of await rems.allInnerTexts()) expect(r.trim()).toBe('0');
+  // The split is the one "Split by average sales" (packs only) makes: pressing it changes nothing.
+  const before = await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+  await page.getByTestId('split-avg-packs').click();
+  await page.waitForTimeout(300);
+  expect(await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(before);
+  await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
+  // Save and split by pack saves the draft: after a reload the numbers are back.
+  await byCat.getByTestId('cat-save-split').click();
+  await expect(page.getByText('Draft saved.')).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId('distribution-table')).toBeVisible();
+  await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
+  await expect(csd.nth(1)).toHaveValue((b - 100).toLocaleString('en-US'));
+  expect(await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(before);
+  // Back to the seeded draft for the next test.
+  for (let i = 0; i < start.length; i++) if (before[i] !== start[i]) await cells.nth(i).fill(start[i]!);
+  await saveBtn(page).click();
+  await expect(page.getByText('Draft saved.')).toBeVisible();
+});
+
 test('submitting a passing distribution makes the node submitted and read-only', async ({ page }) => {
   await open(page);
   await cell(page, PET, '314023').fill('4815');
