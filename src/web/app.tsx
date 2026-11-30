@@ -1,4 +1,5 @@
 import type * as preact from 'preact';
+import { SaveToast } from './components/SaveToast';
 import { LocationProvider, Route, Router, useLocation } from 'preact-iso';
 import { useEffect } from 'preact/hooks';
 import { AUTH_EXPIRED } from './api';
@@ -14,8 +15,8 @@ import { History } from './pages/admin/History';
 import { MonthDetail } from './pages/admin/MonthDetail';
 import { Months } from './pages/admin/Months';
 import { Packs } from './pages/admin/Packs';
-import { Settings } from './pages/admin/Settings';
 import { Users } from './pages/admin/Users';
+import { HierarchyCheck } from './pages/admin/HierarchyCheck';
 import { Admin, NotAllowed, NotFound } from './pages/Placeholders';
 import { AdminCycle } from './pages/cycle/AdminCycle';
 import { Approve } from './pages/cycle/Approve';
@@ -33,9 +34,11 @@ function adminOnly<P extends object>(Page: (props: P) => preact.JSX.Element): (p
   };
 }
 const AdminUsers = adminOnly(Users);
+const AdminHierarchyCheck = adminOnly(HierarchyCheck);
 const AdminDepartments = adminOnly(Departments);
 const AdminPacks = adminOnly(Packs);
-const AdminSettings = adminOnly(Settings);
+// The old General tab (the single cap %) is gone: the cap is set in Cycle setup.
+const AdminSettings = AdminPacks;
 const AdminHierarchy = adminOnly(Hierarchy);
 const AdminMonths = adminOnly(Months);
 const AdminMonthDetail = adminOnly(MonthDetail);
@@ -83,6 +86,7 @@ function Routes() {
 
   return (
     <Layout>
+      <SaveToast />
       <Router>
         <Route path="/" component={Home} />
         <Route path="/m/:mid" component={MonthRedirect} />
@@ -93,6 +97,7 @@ function Routes() {
         <Route path="/admin/packs" component={AdminPacks} />
         <Route path="/admin/settings" component={AdminSettings} />
         <Route path="/admin/hierarchy" component={AdminHierarchy} />
+        <Route path="/admin/hierarchy-check" component={AdminHierarchyCheck} />
         <Route path="/admin/months" component={AdminMonths} />
         <Route path="/admin/months/:mid" component={AdminMonthDetail} />
         <Route path="/admin/history" component={AdminHistory} />

@@ -1,0 +1,287 @@
+// The CD's "Distribute by category" (as on the Head of Department screen):
+// categories open to their sub categories, one column per Head with Avg
+// sales, PAGO and YAGO. Typing a Head's (or a channel's) total for a row
+// changes only that cell (over the row's packs, by their current cases); the
+// Target stays and the Remaining column shows what is left to give.
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { CATEGORIES, type Category } from '../../../shared/calc';
+import { subsOf } from '../../../shared/calc/packs';
+import { largestRemainder } from '../../../shared/rounding';
+import type { CdWork } from '../../../shared/calc/cd';
+import { errText } from '../../components/AdminBits';
+import { fmtNum, useLang } from '../../i18n';
+import { balancePacks, deptPack, keepCategoryTotals, rescalePack, type Grid } from '../../cycle/compute';
+import { tc } from '../../cycle/i18n';
+import { NumCell } from '../../cycle/ui';
+import { BenchCells, BenchHead, sumBench } from './DistributeExtras';
+
+type Bench = { avg: number; pago: number; yago: number };
+export type CdHead = { id: string; name: string; chans: string[] };
+type Snap = { nt: Grid; dm: CdWork['dm'] };
+
+/** A Head's new cases of one pack spread over its channels (in proportion to the current cases, else evenly). */
+function spread(cur: Record<string, Grid>, chans: string[], p: string, v: number): Record<string, number> {
+  const old = chans.map((c) => cur[c]?.[p] ?? 0);
+  const any = old.some((x) => x > 0);
+  const r = largestRemainder(chans.map((c, i) => ({ key: c, value: any ? old[i]! : 1 })), v);
+  return Object.fromEntries(chans.map((c) => [c, r[c] ?? 0]));
+}
+
+export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPacks = [], chanBench, editable, setWork, saved, uploaded, salesSplit }: {
+  /** The split of some packs by the average sales of the months picked: how the packs of a row are spread. */
+  salesSplit?: (nt: Grid) => CdWork['dm'];
+  /** The target as last saved (what Reset goes back to). */
+  saved: CdWork; uploaded: Grid; work: CdWork; heads: CdHead[]; cats: Map<string, Category>; subOf: (p: string) => string;
+  bench: (p: string, head: CdHead) => Bench;
+  /** The whole company's sales of a pack (every route, also routes no longer in the hierarchy): the Target column's benchmark. */
+  company?: (p: string) => Bench;
+  /** Every pack with sales: packs with no target this month still count in the sales columns. */
+  salesPacks?: string[];
+  /** One channel's sales of a pack (a Head with several channels shows each, e.g. MT, MT SSV, MT Bulk, beside its total). */
+  chanBench?: (p: string, headId: string, channel: string) => Bench;
+  editable: boolean; setWork: (w: CdWork) => void;
+}) {
+  useLang();
+  const [err, setErr] = useState<string | null>(null);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [upPct, setUpPct] = useState('');
+  const [upScope, setUpScope] = useState<'all' | Category>('all');
+  const [showB, setShowB] = useState(() => { try { return localStorage.getItem('cd-cat-bench') !== '0'; } catch { return true; } });
+  const toggleB = (on: boolean) => { setShowB(on); try { localStorage.setItem('cd-cat-bench', on ? '1' : '0'); } catch { /* ignore */ } };
+  // What Reset goes back to: the target and split as last saved (before the first save: the split as first made).
+  const [first] = useState<Snap>(() => ({ nt: { ...work.nt }, dm: structuredClone(work.dm) }));
+  const base: Snap = Object.keys(saved.dm).length ? { nt: saved.nt, dm: saved.dm } : first;
+  // Before the first uplift (since the last Reset uplift): what Reset uplift goes back to.
+  const [preUp, setPreUp] = useState<{ snap: Snap; packs: string[] } | null>(null);
+  const packs = Object.keys(work.nt).filter((p) => (work.nt[p] ?? 0) > 0 || (base.nt[p] ?? 0) > 0);
+  const inCat = (c: Category) => packs.filter((p) => (cats.get(p) ?? 'LRB-Others') === c);
+  // The sales columns: the row's packs plus the packs of the same group that sold but have no target now.
+  const extra = salesPacks.filter((p) => !packs.includes(p));
+  const withSales = (list: string[], key: string) => {
+    if (key === 'all') return [...list, ...extra];
+    const [c, sub] = key.split('/');
+    return [...list, ...extra.filter((p) => (cats.get(p) ?? 'LRB-Others') === c && (sub === undefined || subOf(p) === sub))];
+  };
+  const val = (p: string, h: CdHead) => deptPack(work.dm, h.id, p);
+  // Heads with several channels: their channels show beside the Head's total (Total MT = MT + MT SSV + MT Bulk).
+  const split = (h: CdHead) => !!chanBench && h.chans.length > 1;
+  const headBench = (p: string, h: CdHead) => (split(h) ? sumBench(h.chans.map((c) => chanBench!(p, h.id, c))) : bench(p, h));
+
+  /**
+   * A new total for one Head (or one of its channels) on a row: only that column changes, spread over the
+   * row's packs by their current cases. The Target stays as it is; the Remaining column shows what is left
+   * to give (Target - all Heads), for the CD to add where it is needed.
+   */
+  function setCol(list: string[], h: CdHead, c: string | null, n: number) {
+    setErr(null);
+    const cur = list.map((p) => (c === null ? val(p, h) : (work.dm[h.id]?.[c]?.[p] ?? 0)));
+    const any = cur.some((x) => x > 0);
+    const tw = list.map((p) => work.nt[p] ?? 0);
+    const anyT = tw.some((x) => x > 0);
+    const per = largestRemainder(list.map((p, i) => ({ key: p, value: any ? cur[i]! : anyT ? tw[i]! : 1 })), Math.max(0, Math.round(n)));
+    const dm = structuredClone(work.dm);
+    for (const p of list) {
+      const v = per[p] ?? 0;
+      if (c !== null) ((dm[h.id] ??= {})[c] ??= {})[p] = v;
+      else for (const [ch, x] of Object.entries(spread(dm[h.id] ?? {}, h.chans, p, v))) ((dm[h.id] ??= {})[ch] ??= {})[p] = x;
+    }
+    // Once the row's columns add up to its Target (Remaining 0): the packs are balanced so each keeps its target
+    // (no variance in the table by pack) and every column keeps the total typed.
+    matchPacks(dm, list);
+    setWork({ ...work, dm });
+  }
+
+  /**
+   * A row whose Heads add up to its Target: its packs spread by the average sales of the months picked (the
+   * default split), each Head & channel keeping the row's total and each pack its target. The same numbers
+   * as "Split by average sales" (packs only), so pressing it again changes nothing.
+   */
+  function matchPacks(dm: CdWork['dm'], list: string[]) {
+    const want = cols.map(([d, c]) => list.reduce((s, p) => s + Math.max(0, Math.round(dm[d]?.[c]?.[p] ?? 0)), 0));
+    if (want.reduce((a, b) => a + b, 0) !== list.reduce((s, p) => s + Math.max(0, Math.round(work.nt[p] ?? 0)), 0)) return;
+    if (!salesSplit || !list.length) { balancePacks(dm, list, cols, work.nt); return; }
+    const put = (from: CdWork['dm'], packs: string[]) => {
+      for (const [d, c] of cols) for (const p of packs) { const v = from[d]?.[c]?.[p] ?? 0; if (v || dm[d]?.[c]?.[p] !== undefined) ((dm[d] ??= {})[c] ??= {})[p] = v; }
+    };
+    // The row: its packs by the average sales, each column keeping the row's total.
+    const seed = salesSplit(work.nt);
+    const row = structuredClone(seed);
+    if (!balancePacks(row, list, cols, work.nt, want)) return;
+    put(row, list);
+    // Then the whole category the way "Split by average sales" (packs only) does it, so that button changes nothing.
+    const catList = inCat(cats.get(list[0]!) ?? 'LRB-Others');
+    const next = structuredClone(seed);
+    keepCategoryTotals(next, dm, Object.fromEntries(catList.map((p) => [p, work.nt[p] ?? 0])), cols, (p) => cats.get(p) ?? 'LRB-Others', subOf);
+    put(next, catList);
+  }
+  /** Every Head & channel cell column. */
+  const cols: [string, string][] = heads.flatMap((h) => h.chans.map((c): [string, string] => [h.id, c]));
+  const packOff = (p: string) => (work.nt[p] ?? 0) !== heads.reduce((t, h) => t + val(p, h), 0);
+  /** Each category whose Heads add up to its Target: its packs balanced to their targets (columns kept). */
+  function balanceAll() {
+    setErr(null);
+    const dm = structuredClone(work.dm);
+    for (const c of CATEGORIES) { const list = inCat(c); if (list.some(packOff)) matchPacks(dm, list); }
+    setWork({ ...work, dm });
+  }
+  const catRem = (list: string[]) => list.reduce((s, p) => s + (work.nt[p] ?? 0) - heads.reduce((t, h) => t + val(p, h), 0), 0);
+  const fixable = CATEGORIES.some((c) => { const list = inCat(c); return list.some(packOff) && catRem(list) === 0; });
+  // On opening: a category whose Heads add up to its Target has its packs matched to their targets (a split
+  // typed before this rule), so the table by pack shows no variance. Later edits in the table by pack stay as typed.
+  const tried = useRef('');
+  useEffect(() => {
+    if (!editable || !fixable) return;
+    if (tried.current) return;
+    tried.current = 'done';
+    balanceAll();
+  });
+
+  /** A new total for a group of packs: spread over its packs (by their target), each pack keeps its split by Head and channel. */
+  function setTotal(list: string[], n: number) {
+    setErr(null);
+    const cur = list.map((p) => work.nt[p] ?? 0);
+    const any = cur.some((x) => x > 0);
+    const per = largestRemainder(list.map((p, i) => ({ key: p, value: any ? cur[i]! : 1 })), Math.max(0, Math.round(n)));
+    const dm = structuredClone(work.dm);
+    const nt = { ...work.nt };
+    for (const p of list) {
+      const v = per[p] ?? 0;
+      if (v === (work.nt[p] ?? 0)) continue;
+      // A pack with no split yet goes to the Heads evenly (first channel of each).
+      if (!heads.some((h) => val(p, h) > 0)) heads.forEach((h) => { const c = h.chans[0]; if (c) ((dm[h.id] ??= {})[c] ??= {})[p] = 1; });
+      rescalePack(dm, p, v);
+      nt[p] = v;
+    }
+    setWork({ ...work, nt, splitNt: { ...nt }, dm });
+  }
+  function uplift() {
+    const pct = Number(upPct.replace(',', '.'));
+    if (!Number.isFinite(pct) || pct === 0) return;
+    const list = upScope === 'all' ? packs : inCat(upScope);
+    const tgt = list.reduce((s, p) => s + (work.nt[p] ?? 0), 0);
+    setPreUp(preUp ? { snap: preUp.snap, packs: [...new Set([...preUp.packs, ...list])] } : { snap: { nt: { ...work.nt }, dm: structuredClone(work.dm) }, packs: list });
+    setTotal(list, tgt * (1 + pct / 100));
+    setUpPct('');
+  }
+  /** The packs given back to their target and split in the snapshot. */
+  function restore(list: string[], snap: Snap) {
+    setErr(null);
+    const dm = structuredClone(work.dm);
+    const nt = { ...work.nt };
+    for (const p of list) {
+      for (const ch of Object.values(dm)) for (const g of Object.values(ch)) delete g[p];
+      for (const [d, ch] of Object.entries(snap.dm)) for (const [c, g] of Object.entries(ch)) if (p in g) ((dm[d] ??= {})[c] ??= {})[p] = g[p]!;
+      nt[p] = snap.nt[p] ?? 0;
+    }
+    setWork({ ...work, nt, splitNt: { ...nt }, dm });
+  }
+  /** Every pack back to the uploaded target; each pack keeps its split by Head and channel. */
+  function resetAll() {
+    setErr(null);
+    const list = [...new Set([...Object.keys(work.nt), ...Object.keys(uploaded)])];
+    const dm = structuredClone(work.dm);
+    const nt = { ...work.nt };
+    for (const p of list) {
+      const v = Math.max(0, Math.round(uploaded[p] ?? 0));
+      if (v === (work.nt[p] ?? 0)) continue;
+      if (v > 0 && !heads.some((h) => deptPack(dm, h.id, p) > 0)) heads.forEach((h) => { const c = h.chans[0]; if (c) ((dm[h.id] ??= {})[c] ??= {})[p] = 1; });
+      rescalePack(dm, p, v);
+      nt[p] = v;
+    }
+    setPreUp(null);
+    setWork({ ...work, nt, splitNt: { ...nt }, dm });
+  }
+  const offUploaded = Object.keys(uploaded).length > 0 && [...new Set([...Object.keys(work.nt), ...Object.keys(uploaded)])].some((p) => (work.nt[p] ?? 0) !== Math.round(uploaded[p] ?? 0));
+  function resetUplift() {
+    if (!preUp) return;
+    restore(preUp.packs, preUp.snap);
+    setPreUp(null);
+  }
+  const changed = (list: string[]) => list.some((p) => (work.nt[p] ?? 0) !== (base.nt[p] ?? 0) || heads.some((h) => val(p, h) !== deptPack(base.dm, h.id, p)));
+
+  const row = (key: string, label: preact.ComponentChild, list: string[], cls: string, reset = false) => {
+    const tgt = list.reduce((s, p) => s + (work.nt[p] ?? 0), 0);
+    const bl = withSales(list, key);
+    return (
+      <tr key={key} class={cls}>
+        <td>{label}</td>
+        <td class="num">{editable ? <NumCell value={tgt} label={`${key} ${tc('target')}`} onChange={(n) => setTotal(list, n)} /> : fmtNum(tgt)}</td>
+        {(() => { const rem = tgt - list.reduce((s, p) => s + heads.reduce((t, h) => t + val(p, h), 0), 0); return <td class={`num cd-rem${rem ? ' bad' : ''}`} data-testid={`cat-rem-${key}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>; })()}
+        {showB && <BenchCells v={tgt} b={company ? sumBench(bl.map(company)) : sumBench(bl.flatMap((p) => heads.map((h) => bench(p, h))))} team />}
+        {heads.map((h) => {
+          const v = list.reduce((s, p) => s + val(p, h), 0);
+          return [
+            <td key={h.id} class="num">
+              {editable ? <NumCell value={v} label={`${key} ${h.name}`} onChange={(n) => setCol(list, h, null, n)} /> : fmtNum(v)}
+            </td>,
+            showB ? <BenchCells key={`b${h.id}`} v={v} b={sumBench(bl.map((p) => headBench(p, h)))} /> : null,
+            ...(split(h) ? h.chans.flatMap((c) => {
+              const cv = list.reduce((s, p) => s + (work.dm[h.id]?.[c]?.[p] ?? 0), 0);
+              return [
+                <td key={`${h.id}-${c}`} class="num cd-chan">{editable ? <NumCell value={cv} label={`${key} ${h.name} ${c}`} onChange={(n) => setCol(list, h, c, n)} /> : fmtNum(cv)}</td>,
+                showB ? <BenchCells key={`b${h.id}-${c}`} v={cv} b={sumBench(bl.map((p) => chanBench!(p, h.id, c)))} /> : null,
+              ];
+            }) : []),
+          ];
+        })}
+        {editable && <td>{reset && <button type="button" class="btn link" data-testid={`cat-reset-${key}`} title={tc('catResetHelp')} disabled={!changed(list)} onClick={() => restore(list, base)}>{tc('catReset')}</button>}</td>}
+      </tr>
+    );
+  };
+
+  return (
+    <section class="card cy-extra" data-testid="cd-by-category">
+      <div class="cy-section-head">
+        <h2><span class="n">1</span> {tc('distByCategory')}</h2>
+        <span class="muted small">{tc('cdByCategoryHelp')}</span>
+      </div>
+      {editable && (
+        <div class="toolbar cy-uplift" data-testid="cd-uplift">
+          <b class="small">{tc('upliftTitle')}</b>
+          <select value={upScope} aria-label={tc('upliftScope')} onChange={(e) => setUpScope(e.currentTarget.value as 'all' | Category)}>
+            <option value="all">{tc('upliftAll')}</option>
+            {CATEGORIES.filter((c) => inCat(c).length).map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+          <input type="text" inputMode="decimal" style={{ width: '6em' }} value={upPct} placeholder="+5 / -3" aria-label={tc('upliftPct')} data-testid="uplift-pct" onInput={(e) => setUpPct(e.currentTarget.value)} />
+          <span class="small">%</span>
+          <button type="button" class="btn primary" data-testid="uplift-apply" disabled={!upPct.trim() || !Number.isFinite(Number(upPct.replace(',', '.')))} onClick={uplift}>{tc('upliftApply')}</button>
+          <button type="button" class="btn" data-testid="uplift-reset" disabled={!preUp} title={tc('upliftResetHelp')} onClick={resetUplift}>{tc('upliftReset')}</button>
+          <span class="muted small">{tc('upliftHelp')}</span>
+          <button type="button" class="btn" data-testid="reset-all-cat" disabled={!offUploaded} title={tc('resetAllCatHelp')} onClick={resetAll}>{tc('resetAllCat')}</button>
+        </div>
+      )}
+      <label class="small cy-bench-toggle">
+        <input type="checkbox" data-testid="cd-cat-bench" checked={showB} onChange={(e) => toggleB(e.currentTarget.checked)} />{' '}{tc('showBench')}
+      </label>
+      {showB && company && (() => {
+        const all = [...packs, ...extra];
+        const tot = sumBench(all.map(company));
+        const mine = sumBench(all.flatMap((p) => heads.map((h) => headBench(p, h))));
+        const py = Math.round(tot.pago - mine.pago), yy = Math.round(tot.yago - mine.yago);
+        return (py > 0 || yy > 0) && <p class="muted small" data-testid="cd-cat-unassigned">{tc('cdUnassigned', { pago: fmtNum(Math.max(0, py)), yago: fmtNum(Math.max(0, yy)) })}</p>;
+      })()}
+      {packs.some(packOff) && <p class="banner warn small" data-testid="cd-rem-note">{tc('cdRemainingNote')}
+        {editable && fixable && <>{' '}<button type="button" class="btn" data-testid="cd-balance-packs" title={tc('cdBalanceHelp')} onClick={balanceAll}>{tc('cdBalance')}</button></>}</p>}
+      {err && <div class="alert" role="alert">{err}</div>}
+      <div class="tablewrap"><table class="ad-table cy-table">
+        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>{showB && <BenchHead team />}{heads.map((h) => [<th key={h.id} class="num"><bdi>{split(h) ? tc('totalOf', { name: h.name }) : h.name}</bdi></th>, showB ? <BenchHead key={`b${h.id}`} /> : null,
+          ...(split(h) ? h.chans.flatMap((c) => [<th key={`${h.id}-${c}`} class="num cd-chan"><bdi>{c}</bdi></th>, showB ? <BenchHead key={`b${h.id}-${c}`} /> : null]) : [])])}{editable && <th><span class="visually-hidden">{tc('catReset')}</span></th>}</tr></thead>
+        <tbody>{CATEGORIES.flatMap((c) => {
+          const list = inCat(c);
+          if (!list.length) return [];
+          const subs = subsOf(c, list, subOf);
+          const expandable = subs.length > 1 || (subs.length === 1 && subs[0] !== c);
+          const isOpen = open.has(c);
+          const label = expandable
+            ? <button type="button" class="btn link" aria-expanded={isOpen} onClick={() => { const n = new Set(open); if (isOpen) n.delete(c); else n.add(c); setOpen(n); }}>{isOpen ? '▾' : '▸'} {c}</button>
+            : c;
+          return [
+            row(c, label, list, 'sub l1', true),
+            ...(isOpen ? subs.map((s) => row(`${c}/${s}`, <span style={{ paddingInlineStart: '18px' }}>{s}</span>, list.filter((p) => subOf(p) === s), '')) : []),
+          ];
+        })}
+        {packs.length > 0 && row('all', <b>{tc('total')}</b>, packs, 'sub l1 cd-cat-total', true)}</tbody>
+      </table></div>
+    </section>
+  );
+}

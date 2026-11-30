@@ -5,10 +5,12 @@
 import type { OrgDto } from '../../worker/services/cycleData';
 import { averageSales } from '../../shared/calc/averages';
 import { cascade, reconcile, type CascadeNode, type CascadeResult } from '../../shared/calc/cascade';
-import { brandFamily, cdSubtotals, subCategoryByName, type Category, CATEGORIES } from '../../shared/calc/packs';
+import { brandFamily, categoryByName, cdSubtotals, packKey, subCategoryByName, type Category, CATEGORIES } from '../../shared/calc/packs';
+import { approvalLines, orderPacks } from '../../shared/calc/packOrder';
 import { addMonths, pago as pagoOf, yago as yagoOf, type Month } from '../../shared/calc/periods';
 import { channelSplit, departmentSplit, splitByWeights } from '../../shared/calc/splits';
 import type { RouteMonthData } from './parsers';
+import { largestRemainder } from '../../shared/rounding';
 
 export type Org = OrgDto;
 export type ChannelHist = Record<Month, Record<string, Record<string, number>>>;
@@ -34,6 +36,16 @@ export function companyMonth(sales: RouteMonthData, m: Month): Grid {
   return out;
 }
 
+/**
+ * Every pack sold in the months given (company sales) is kept in the target with 0 when it has no target,
+ * so the tables list it and no sales go missing. Only packs of the pack master (known) are added.
+ */
+export function withSalesPacks(nt: Grid, sales: RouteMonthData, months: Month[], known: (p: string) => boolean): Grid {
+  const out = { ...nt };
+  for (const m of months) for (const [p, n] of Object.entries(companyMonth(sales, m))) if (n && !(p in out) && known(p)) out[p] = 0;
+  return out;
+}
+
 export type RouteInfo = { deptId: number; nodeId: number; channel: string };
 
 /**
@@ -50,6 +62,27 @@ export function routeIndex(org: Org): Map<string, RouteInfo> {
     out.set(l.routeCode, { deptId: l.deptId, nodeId: l.nodeId, channel: match ?? (list.length === 1 ? list[0]! : NO_CHANNEL) });
   }
   return out;
+}
+
+/**
+ * Route -> "dept\u0000channel" for sales views. Like routeIndex, but a route whose
+ * delivery system names none of its department's channels exactly ("Presell- MT"
+ * in a department with MT, MT SSV and MT Bulk) goes to the channel whose words
+ * all appear in it (MT). Routes that still match none keep NO_CHANNEL.
+ */
+export function salesChannelKey(org: Org): (route: string) => string | null {
+  const idx = routeIndex(org);
+  const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const chans = new Map(org.depts.map((d) => [d.id, d.channels.map((c) => ({ c: c.channel, w: words(c.channel) }))]));
+  const ds = new Map(org.leaves.map((l) => [l.routeCode, l.deliverySystem]));
+  return (route) => {
+    const i = idx.get(route);
+    if (!i) return null;
+    if (i.channel !== NO_CHANNEL) return `${i.deptId}\u0000${i.channel}`;
+    const have = new Set(words(ds.get(route) ?? ''));
+    const fit = (chans.get(i.deptId) ?? []).filter((x) => x.w.length > 0 && x.w.every((w) => have.has(w))).sort((a, b) => b.w.length - a.w.length)[0];
+    return `${i.deptId}\u0000${fit ? fit.c : NO_CHANNEL}`;
+  };
 }
 
 export function channelsOf(org: Org, deptId: number): string[] {
@@ -171,8 +204,18 @@ export type DeptSplitResult = { dm: Record<string, Record<string, Grid>>; basis:
  */
 export function defaultDeptSplit(args: {
   period: Month; nt: Grid; org: Org; sales: RouteMonthData; avgMonths: Month[]; deptChannel: ChannelHist; uploadedByChannel?: Record<string, Grid> | null;
+  /** Split by the average previous department & channel targets of the months (when uploaded), before the sales. */
+  byPrevTarget?: boolean;
+  /**
+   * PAGO sales by Head and channel (key "deptId\u0000channel", with the people assigned to a channel).
+   * A channel with no previous target in a category but with sales of it (MT SSV, MT Bulk in Water)
+   * makes the Head's cases of that category split by these sales.
+   */
+  chanSales?: Record<string, Grid>;
 }): DeptSplitResult {
   const { period, nt, org, sales, avgMonths, deptChannel } = args;
+  const prevMonths = args.byPrevTarget ? prevTargetMonths(deptChannel, avgMonths) : [];
+  const prevChan = (c: string, p: string) => (prevMonths.length ? prevMonths.reduce((s2, m) => s2 + (deptChannel[m]?.[c]?.[p] ?? 0), 0) / prevMonths.length : 0);
   const cats = catMap(org);
   const idx = routeIndex(org);
   const depts = org.depts.map((d) => String(d.id));
@@ -200,9 +243,45 @@ export function defaultDeptSplit(args: {
   }
   const dm: DeptSplitResult['dm'] = Object.fromEntries(depts.map((d) => [d, {}]));
   const basis: Record<string, string> = {};
+  const cs = (d: string, c: string) => args.chanSales?.[`${d}\u0000${c}`];
+  /**
+   * A Head's channel with no history in the category (MT SSV, MT Bulk in Water): the Head's cases of the
+   * category split by the channels' sales of it when every channel sells it, else by the channels' shares
+   * of the whole history (as in CSD). Null when every channel has history in the category.
+   */
+  const bySales = (d: string, chans: string[], pack: string, cat: Category, histCat: (c: string) => number, histAll: (c: string) => number): Record<string, number> | null => {
+    if (chans.length < 2 || chans[0] === NO_CHANNEL) return null;
+    if (!chans.some((c) => histCat(c) <= 0 && histAll(c) > 0) && !chans.some((c) => histCat(c) <= 0 && sumCat(cs(d, c), cats, cat) > 0)) return null;
+    if (chans.every((c) => sumCat(cs(d, c), cats, cat) > 0)) {
+      const pw = Object.fromEntries(chans.map((c) => [c, cs(d, c)?.[pack] ?? 0]));
+      return chans.every((c) => (pw[c] ?? 0) > 0) ? pw : Object.fromEntries(chans.map((c) => [c, sumCat(cs(d, c), cats, cat)]));
+    }
+    const aw = Object.fromEntries(chans.map((c) => [c, histAll(c)]));
+    return Object.values(aw).some((v) => v > 0) ? aw : null;
+  };
+  const prevCat = (c: string, cat: Category) => (prevMonths.length ? prevMonths.reduce((s2, m) => s2 + sumCat(deptChannel[m]?.[c], cats, cat), 0) / prevMonths.length : 0);
+  const prevAll = (c: string) => (prevMonths.length ? prevMonths.reduce((s2, m) => s2 + total(deptChannel[m]?.[c]), 0) / prevMonths.length : 0);
   for (const [pack, target] of Object.entries(nt)) {
     const cat = cats.get(pack) ?? 'LRB-Others';
     const w = (f: (d: string) => number) => Object.fromEntries(depts.map((d) => [d, f(d)]));
+    // The previous targets by department & channel (average of the months picked) set the shares.
+    if (prevMonths.length) {
+      const chansOf = (d: string) => channelsOf(org, Number(d));
+      const dw = w((d) => chansOf(d).reduce((s2, c) => s2 + prevChan(c, pack), 0));
+      if (depts.some((d) => (dw[d] ?? 0) > 0)) {
+        const alloc = splitByWeights(target, depts, dw);
+        for (const d of depts) {
+          const chans = chansOf(d);
+          const amount = alloc[d] ?? 0;
+          const cw = bySales(d, chans, pack, cat, (c) => prevCat(c, cat), prevAll) ?? Object.fromEntries(chans.map((c) => [c, prevChan(c, pack)]));
+          const byChan = chans[0] === NO_CHANNEL ? { [NO_CHANNEL]: amount }
+            : chans.some((c) => (cw[c] ?? 0) > 0) ? splitByWeights(amount, chans, cw) : { [chans[0]!]: amount };
+          for (const [c, n] of Object.entries(byChan)) (dm[d]![c] ??= {})[pack] = n;
+        }
+        basis[pack] = 'prev_target';
+        continue;
+      }
+    }
     const catAvg = (d: string) => {
       let s = 0;
       for (const p of Object.keys(nt)) if (cats.get(p) === cat) s += avgOf(byDept, d, p, avgMonths);
@@ -222,10 +301,14 @@ export function defaultDeptSplit(args: {
       const chans = channelsOf(org, Number(d));
       const amount = split.alloc[d] ?? 0;
       let alloc: Grid;
+      const upW = split.basis.startsWith('uploaded') ? bySales(d, chans, pack, cat, (c) => sumCat(uploaded?.[c], cats, cat), (c) => total(uploaded?.[c])) : null;
+      const histW = bySales(d, chans, pack, cat, (c) => sumCat(pagoHist[c], cats, cat), (c) => total(pagoHist[c]));
       if (split.basis.startsWith('uploaded') && chans[0] !== NO_CHANNEL) {
-        alloc = splitByWeights(amount, chans, Object.fromEntries(chans.map((c) => [c, uploaded?.[c]?.[pack] ?? 0])));
+        alloc = splitByWeights(amount, chans, upW ?? Object.fromEntries(chans.map((c) => [c, uploaded?.[c]?.[pack] ?? 0])));
       } else if (chans[0] === NO_CHANNEL) {
         alloc = { [NO_CHANNEL]: amount };
+      } else if (amount > 0 && histW) {
+        alloc = splitByWeights(amount, chans, histW);
       } else {
         alloc = channelSplit({
           total: amount, channels: chans,
@@ -240,6 +323,11 @@ export function defaultDeptSplit(args: {
   return { dm, basis };
 }
 
+/** The months of the list that have previous department & channel targets uploaded. */
+export function prevTargetMonths(deptChannel: ChannelHist, months: Month[]): Month[] {
+  return months.filter((m) => deptChannel[m] && Object.keys(deptChannel[m]!).length > 0);
+}
+
 /** Department total of a pack across its channels. */
 export function deptPack(dm: Record<string, Record<string, Grid>>, d: string, p: string): number {
   return Object.values(dm[d] ?? {}).reduce((s, g) => s + (g[p] ?? 0), 0);
@@ -252,6 +340,86 @@ export function rescalePack(dm: Record<string, Record<string, Grid>>, pack: stri
   if (cells.length === 0) return;
   const out = splitByWeights(newTotal, cells.map((x) => x.key), Object.fromEntries(cells.map((x) => [x.key, x.v])));
   for (const x of cells) dm[x.d]![x.c]![pack] = out[x.key]!;
+}
+
+/**
+ * The packs of a row (category, sub category or all) balanced in place: each pack adds up to its target and
+ * each column (Head & channel) keeps its total over the packs, the cells in proportion to the cases they have
+ * (iterative proportional fitting, then whole cases). Only when the columns add up to the targets (Remaining
+ * 0); returns false (and changes nothing) otherwise. With `want`: the columns are brought to those totals.
+ */
+export function balancePacks(dm: Record<string, Record<string, Grid>>, packs: string[], cols: [string, string][], nt: Grid, want?: number[]): boolean {
+  const rowT = packs.map((p) => Math.max(0, Math.round(nt[p] ?? 0)));
+  // The column totals to keep: given (another split's), else the cells' own.
+  const colT = want ?? cols.map(([d, c]) => packs.reduce((s, p) => s + Math.max(0, Math.round(dm[d]?.[c]?.[p] ?? 0)), 0));
+  const T = rowT.reduce((a, b) => a + b, 0);
+  if (T !== colT.reduce((a, b) => a + b, 0) || !cols.length) return false;
+  if (!want && packs.every((p, i) => cols.reduce((s, [d, c]) => s + Math.round(dm[d]?.[c]?.[p] ?? 0), 0) === rowT[i])) return true;
+  // The current cases, with a small share everywhere both a pack and a column have cases (so a fit always exists).
+  const m = packs.map((p, i) => cols.map(([d, c], j) => Math.max(0, dm[d]?.[c]?.[p] ?? 0) + (T ? (1e-3 * rowT[i]! * colT[j]!) / T : 0)));
+  for (let it = 0; it < 500; it++) {
+    let off = 0;
+    m.forEach((r, i) => { const s = r.reduce((a, b) => a + b, 0); if (s > 0) for (let j = 0; j < r.length; j++) r[j]! *= rowT[i]! / s; else r.fill(0); });
+    for (let j = 0; j < cols.length; j++) {
+      const s = m.reduce((a, r) => a + r[j]!, 0);
+      off += Math.abs(s - colT[j]!);
+      if (s > 0) for (const r of m) r[j]! *= colT[j]! / s;
+    }
+    if (off < 1e-6) break;
+  }
+  // Whole cases: each pack to its target, then units moved inside a pack from a column over its total to one under.
+  const out = m.map((r, i) => { const x = largestRemainder(r.map((v, j) => ({ key: String(j), value: Math.max(0, v) })), rowT[i]!); return r.map((_v, j) => x[String(j)] ?? 0); });
+  const gap = () => cols.map((_c, j) => out.reduce((a, r) => a + r[j]!, 0) - colT[j]!);
+  for (let guard = 0; guard < 100000; guard++) {
+    const g = gap();
+    const over = g.findIndex((x) => x > 0);
+    if (over < 0) break;
+    const under = g.findIndex((x) => x < 0);
+    // The pack with the most cases in the column over (the move is smallest relative to it).
+    let best = -1;
+    for (let i = 0; i < out.length; i++) if (out[i]![over]! > 0 && (best < 0 || m[i]![under]! - out[i]![under]! > m[best]![under]! - out[best]![under]!)) best = i;
+    if (best < 0) break;
+    const k = Math.min(g[over]!, -g[under]!, out[best]![over]!);
+    out[best]![over]! -= k;
+    out[best]![under]! += k;
+  }
+  packs.forEach((p, i) => cols.forEach(([d, c], j) => { const v = out[i]![j]!; if (v || dm[d]?.[c]?.[p] !== undefined) ((dm[d] ??= {})[c] ??= {})[p] = v; }));
+  return true;
+}
+
+/**
+ * A new split (by previous targets or by sales) that keeps the category table: per sub category (else per
+ * category) each Head & channel keeps its total of `old`, the packs are spread as in `next` and each adds up
+ * to its target. Groups whose totals don't add up to their targets take `next` as it is.
+ */
+export function keepCategoryTotals(next: Record<string, Record<string, Grid>>, old: Record<string, Record<string, Grid>>, nt: Grid, cols: [string, string][], catOf: (p: string) => string, subOf: (p: string) => string): void {
+  if (!Object.keys(old).length) return;
+  const tot = (list: string[]) => cols.map(([d, c]) => list.reduce((s, p) => s + Math.max(0, Math.round(old[d]?.[c]?.[p] ?? 0)), 0));
+  const ok = (list: string[]) => tot(list).reduce((a, b) => a + b, 0) === list.reduce((s, p) => s + Math.max(0, Math.round(nt[p] ?? 0)), 0);
+  const byCat = new Map<string, string[]>();
+  for (const p of Object.keys(nt)) { const c = catOf(p); byCat.set(c, [...(byCat.get(c) ?? []), p]); }
+  for (const list of byCat.values()) {
+    const subs = new Map<string, string[]>();
+    for (const p of list) { const s = subOf(p); subs.set(s, [...(subs.get(s) ?? []), p]); }
+    const parts = [...subs.values()];
+    const seed = structuredClone(next);
+    // By sub category, from the split as given (seed) to the totals wanted: the same every time for the same totals.
+    const bySub = (from: Record<string, Record<string, Grid>>) => {
+      const want = new Map(parts.map((g) => [g, cols.map(([d, c]) => g.reduce((s, p) => s + Math.max(0, Math.round(from[d]?.[c]?.[p] ?? 0)), 0))]));
+      for (const g of parts) {
+        const t = structuredClone(seed);
+        if (!balancePacks(t, g, cols, nt, want.get(g)!)) continue;
+        for (const [d, c] of cols) for (const p of g) ((next[d] ??= {})[c] ??= {})[p] = t[d]?.[c]?.[p] ?? 0;
+      }
+    };
+    if (parts.every(ok)) { bySub(old); continue; }
+    if (!ok(list)) continue;
+    // The sub categories don't add up on their own: the category first, then its sub categories as that left them
+    // (so a second press, which finds them adding up, gives the same numbers).
+    const t = structuredClone(seed);
+    if (!balancePacks(t, list, cols, nt, tot(list))) continue;
+    bySub(t);
+  }
 }
 
 // ---------- CD Tab 3: share of mix ----------
@@ -324,51 +492,23 @@ export type CdRow = { kind: 'pack'; pack: string } | { kind: 'sub'; label: strin
  * Pack rows with the CD workbook subtotals: CANS -> SSNR -> MSPET -> CSD,
  * Water, LRB-Others by brand family, then Total LRB.
  */
+/** Packs in the order of the department file (the default layout). */
+export const sortPacksLikeFile = (list: string[], cats?: Map<string, Category>) => orderPacks(list, (p) => cats?.get(p) ?? categoryByName(p));
+
+/** The packs given in the pack master's order (the order of the uploaded file); packs it doesn't have follow in the file's default order. */
+export function inPackOrder(list: Iterable<string>, master: readonly string[]): string[] {
+  const at = new Map(master.map((p, i) => [p, i]));
+  const rest = sortPacksLikeFile([...new Set(list)].filter((p) => !at.has(p)));
+  const rank = new Map(rest.map((p, i) => [p, master.length + i]));
+  return [...new Set(list)].sort((a, b) => (at.get(a) ?? rank.get(a)!) - (at.get(b) ?? rank.get(b)!));
+}
+
+/** Pack rows and the Total rows of the department file (the default layout); packs it doesn't list go with their group. */
 export function cdRows(packs: string[], cats: Map<string, Category>): CdRow[] {
-  const sorted = [...packs].sort();
-  const master = new Map([...cats.entries()]);
-  const out: CdRow[] = [];
-  const csd = sorted.filter((p) => cats.get(p) === 'CSD');
-  const has = (p: string, s: string) => cdSubtotals(p, master).includes(s as never);
-  const cans = csd.filter((p) => has(p, 'CANS'));
-  const ssnr = csd.filter((p) => has(p, 'SSNR') && !has(p, 'CANS'));
-  const ms2 = csd.filter((p) => has(p, 'MSPET2'));
-  const ms1 = csd.filter((p) => has(p, 'MSPET') && !has(p, 'MSPET2'));
-  const restCsd = csd.filter((p) => !has(p, 'SSNR') && !has(p, 'MSPET'));
-  const push = (list: string[]) => list.forEach((p) => out.push({ kind: 'pack', pack: p }));
-  if (csd.length) {
-    push(cans);
-    if (cans.length) out.push({ kind: 'sub', label: 'Total CANS', packs: cans, level: 2 });
-    push(ssnr);
-    if (cans.length + ssnr.length) out.push({ kind: 'sub', label: 'Total SSNR', packs: [...cans, ...ssnr], level: 2 });
-    push(ms1);
-    push(ms2);
-    if (ms2.length) out.push({ kind: 'sub', label: 'Total MSPET 2.0/2.2/2.25', packs: ms2, level: 2 });
-    if (ms1.length + ms2.length) out.push({ kind: 'sub', label: 'Total MSPET', packs: [...ms1, ...ms2], level: 2 });
-    push(restCsd);
-    out.push({ kind: 'sub', label: 'Total CSD', packs: csd, level: 1 });
-  }
-  const water = sorted.filter((p) => cats.get(p) === 'Water');
-  if (water.length) {
-    push(water);
-    out.push({ kind: 'sub', label: 'Total Water', packs: water, level: 1 });
-  }
-  const lrb = sorted.filter((p) => (cats.get(p) ?? 'LRB-Others') === 'LRB-Others');
-  if (lrb.length) {
-    const fams = new Map<string, string[]>();
-    for (const p of lrb) {
-      const f = brandFamily(p);
-      if (!fams.has(f)) fams.set(f, []);
-      fams.get(f)!.push(p);
-    }
-    for (const [f, list] of fams) {
-      push(list);
-      if (list.length > 1) out.push({ kind: 'sub', label: `Total ${f}`, packs: list, level: 2 });
-    }
-    out.push({ kind: 'sub', label: 'Total LRB-Others', packs: lrb, level: 1 });
-  }
-  out.push({ kind: 'sub', label: 'Total LRB', packs: sorted, level: 1 });
-  return out;
+  const have = new Set(packs);
+  return approvalLines([], [...have], (p) => cats.get(p) ?? 'LRB-Others').flatMap((x): CdRow[] => (x.pack
+    ? (have.has(x.pack) ? [{ kind: 'pack', pack: x.pack }] : [])
+    : [{ kind: 'sub', label: x.label, packs: [...new Set(x.of)], level: /^total\s+(csd|water|lrb-others|lrb)\s*$/i.test(x.label) ? 1 : 2 }]));
 }
 
 // ---------- Admin › Target calculator (section 6, step D) ----------
@@ -478,4 +618,40 @@ export function reconciliation(org: Org, dept: Record<string, Grid>, calc: DeptC
     }
   }
   return reconcile(lines, abc ? total(abc) : null);
+}
+
+// ---------- customer segments (sales file "Customer Segment" column) ----------
+
+/** Segment -> channel of the Head that has them (MT): Modern Trade (super, hyper) -> MT, Self Service -> MT SSV, Wholesale -> MT Bulk. */
+const SEGMENT_CHANNEL: [RegExp, string][] = [[/wholesale|bulk/i, 'MT Bulk'], [/self\s*-?\s*service|\bssv\b/i, 'MT SSV'], [/modern|super|hyper/i, 'MT']];
+
+/** The MT channel a customer segment counts in (MT, MT SSV or MT Bulk), or null for a segment of no MT channel. */
+export const segmentChannel = (segment: string): string | null => SEGMENT_CHANNEL.find(([re]) => re.test(segment))?.[1] ?? null;
+
+/**
+ * The sales of the Head with the MT, MT SSV and MT Bulk channels split by the customer segment of each
+ * row (one month): what to add to the sales by Head & channel (keys "deptId\u0000channel"; the Head's
+ * route sales move out of the channel they were counted in). Routes in no hierarchy whose segments are all
+ * MT segments count too. Null when there is no such Head or no segment data.
+ */
+export function segmentAdjust(org: Org, routes: Record<string, Grid>, seg: Record<string, Record<string, Grid>>, scale = 1): Record<string, Grid> | null {
+  if (!Object.keys(seg).length) return null;
+  const head = org.depts.find((d) => SEGMENT_CHANNEL.every(([, c]) => d.channels.some((x) => x.channel.trim().toLowerCase() === c.toLowerCase())));
+  if (!head) return null;
+  const chanName = (c: string) => head.channels.find((x) => x.channel.trim().toLowerCase() === c.toLowerCase())!.channel;
+  const chanOf = (segment: string) => { const hit = SEGMENT_CHANNEL.find(([re]) => re.test(segment)); return hit ? chanName(hit[1]) : null; };
+  const main = chanName('MT');
+  const idx = routeIndex(org);
+  const keyOf = salesChannelKey(org);
+  const out: Record<string, Grid> = {};
+  const put = (key: string, g: Grid, k: number) => { const t = (out[key] ??= {}); for (const [p, n] of Object.entries(g)) t[p] = (t[p] ?? 0) + n * k; };
+  for (const [r, g] of Object.entries(routes)) {
+    const at = idx.get(r);
+    const s = seg[r];
+    if (at ? at.deptId !== head.id : !s || !Object.keys(s).every((x) => chanOf(x) !== null)) continue;
+    if (at) { const k = keyOf(r); if (k) put(k, g, -1); }
+    if (!s) { put(`${head.id}\u0000${main}`, g, 1); continue; }
+    for (const [x, sg] of Object.entries(s)) put(`${head.id}\u0000${chanOf(x) ?? main}`, sg, scale);
+  }
+  return out;
 }

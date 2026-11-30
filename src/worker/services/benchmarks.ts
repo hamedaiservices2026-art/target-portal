@@ -16,7 +16,8 @@ import { childKeys, preorder } from './plan';
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 /**
- * `[[childKey, pack, avg, pago, yago], ...]` for the node's team members.
+ * `[[childKey, pack, avg, pago, yago, prev], ...]` for the node's team members (prev = the average previous
+ * target of the ticked months, from the uploaded previous targets by route).
  * avg = average of the ticked months, skipping months with no sales (like
  * Excel AVERAGE); PAGO / YAGO = the sales of the month before / a year before
  * the target month (they do not change with the ticked months).
@@ -42,17 +43,18 @@ export async function benchmarks(db: D1Database, user: SessionUser, monthId: num
   const all3 = [...new Set([...months, pago, yago])];
   const row = await one<{ j: string | null }>(db,
     `WITH m(route, child) AS MATERIALIZED (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)),
-          s AS (SELECT m.child, dr.month, je.key AS pack, SUM(je.value) AS v
+          s AS (SELECT m.child, dr.kind, dr.month, je.key AS pack, SUM(je.value) AS v
                 FROM data_routes dr JOIN m ON m.route = dr.route_code, json_each(dr.values_json) je
-                WHERE dr.ws = ? AND dr.kind = 'sales' AND dr.month IN (SELECT value FROM json_each(?))
-                GROUP BY m.child, dr.month, je.key),
+                WHERE dr.ws = ? AND dr.kind IN ('sales', 'prev_target') AND dr.month IN (SELECT value FROM json_each(?))
+                GROUP BY m.child, dr.kind, dr.month, je.key),
           a AS (SELECT child, pack,
-                  AVG(CASE WHEN month IN (SELECT value FROM json_each(?)) THEN v END) AS avg,
-                  SUM(CASE WHEN month = ? THEN v END) AS pago,
-                  SUM(CASE WHEN month = ? THEN v END) AS yago
+                  AVG(CASE WHEN kind = 'sales' AND month IN (SELECT value FROM json_each(?)) THEN v END) AS avg,
+                  SUM(CASE WHEN kind = 'sales' AND month = ? THEN v END) AS pago,
+                  SUM(CASE WHEN kind = 'sales' AND month = ? THEN v END) AS yago,
+                  AVG(CASE WHEN kind = 'prev_target' AND month IN (SELECT value FROM json_each(?)) THEN v END) AS prev
                 FROM s GROUP BY child, pack)
-     SELECT json_group_array(json_array(child, pack, avg, pago, yago)) AS j FROM a`,
-    JSON.stringify(map), ws, JSON.stringify(all3), JSON.stringify(months), pago, yago);
+     SELECT json_group_array(json_array(child, pack, avg, pago, yago, prev)) AS j FROM a`,
+    JSON.stringify(map), ws, JSON.stringify(all3), JSON.stringify(months), pago, yago, JSON.stringify(months));
   return row?.j ?? '[]';
 }
 
