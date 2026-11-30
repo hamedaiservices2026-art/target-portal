@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capFor, categoryBaseline, checkAll, checkPack, parseCaseInput } from '../../src/shared/rules';
+import { capFor, categoryBaseline, checkAll, checkCategories, checkPack, parseCaseInput } from '../../src/shared/rules';
 
 describe('capFor', () => {
   it('is floor(capPct * total / 100)', () => {
@@ -235,5 +235,24 @@ describe('categoryBaseline', () => {
     expect(base[0]!.C1! + base[0]!.C2!).toBe(10);
     expect(Number.isInteger(base[0]!.C1)).toBe(true);
     expect(base[0]!.W1).toBe(7);
+  });
+});
+
+describe('checkCategories', () => {
+  const cat = (p: string) => (p.startsWith('C') ? 'CSD' : 'Water');
+  const packs = ['C1', 'C2', 'W1'];
+  const totals = { C1: 1000, C2: 1000, W1: 200 };
+  const starts = [{ C1: 500, C2: 500, W1: 100 }, { C1: 500, C2: 500, W1: 100 }];
+  it('applies the threshold to the category totals typed, against the starting category totals', () => {
+    // 5% of the CSD target (2,000) = 100: moving 100 CSD cases between people is fine, 300 is not.
+    const ok = checkCategories(totals, starts, starts, packs, cat, (i, c) => (c === 'CSD' ? [1100, 900][i] : undefined), 5);
+    expect(ok.ok).toBe(true);
+    expect(ok.byCat.CSD).toMatchObject({ moved: 100, cap: 100 });
+    expect(ok.byCat.Water).toBeUndefined();
+    const bad = checkCategories(totals, starts, starts, packs, cat, (i, c) => (c === 'CSD' ? [1300, 700][i] : undefined), 5);
+    expect(bad.ok).toBe(false);
+  });
+  it('checks nothing when no category total was typed', () => {
+    expect(checkCategories(totals, starts, starts, packs, cat, () => undefined, 5)).toEqual({ ok: true, byCat: {} });
   });
 });

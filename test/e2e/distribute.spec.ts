@@ -187,6 +187,9 @@ test('a category total typed for each person is split by pack with no Remaining,
   await expect(byCat.getByTestId('cat-rem-CSD')).toHaveText('0');
   await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
   await expect(csd.nth(1)).toHaveValue((b - 100).toLocaleString('en-US'));
+  // The threshold on the category table: CSD's cases moved between people (against the starts), and its cap.
+  await expect(byCat.getByTestId('cat-moved-CSD')).toHaveText(/^[\d,]+ \/ [\d,]+$/);
+  await expect(byCat.getByTestId('cat-moved-CSD').locator('.bad')).toHaveCount(0);
   // Every pack keeps its target: no Remaining anywhere in the table by pack.
   const rems = page.getByTestId('distribution-table').locator('[data-testid^="rem-"]');
   expect(await rems.count()).toBeGreaterThan(0);
@@ -220,12 +223,22 @@ test('a category total typed for each person is split by pack with no Remaining,
   await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
   await expect(csd.nth(1)).toHaveValue((b - 100).toLocaleString('en-US'));
   expect(await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(before);
-  // Back to the seeded draft for the next test: the category totals as they started, then the packs.
-  await csd.nth(0).fill(String(a));
-  await csd.nth(0).press('Enter');
-  await csd.nth(1).fill(String(b));
-  await csd.nth(1).press('Enter');
+  // After the split, a shift between people is measured from it: 50 PET cases from one route to another.
+  const pet = (r: string) => cell(page, PET, r);
+  const p1 = Number((await pet('314023').inputValue()).replace(/,/g, '')), p2 = Number((await pet('314052').inputValue()).replace(/,/g, ''));
+  await pet('314023').fill(String(p1 + 50));
+  await pet('314052').fill(String(p2 - 50));
+  await pet('314052').press('Tab');
+  await expect(page.getByTestId(`moved-${PET}`)).toContainText(/^50 \/ /);
+  // Reset to last saved: both tables back to the saved split.
+  await byCat.getByTestId('reset-saved').click();
+  expect(await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(before);
+  await expect(page.getByTestId(`moved-${PET}`)).toContainText(/^0 \/ /);
+  // Reset to the starting target: the category totals typed are cleared, the packs are the starts.
+  await byCat.getByTestId('reset-start').click();
+  await expect(byCat.getByTestId('cat-moved-CSD')).toHaveText('—');
   await expect(byCat.getByTestId('cat-rem-CSD')).toHaveText('0');
+  // Back to the seeded draft for the next test.
   const now = await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
   for (let i = 0; i < start.length; i++) if (now[i] !== start[i]) await cells.nth(i).fill(start[i]!);
   await expect(page.getByTestId('cat-gaps')).toHaveCount(0);

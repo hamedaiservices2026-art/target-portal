@@ -188,3 +188,21 @@ export function categoryBaseline(
     return out;
   });
 }
+
+/**
+ * The threshold on the category table: per category with totals set, each person's category total
+ * (typed, else their packs) against their starting category total, with the same rules as a pack
+ * (the category's target, its cap). Keyed by category.
+ */
+export function checkCategories(
+  totals: Grid, starts: Grid[], values: Grid[], packs: PackCode[], catOf: (p: PackCode) => string,
+  typed: (person: number, category: string) => number | undefined, capPct: number, opts: RuleOptions = {},
+): { ok: boolean; byCat: Record<string, PackCheck> } {
+  const cats = [...new Set(packs.map(catOf))].filter((c) => starts.some((_s, i) => typed(i, c) !== undefined));
+  const sum = (g: Grid, c: string) => packs.filter((p) => catOf(p) === c).reduce((a, p) => a + (Number.isFinite(g[p]) ? g[p]! : 0), 0);
+  const catTotals: Grid = Object.fromEntries(cats.map((c) => [c, sum(totals, c)]));
+  const st = starts.map((g) => Object.fromEntries(cats.map((c) => [c, sum(g, c)])));
+  const val = values.map((g, i) => Object.fromEntries(cats.map((c) => [c, typed(i, c) ?? sum(g, c)])));
+  const r = checkAll(catTotals, st, val, cats, capPct, opts);
+  return { ok: r.ok, byCat: r.byPack };
+}

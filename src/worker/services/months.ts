@@ -406,7 +406,7 @@ export async function resetDept(db: D1Database, actorId: number, monthId: number
     db.prepare(`DELETE FROM month_leaves WHERE month_id = ? AND dept_id = ?`).bind(monthId, deptId),
     db.prepare(`DELETE FROM month_files WHERE month_id = ? AND dept_id = ?`).bind(monthId, deptId),
     db.prepare(
-      `UPDATE month_nodes SET status = 'waiting', held_status = NULL, baseline_json = NULL, draft_json = NULL, cats_json = NULL,
+      `UPDATE month_nodes SET status = 'waiting', held_status = NULL, baseline_json = NULL, draft_json = NULL, cats_json = NULL, split_json = NULL,
               opened_at = NULL, submitted_at = NULL, version = version + 1
        WHERE month_id = ? AND dept_id = ?`,
     ).bind(monthId, deptId),

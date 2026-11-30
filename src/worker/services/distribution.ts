@@ -21,7 +21,7 @@
 // compact number array on read and rebuilds the object on write, so the Worker
 // never parses or builds the 42-key objects. Leaves are loaded for the node's
 // subtree only (a supervisor never touches the whole department).
-import { categoryBaseline, checkAll, type RuleOptions } from '../../shared/rules';
+import { categoryBaseline, checkAll, checkCategories, type RuleOptions } from '../../shared/rules';
 import { levelOf, parseRules, personCaps, type RulesSettings } from './rulesSettings';
 import { ancestors } from '../../shared/tree';
 import type { ChildKey, Grid, NodeStatus } from '../../shared/types';
@@ -52,6 +52,8 @@ export interface Workspace {
   children: { key: ChildKey; label: string; sub: string; starts: Grid; values: Grid }[];
   /** The category totals typed per person on the category table (null: none, the packs decide). */
   cats: Record<string, Record<string, number>> | null;
+  /** The split by pack of the last "Save and split by pack": later shifts are measured from it (null: from the starts). */
+  split: Record<string, Grid> | null;
   version: number;
   editable: boolean;
 }
@@ -182,7 +184,7 @@ export async function loadDept(db: D1Database, monthId: number, nodeId: number, 
     ).bind(monthId, nodeId),
     db.prepare(
       `SELECT mn.node_id, mn.parent_id, mn.name, mn.manager_user_id, u.name AS manager_name, mn.status, mn.held_status,
-              mn.baseline_json, mn.draft_json, mn.cats_json, mn.version
+              mn.baseline_json, mn.draft_json, mn.cats_json, mn.split_json, mn.version
        FROM month_nodes mn LEFT JOIN users u ON u.id = mn.manager_user_id
        WHERE mn.month_id = ? AND mn.dept_id = ${deptOf}
        ORDER BY mn.name, mn.node_id`,
@@ -268,7 +270,7 @@ function openTurnsIf(db: D1Database, g: Guard, monthId: number, items: { id: num
   return db.prepare(
     `WITH j(id, b) AS MATERIALIZED (SELECT json_extract(value, '$.id'), json_extract(value, '$.b') FROM json_each(?))
      UPDATE month_nodes
-        SET status = 'in_progress', held_status = NULL, baseline_json = j.b, draft_json = NULL, cats_json = NULL,
+        SET status = 'in_progress', held_status = NULL, baseline_json = j.b, draft_json = NULL, cats_json = NULL, split_json = NULL,
             opened_at = ?, version = month_nodes.version + 1
        FROM j
       WHERE month_nodes.month_id = ? AND month_nodes.node_id = j.id AND ${g.sql}`,
@@ -313,6 +315,7 @@ export function setNodesIf(db: D1Database, g: Guard, monthId: number, rows: Node
             baseline_json = CASE j.mode WHEN 'keep' THEN month_nodes.baseline_json ELSE j.b END,
             draft_json = CASE j.mode WHEN 'keep' THEN month_nodes.draft_json ELSE NULL END,
             cats_json = CASE j.mode WHEN 'keep' THEN month_nodes.cats_json ELSE NULL END,
+            split_json = CASE j.mode WHEN 'keep' THEN month_nodes.split_json ELSE NULL END,
             opened_at = CASE j.mode WHEN 'open' THEN ? WHEN 'clear' THEN NULL ELSE month_nodes.opened_at END,
             submitted_at = CASE j.mode WHEN 'keep' THEN month_nodes.submitted_at ELSE NULL END,
             version = month_nodes.version + 1
@@ -397,6 +400,7 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
     totals: gridOf(totals.get(nodeId)!, d.codes),
     children,
     cats: parseCats(node.cats_json ?? null),
+    split: parseSplit(node.split_json ?? null, children.map((c) => c.key), d.codes),
     version: node.version,
     editable: node.manager_user_id === user.id && node.status === 'in_progress',
   };
@@ -491,6 +495,14 @@ function parseCats(json: string | null): CatTargets | null {
   try { const v = JSON.parse(json) as unknown; return v && typeof v === 'object' ? v as CatTargets : null; } catch { return null; }
 }
 
+/** The split saved with "Save and split by pack", when it covers every child and pack. */
+function parseSplit(json: string | null, keys: string[], codes: string[]): Record<string, Grid> | null {
+  const g = parseCats(json);
+  if (!g) return null;
+  for (const k of keys) for (const c of codes) { const n = g[k]?.[c]; if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) return null; }
+  return g;
+}
+
 /** The category totals sent with a draft (null clears them): known people, whole cases of at least 0. */
 function cleanCats(raw: unknown, keys: string[]): CatTargets | null {
   if (raw === null) return null;
@@ -519,6 +531,7 @@ export async function saveDraft(db: D1Database, actorId: number, monthId: number
   if (node.status !== 'in_progress') throw conflict('not_in_progress');
   const values = parseValues(body.values, childKeys(d, nodeId), d.codes);
   const cats = body.cats === undefined ? undefined : cleanCats(body.cats, childKeys(d, nodeId));
+  const split = body.split === undefined ? undefined : body.split === null ? null : parseValues(body.split, childKeys(d, nodeId), d.codes);
   if (node.version !== expected) throw stale();
 
   const now = new Date().toISOString();
@@ -526,9 +539,11 @@ export async function saveDraft(db: D1Database, actorId: number, monthId: number
   const res = await batch(db, [
     auditIf(db, g, actorId, 'node.draft', monthId, nodeId, { version: expected + 1 }, now),
     db.prepare(
-      `UPDATE month_nodes SET draft_json = ?, cats_json = CASE WHEN ? THEN ? ELSE cats_json END, version = version + 1
+      `UPDATE month_nodes SET draft_json = ?, cats_json = CASE WHEN ? THEN ? ELSE cats_json END,
+              split_json = CASE WHEN ? THEN ? ELSE split_json END, version = version + 1
        WHERE month_id = ? AND node_id = ? AND version = ? AND status = 'in_progress'`,
-    ).bind(JSON.stringify(values), cats === undefined ? 0 : 1, cats ? JSON.stringify(cats) : null, monthId, nodeId, expected),
+    ).bind(JSON.stringify(values), cats === undefined ? 0 : 1, cats ? JSON.stringify(cats) : null,
+      split === undefined ? 0 : 1, split ? JSON.stringify(split) : null, monthId, nodeId, expected),
   ]);
   if ((res[1]!.meta.changes ?? 0) !== 1) throw stale();
   return { version: expected + 1 };
@@ -598,9 +613,19 @@ export async function submitWith(
     // the category totals typed (else their packs now), as the screen shows it.
     const grp = new Map(d.packs.map((p) => [p.code, p.grp]));
     const typed = parseCats(node.cats_json ?? null);
-    const base = categoryBaseline(startList, valueList, codes, (p) => grp.get(p) ?? 'LRB-Others', (i, c) => typed?.[keys[i]!]?.[c]);
+    const typedOf = (i: number, c: string) => typed?.[keys[i]!]?.[c];
+    const catOf = (p: string) => grp.get(p) ?? 'LRB-Others';
+    // 1. The category table: each person's category totals against their starts (the threshold applies).
+    const cat = checkCategories(total, startList, valueList, codes, catOf, typedOf, rc.capPct, rc.opts);
+    // 2. The table by pack: from the last "Save and split by pack" (the split itself is not counted), else
+    //    from the starts resized to the category totals typed.
+    const split = parseSplit(node.split_json ?? null, keys, codes);
+    const base = split ? keys.map((k) => pick(split[k], codes)) : categoryBaseline(startList, valueList, codes, catOf, typedOf);
     const check = checkAll(total, base, valueList, codes, rc.capPct, rc.opts);
-    if (!check.ok) throw new ApiError(400, { error: 'rules_failed', detail: 'some packs do not pass the rules', byPack: check.byPack });
+    if (!check.ok || !cat.ok) {
+      const byPack = { ...check.byPack, ...Object.fromEntries(Object.entries(cat.byCat).map(([c, v]) => [`category ${c}`, v])) };
+      throw new ApiError(400, { error: 'rules_failed', detail: 'some packs or categories do not pass the rules', byPack });
+    }
     try {
       return { valueList, plan: planSubmit(d, nodeId, keys, valueList.map((g) => vecOf(g, codes)), totals) };
     } catch (e) {

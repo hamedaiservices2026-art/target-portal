@@ -8,7 +8,7 @@
 // not lose them; the mirror is restored when the same version is loaded again.
 import { useLocation } from 'preact-iso';
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
-import { categoryBaseline, checkPack, parseCaseInput, type PackCheck } from '../../shared/rules';
+import { categoryBaseline, checkCategories, checkPack, parseCaseInput, type PackCheck } from '../../shared/rules';
 import type { PackGroup } from '../../shared/types';
 import type { CatTargets, Workspace } from '../../worker/services/distribution';
 import { api, ApiError } from '../api';
@@ -79,6 +79,8 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   const [raw, setRaw] = useState<Raw>({});
   // The category totals typed per person on the category table (kept while the packs change).
   const [cats, setCatsState] = useState<CatTargets>({});
+  // The split of the last "Save and split by pack" (per person, per pack): shifts after it are measured from it.
+  const [split, setSplitState] = useState<Record<string, Record<string, number>> | null>(null);
   const [version, setVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<'save' | 'submit' | null>(null);
@@ -119,6 +121,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       setVersion(w.version);
       setRaw(r);
       setCatsState(w.cats ?? {});
+      setSplitState(w.split ?? null);
       setDirty(back);
       setRestored(back);
       setStale(false);
@@ -187,9 +190,20 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
     const people = ws.children.map((_c, i) => i);
     const st = people.map((i) => Object.fromEntries(codes.map((p) => [p, starts[p]?.[i] ?? 0])));
     const val = people.map((i) => Object.fromEntries(codes.map((p) => [p, parseCaseInput(raw[p]?.[i] ?? '') ?? 0])));
-    const b = categoryBaseline(st, val, codes, (p) => grp.get(p) ?? 'LRB-Others', (i, c) => cats[ws.children[i]!.key]?.[c]);
+    const b = split
+      ? ws.children.map((c) => split[c.key] ?? {})
+      : categoryBaseline(st, val, codes, (p) => grp.get(p) ?? 'LRB-Others', (i, c) => cats[ws.children[i]!.key]?.[c]);
     return Object.fromEntries(codes.map((p) => [p, people.map((i) => b[i]![p] ?? 0)]));
-  }, [ws, codes, starts, raw, cats]);
+  }, [ws, codes, starts, raw, cats, split]);
+  // The threshold on the category table (categories with totals set), as the server checks it on submit.
+  const catChecks = useMemo(() => {
+    if (!ws) return { ok: true, byCat: {} as Record<string, PackCheck> };
+    const grp = new Map(ws.packs.map((p) => [p.code, p.grp]));
+    const people = ws.children.map((_c, i) => i);
+    const st = people.map((i) => Object.fromEntries(codes.map((p) => [p, starts[p]?.[i] ?? 0])));
+    const val = people.map((i) => Object.fromEntries(codes.map((p) => [p, parseCaseInput(raw[p]?.[i] ?? '') ?? 0])));
+    return checkCategories(ws.totals, st, val, codes, (p) => grp.get(p) ?? 'LRB-Others', (i, c) => cats[ws.children[i]!.key]?.[c], ws.capPct, ruleOpts);
+  }, [ws, codes, starts, raw, cats, ruleOpts]);
   // Per-pack checks, cached by the identity of the pack's raw array (and the baseline): an edit
   // replaces one pack's array, so only that pack is re-checked unless the baseline moved.
   const cache = useMemo(() => new WeakMap<string[], PackInfo>(), [ws, base]);
@@ -244,7 +258,13 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
     touched();
   }, [ws]);
   const apply = useCallback((next: Record<string, string[]>) => { setRaw((prev) => ({ ...prev, ...next })); touched(); }, []);
-  const setCats = useCallback((next: CatTargets) => { setCatsState(next); touched(); }, []);
+  // A change on the category table: the split by pack has to be made again (until then the packs are
+  // measured from the starts resized to the category totals).
+  const setCats = useCallback((next: CatTargets) => { setCatsState(next); setSplitState(null); touched(); }, []);
+  const onSplit = useCallback((values: Record<string, number[]>) => {
+    if (!ws) return;
+    setSplitState(Object.fromEntries(ws.children.map((c, i) => [c.key, Object.fromEntries(codes.map((p) => [p, values[p]?.[i] ?? 0]))])));
+  }, [ws, codes]);
   const onToggle = useCallback((g: string) => {
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -331,7 +351,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
     const gap = n - codes.filter((p) => (grpOf.get(p) ?? 'LRB-Others') === g).reduce((a, p) => a + (Number.isFinite(info(p).nums[i]) ? info(p).nums[i]! : 0), 0);
     return gap ? [`${c.label} ${g} ${gap > 0 ? '+' : ''}${fmtNum(gap)}`] : [];
   }));
-  const canSubmit = canSave && allOk && noSalesman.length === 0;
+  const canSubmit = canSave && allOk && catChecks.ok && noSalesman.length === 0;
 
   function handleError(e: unknown) {
     if (e instanceof ApiError) {
@@ -354,9 +374,11 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   }
 
   /** PUT the draft; returns the new version. */
-  async function putDraft(): Promise<number> {
-    const values = Object.fromEntries(ws!.children.map((c, i) => [c.key, Object.fromEntries(codes.map((p) => [p, info(p).nums[i]!]))]));
-    const res = await api<{ version: number }>('PUT', `/api/months/${mid}/nodes/${nid}/draft`, { values, version, cats: Object.keys(cats).length ? cats : null });
+  async function putDraft(over?: { values: Record<string, number[]>; split: Record<string, Record<string, number>> }): Promise<number> {
+    const values = Object.fromEntries(ws!.children.map((c, i) => [c.key, Object.fromEntries(codes.map((p) => [p, over?.values[p]?.[i] ?? info(p).nums[i]!]))]));
+    const res = await api<{ version: number }>('PUT', `/api/months/${mid}/nodes/${nid}/draft`, {
+      values, version, cats: Object.keys(cats).length ? cats : null, split: over ? over.split : split,
+    });
     clearMirrors(mid, nid);
     setDirty(false);
     setRestored(false);
@@ -377,6 +399,43 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
     } finally {
       setBusy(null);
     }
+  }
+
+  /** Save and split by pack: the packs split by average sales within the category totals (not counted in
+   *  the threshold), saved; the shifts made after it are measured from this split. */
+  async function onSaveSplit(next: Record<string, number[]> | null) {
+    if (!canSave || !ws) return;
+    const vals = next ?? Object.fromEntries(codes.map((p) => [p, info(p).nums.map((n) => (Number.isFinite(n) ? n : 0))]));
+    const full = Object.fromEntries(codes.map((p) => [p, vals[p] ?? info(p).nums.map((n) => (Number.isFinite(n) ? n : 0))]));
+    const sp = Object.fromEntries(ws.children.map((c, i) => [c.key, Object.fromEntries(codes.map((p) => [p, full[p]![i] ?? 0]))]));
+    setRaw((prev) => ({ ...prev, ...Object.fromEntries(Object.entries(full).map(([p, v]) => [p, v.map(fmtNum)])) }));
+    setSplitState(sp);
+    setBusy('save');
+    setNotice(null);
+    setError(null);
+    try {
+      await putDraft({ values: full, split: sp });
+      setNotice('dsSaved');
+    } catch (e) {
+      handleError(e);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Reset: back to the numbers last saved, or to the target as it reached this person. */
+  function onResetAll(to: 'saved' | 'start') {
+    if (!ws) return;
+    if (to === 'saved') {
+      setRaw(rawFromServer(ws));
+      setCatsState(ws.cats ?? {});
+      setSplitState(ws.split ?? null);
+    } else {
+      setRaw(Object.fromEntries(ws.packs.map((p) => [p.code, ws.children.map((c) => fmtNum(c.starts[p.code] ?? 0))])));
+      setCatsState({});
+      setSplitState(null);
+    }
+    touched();
   }
 
   async function onSubmit() {
@@ -519,13 +578,14 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       )}
 
       <BenchControls ws={ws} b={bench} />
-      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} cats={cats} onCats={setCats} />
+      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} cats={cats} onCats={setCats} onSplit={onSplit} />
       <ByCategory ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn}
-        onApply={apply} onSave={canSave ? () => void onSave() : undefined} saving={busy !== null} cats={cats} onCats={setCats} />
+        onApply={apply} onSaveSplit={canSave ? (v) => void onSaveSplit(v) : undefined} saving={busy !== null} cats={cats} onCats={setCats}
+        catCheck={(c) => catChecks.byCat[c]} onReset={onResetAll} />
       {catGaps.length > 0 && <div class="banner warn small" data-testid="cat-gaps">{tc('catGapsBanner', { list: catGaps.join(' · ') })}</div>}
       {ws.children.some((c) => c.key.startsWith('l:')) && <SalesmanPanel ws={ws} mid={mid} onChanged={() => void load()} />}
       <h2 class="cy-step-title"><span class="n">2</span> {tc('distByPack')}</h2>
-      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep cats={cats} onCats={setCats} />
+      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep cats={cats} onCats={setCats} onSplit={onSplit} />
       <ShiftBar ws={ws} codes={codes.filter((p) => (totals[p] ?? 0) > 0)} info={info} editable={editable} onApply={apply} />
 
       <DistributionTable
