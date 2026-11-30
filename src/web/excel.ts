@@ -33,3 +33,10 @@ export async function writeXlsx(fileName: string, columns: string[], rows: (stri
   const header = columns.map((value) => ({ value, fontWeight: 'bold' as const }));
   await write([header, ...toCells(rows, kinds)] as never).toFile(fileName);
 }
+
+/** Builds an .xlsx with several sheets (each with a bold header row) and downloads it. */
+export async function writeXlsxSheets(fileName: string, sheets: { name: string; columns: string[]; rows: (string | number)[][] }[]): Promise<void> {
+  const { default: write } = await import('write-excel-file/browser');
+  const data = sheets.map((s) => ({ sheet: s.name.slice(0, 31), stickyRowsCount: 1, data: [s.columns.map((value) => ({ value, fontWeight: 'bold' as const })), ...toCells(s.rows)] }));
+  await write(data as never).toFile(fileName);
+}

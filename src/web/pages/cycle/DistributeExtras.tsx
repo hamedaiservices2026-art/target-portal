@@ -18,6 +18,7 @@ import { useAsync } from '../../cycle/load';
 import { fmtGap, gapClass, MonthPicker, NumCell } from '../../cycle/ui';
 import { balancePacks, keepCategoryTotals, type Grid } from '../../cycle/compute';
 import { mixWeight, splitByWeights } from '../../cycle/split';
+import { writeXlsxSheets } from '../../excel';
 
 type PackMeta = Record<string, { grp: string; sub: string | null }>;
 type Bench = { avg: number; pago: number; yago: number; prev?: number };
@@ -541,5 +542,64 @@ export function SalesmanPanel({ ws, mid, onChanged }: { ws: Workspace; mid: stri
         <button type="button" class="btn primary" data-testid="salesmen-save" disabled={busy || !changed.length} onClick={() => void saveAll()}>{tc('salesmenSave', { n: changed.length })}</button>
       </div>
     </section>
+  );
+}
+
+/**
+ * Download Excel: the category table (category and sub category rows) and the table by pack, each person
+ * with their cases, share % and the sales benchmarks (average sales of the months ticked, PAGO, YAGO).
+ */
+export function DownloadTables({ ws, codes, info, totals, bench, cats = {} }: {
+  ws: Workspace; codes: string[]; info: (p: string) => PackInfo; totals: Record<string, number>; bench?: BenchFn; cats?: CatTargets;
+}) {
+  useLang();
+  const { cat, sub } = usePackMeta(ws);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const people = ws.children;
+  const r1 = (x: number) => Math.round(x * 10) / 10;
+  const personCols = (name: string) => [name, `${name} · ${tc('shareCol')} %`, ...(bench ? [`${name} · ${tc('avgSales')}`, `${name} · PAGO`, `${name} · YAGO`] : [])];
+  const head = (first: string[]) => [...first, tc('target'), ...(bench ? [tc('avgSales'), 'PAGO', 'YAGO'] : []), ...people.flatMap((c) => personCols(c.sub ? `${c.label} (${c.sub})` : c.label))];
+  const benchCells = (b: Bench) => (bench ? [Math.round(b.avg), Math.round(b.pago), Math.round(b.yago)] : []);
+  const line = (first: string[], packs: string[], val: (i: number) => number) => {
+    const tgt = packs.reduce((a, p) => a + (totals[p] ?? 0), 0);
+    return [...first, tgt, ...benchCells(sumBench(packs.flatMap((p) => people.map((_c, i) => bench?.(p, i))))),
+      ...people.flatMap((_c, i) => { const v = val(i); return [v, tgt > 0 ? r1(v / tgt * 100) : 0, ...benchCells(sumBench(packs.map((p) => bench?.(p, i))))]; })];
+  };
+  async function download() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const sum = (packs: string[], i: number) => packs.reduce((a, p) => a + fin(info(p).nums[i]), 0);
+      const catRows: (string | number)[][] = [];
+      const packRows: (string | number)[][] = [];
+      for (const c of CATEGORIES) {
+        const packs = codes.filter((p) => (cat.get(p) ?? 'LRB-Others') === c && ((totals[p] ?? 0) > 0 || people.some((_c, i) => fin(info(p).nums[i]) !== 0)));
+        if (!packs.length) continue;
+        catRows.push(line([c, ''], packs, (i) => cats[people[i]!.key]?.[c] ?? sum(packs, i)));
+        const subs = subsOf(c, packs, sub);
+        if (subs.length > 1 || (subs.length === 1 && subs[0] !== c)) {
+          for (const s of subs) { const list = packs.filter((p) => sub(p) === s); catRows.push(line([c, s], list, (i) => sum(list, i))); }
+        }
+        for (const p of packs) packRows.push(line([c, sub(p), p], [p], (i) => fin(info(p).nums[i])));
+      }
+      catRows.push(line([tc('total'), ''], codes, (i) => sum(codes, i)));
+      packRows.push(line([tc('total'), '', ''], codes, (i) => sum(codes, i)));
+      const name = `${ws.month.period}_${ws.node.name}`.replace(/[^\p{L}\p{N}_-]+/gu, '_');
+      await writeXlsxSheets(`target_${name}.xlsx`, [
+        { name: tc('distByCategory'), columns: head([tc('category'), tc('subCategory')]), rows: catRows },
+        { name: tc('distByPack'), columns: head([tc('category'), tc('subCategory'), tc('pack')]), rows: packRows },
+      ]);
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <span class="toolbar" style={{ gap: '6px' }}>
+      <button type="button" class="btn" data-testid="dist-download" disabled={busy} title={tc('distDownloadHelp')} onClick={() => void download()}>{tc('distDownload')}</button>
+      {err && <span class="small bad-text" role="alert">{err}</span>}
+    </span>
   );
 }

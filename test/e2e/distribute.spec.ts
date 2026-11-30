@@ -185,6 +185,18 @@ test('Distribute: by category first, or directly by pack (as on the CD), and eac
   await page.reload();
 });
 
+test('Download Excel gives both tables: by category and by pack, with each person', async ({ page }) => {
+  await open(page);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('dist-download').click()]);
+  expect(dl.suggestedFilename()).toMatch(/^target_.*\.xlsx$/);
+  const { default: readXlsx } = await import('read-excel-file/node');
+  const sheets = (await readXlsx(await dl.path())) as unknown as { sheet: string; data: unknown[][] }[];
+  expect(sheets.map((x) => x.sheet)).toEqual(['Distribute by category', 'Distribute by pack']);
+  const rows = sheets[1]!.data;
+  expect(rows[0]).toContain('Pack');
+  expect(rows.some((r) => r[2] === PET)).toBe(true);
+});
+
 test('a category total typed for each person is split by pack with no Remaining, and Save keeps it', async ({ page }) => {
   await open(page);
   const byCat = page.getByTestId('by-category');

@@ -19,7 +19,7 @@ import { statusText } from '../components/StatusBadge';
 import { StatusPill } from '../components/StatusPill';
 import { fmtDeadline, fmtPeriod } from '../format';
 import { fmtNum, t, tf, useLang, type TextKey } from '../i18n';
-import { BenchControls, ByCategory, SalesmanPanel, ShiftBar, SplitBar, useBench } from './cycle/DistributeExtras';
+import { BenchControls, ByCategory, DownloadTables, SalesmanPanel, ShiftBar, SplitBar, useBench } from './cycle/DistributeExtras';
 import { tc } from '../cycle/i18n';
 
 const GROUPS: PackGroup[] = ['CSD', 'Water', 'LRB-Others'];
@@ -602,6 +602,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         </div>
       )}
 
+      <div class="toolbar" style={{ justifyContent: 'flex-end' }}><DownloadTables ws={ws} codes={codes} info={info} totals={totals} bench={bench.fn} cats={cats} /></div>
       <BenchControls ws={ws} b={bench} />
       {ws.children.length > 1 && (
         <div class="toolbar cd-dist-how" role="radiogroup" aria-label={tc('cdDistHow')} data-testid="dist-how">
