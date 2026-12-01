@@ -4,6 +4,7 @@
 // manager, supervisor and route by pack (each level's share of the level
 // above), may change any of them without going over what the CD gave, checks
 // the totals, exports, and applies it as the new target.
+import { MethodSelect, type SplitMethod } from './DistributeExtras';
 import { useMemo, useState } from 'preact/hooks';
 import { CATEGORIES, type Category } from '../../../shared/calc/packs';
 import { addMonths, pago as pagoOf } from '../../../shared/calc/periods';
@@ -62,13 +63,16 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const pm = pagoOf(period);
+  // The contribution formula, as on the team screens ("Split by Sales Contribution %").
+  const [method, setMethodState] = useState<SplitMethod>(() => { try { return localStorage.getItem('split-method') === 'avg' ? 'avg' : 'mix'; } catch { return 'mix'; } });
+  const setMethod = (m: SplitMethod) => { setMethodState(m); try { localStorage.setItem('split-method', m); } catch { /* ignore */ } };
   const dept = cycle.dept;
   const deptT: Record<string, Grid> = dept ?? {};
 
   const avail = useAsync(() => api<{ months: string[] }>('GET', `/api/data/${ws}/sales-months`), [ws]);
   const data = useAsync(dept ? async () => {
     const [sales, prev, nt] = await Promise.all([
-      loadRouteData(ws, 'sales', months),
+      loadRouteData(ws, 'sales', months.includes(pm) ? months : [...months, pm]),
       loadRouteData(ws, 'prev_target', [period, pm]),
       loadMonthData<{ mode: string; byPack: Grid; byLeaf?: Record<string, Grid> }>(ws, 'new_target'),
     ]);
@@ -93,10 +97,10 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
 
   const routeAvg = useMemo(() => (data.data ? routeAverages(data.data.sales, months, org.leaves.map((x) => x.routeCode)) : new Map<string, Grid>()), [data.data, org]);
   const base = useMemo(() => (dept && data.data && ran && months.length
-    ? calculate({ org, dept, sales: data.data.sales, avgMonths: months, routeTargets: data.data.routeTargets, uploadedLeaf: useUploaded ? uploadedLeaf : null })
-    : null), [dept, data.data, ran, useUploaded, org]);
+    ? calculate({ org, dept, sales: data.data.sales, avgMonths: months, routeTargets: data.data.routeTargets, uploadedLeaf: useUploaded ? uploadedLeaf : null, period, method })
+    : null), [dept, data.data, ran, useUploaded, org, method]);
   const live = useMemo(() => (dept && data.data && ran && months.length && Object.keys(fixed).length
-    ? calculate({ org, dept, sales: data.data.sales, avgMonths: months, routeTargets: data.data.routeTargets, uploadedLeaf: useUploaded ? uploadedLeaf : null, fixed })
+    ? calculate({ org, dept, sales: data.data.sales, avgMonths: months, routeTargets: data.data.routeTargets, uploadedLeaf: useUploaded ? uploadedLeaf : null, fixed, period, method })
     : base), [base, fixed]);
 
   if (!dept) return <p class="card muted">{cycle.settings.cdStep ? tc('calcWaitCd') : tc('calcWaitDept')}</p>;
@@ -168,6 +172,14 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
       {returned}
       {picker}
       <MonthPicker period={period} months={months} onChange={(m) => void setMonths(m)} available={avail.data ? new Set(avail.data.months) : null} title={tc('monthsForAvg')} />
+      {(
+        <div class="toolbar" data-testid="calc-method">
+          <b class="small">{tc('calcMethodTitle')}</b>
+          <MethodSelect value={method} onChange={setMethod} id="calc" />
+          <span class="muted small" data-testid="split-note">{tc(method === 'avg' ? 'splitAvgNote' : 'splitAllNote')}</span>
+          <span class="muted small">{tc('calcMethodHelp')}</span>
+        </div>
+      )}
       {data.error && <div class="alert" role="alert">{data.error}</div>}
       {avgTable}
     </>

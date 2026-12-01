@@ -362,6 +362,29 @@ describe('split by (PAGO + average sales) ÷ 2', () => {
   });
 });
 
+describe('Admin calculate like the teams (category first, contribution)', () => {
+  it('a route gets no target in a pack it never sold; the category splits by (PAGO + avg) / 2', () => {
+    const o: Org = { ...org, packs: [...org.packs, { code: 'CSD_PET1000', grp: 'CSD', active: true, sort: 3 }] };
+    const s = {
+      '2026-07': { R1: { CSD_CANS150: 30, CSD_PET1000: 30 }, R2: { CSD_CANS150: 20 } },
+      '2026-08': { R1: { CSD_CANS150: 30, CSD_PET1000: 30 }, R2: { CSD_CANS150: 20 } },
+      '2026-09': { R1: { CSD_CANS150: 30, CSD_PET1000: 30 }, R2: { CSD_CANS150: 60 } },
+    };
+    const dept = { '1': { CSD_CANS150: 120, CSD_PET1000: 60 } };
+    const months = ['2026-07', '2026-08', '2026-09'];
+    const r = calculate({ org: o, dept, sales: s, avgMonths: months, routeTargets: {}, period: '2026-10' });
+    const routes = r.depts[0]!.routes;
+    expect(routes.R2?.CSD_PET1000 ?? 0).toBe(0);
+    expect((routes.R1?.CSD_CANS150 ?? 0) + (routes.R2?.CSD_CANS150 ?? 0)).toBe(120);
+    expect((routes.R1?.CSD_PET1000 ?? 0) + (routes.R2?.CSD_PET1000 ?? 0)).toBe(60);
+    // CSD contribution: R1 (60 + 60) / 2 = 60, R2 (avg 33.3 + PAGO 60) / 2 = 46.7 -> 180 x 60 / 106.7 = 101.
+    expect(Object.values(routes.R1 ?? {}).reduce((a, b) => a + b, 0)).toBe(101);
+    // Average sales only: R1 60, R2 33.3 -> 180 x 60 / 93.3 = 116.
+    const a = calculate({ org: o, dept, sales: s, avgMonths: months, routeTargets: {}, period: '2026-10', method: 'avg' });
+    expect(Object.values(a.depts[0]!.routes.R1 ?? {}).reduce((x, y) => x + y, 0)).toBe(116);
+  });
+});
+
 describe('categoryFirstSplit', () => {
   it('splits each category between the Heads by (PAGO + Avg) ÷ 2 of the category, then balances the packs', async () => {
     const { categoryFirstSplit, defaultDeptSplit: dds } = await import('../../src/web/cycle/compute');

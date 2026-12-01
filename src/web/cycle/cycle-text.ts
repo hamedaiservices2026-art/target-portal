@@ -1025,6 +1025,8 @@ export const CY = {
   rvReturn: ["Return for changes", "إعادة للتعديل"],
   rvReturnHelp: ["Opens this member's distribution again so they can change and resubmit it.", "يفتح توزيع هذا العضو مرة أخرى ليعدّله ويعيد إرساله."],
   rvReturnedNow: ["{name} was returned for changes.", "تمت إعادة {name} للتعديل."],
+  calcMethodTitle: ["Split to routes by:", "التوزيع على المسارات حسب:"],
+  calcMethodHelp: ["As the Heads and Managers split: each category first by contribution, then the packs; a route gets no target in a pack it never sold when the numbers can balance without it.", "كما يوزع رؤساء الأقسام والمديرون: كل فئة أولاً حسب المساهمة ثم العبوات؛ لا يحصل المسار على هدف في عبوة لم يبعها عندما يمكن موازنة الأرقام بدونه."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

@@ -643,6 +643,10 @@ export function calculate(args: {
   fixed?: Record<string, Grid>;
   /** Key Accounts: the uploaded target per KAE, used as the weights instead of sales. */
   uploadedLeaf?: Record<string, Grid> | null;
+  /** The month calculated: with it, the split is by category first with the contribution (method) as the teams do. */
+  period?: Month;
+  /** Contribution: (PAGO + average sales) ÷ 2 (default), or the average sales only. */
+  method?: 'mix' | 'avg';
 }): { depts: DeptCalc[]; problems: string[]; routeAvg: Map<string, Grid> } {
   const { org, dept, sales, avgMonths, routeTargets, fixed, uploadedLeaf } = args;
   const cats = catMap(org);
@@ -661,12 +665,24 @@ export function calculate(args: {
     const root = deptTree(org, Number(d));
     const name = org.depts.find((x) => String(x.id) === d)?.name ?? d;
     if (!root) { problems.push(`${name}: no routes under the Head; it keeps its current target.`); continue; }
-    const result = cascade({
+    const inp = {
       root, packs: Object.keys(target), target,
-      packAvg: uploadedLeaf ? (id, p) => uploadedLeaf[id.slice(2)]?.[p] ?? 0 : (id, p) => routeAvg.get(id.slice(2))?.[p] ?? 0,
-      fixed: fixed ? (id, p) => fixed[id]?.[p] : undefined,
-      categoryAvg: (id, p) => routeCatAvg.get(id.slice(2))?.[cats.get(p) ?? 'LRB-Others'] ?? 0,
-      routeTarget: (id, p) => routeTargets[id.slice(2)]?.[p] ?? 0,
+      packAvg: uploadedLeaf ? (id: string, p: string) => uploadedLeaf[id.slice(2)]?.[p] ?? 0 : (id: string, p: string) => routeAvg.get(id.slice(2))?.[p] ?? 0,
+      fixed: fixed ? (id: string, p: string) => fixed[id]?.[p] : undefined,
+      categoryAvg: (id: string, p: string) => routeCatAvg.get(id.slice(2))?.[cats.get(p) ?? 'LRB-Others'] ?? 0,
+      routeTarget: (id: string, p: string) => routeTargets[id.slice(2)]?.[p] ?? 0,
+    };
+    // As the Heads and Managers split: by category first (contribution of the category), then by pack, a
+    // route getting no target in a pack it never sold when the packs can balance without it.
+    const result = uploadedLeaf || !args.period ? cascade(inp) : cascadeCatFirst({
+      ...inp,
+      catOf: (p) => cats.get(p) ?? 'LRB-Others',
+      weight: (id, p) => {
+        const r = id.slice(2);
+        const avg = routeAvg.get(r)?.[p] ?? 0;
+        return args.method === 'avg' ? Math.max(0, avg) : Math.max(0, (avg + Math.max(0, sales[pagoOf(args.period!)]?.[r]?.[p] ?? 0)) / 2);
+      },
+      allPacks: [...new Set([...Object.keys(target), ...[...routeAvg.values()].flatMap((g) => Object.keys(g)), ...Object.values(sales[pagoOf(args.period)] ?? {}).flatMap((g) => Object.keys(g))])],
     });
     const out: Record<string, Grid> = {};
     for (const [id, g] of Object.entries(result.routes)) {
@@ -679,6 +695,86 @@ export function calculate(args: {
     depts.push({ deptId: Number(d), result, routes: out });
   }
   return { depts, problems, routeAvg };
+}
+
+/**
+ * The Admin's calculation, the way the Heads and Managers split ("Split by Sales Contribution %"): at each
+ * level, each category's cases between the children by their contribution in the category (all its packs
+ * with sales), then each pack balanced inside those totals, seeded by the children's contribution in the
+ * pack (fallbacks: category sales, route target, equal). A child with no contribution in a pack gets none of
+ * it when the packs can balance without it. Packs with an Admin edit at a level are split pack by pack.
+ */
+export function cascadeCatFirst(inp: Parameters<typeof cascade>[0] & { catOf: (p: string) => string; weight: (routeId: string, p: string) => number; allPacks: string[] }): CascadeResult {
+  const result: CascadeResult = {
+    routes: {}, nodes: {},
+    basisCount: { pack_sales: 0, category_sales: 0, route_target: 0, equal: 0 },
+    fallbackPacks: { category_sales: [], route_target: [], equal: [] },
+    issues: [],
+  };
+  const routesOf = new Map<string, string[]>();
+  const collect = (n: CascadeNode): string[] => {
+    const rs = n.children.length ? n.children.flatMap(collect) : [n.id];
+    routesOf.set(n.id, rs);
+    return rs;
+  };
+  collect(inp.root);
+  const fb = new Map<string, Set<string>>();
+  const note = (b: Exclude<keyof CascadeResult['basisCount'], 'pack_sales'>, p: string) => { if (!fb.has(b)) fb.set(b, new Set()); fb.get(b)!.add(p); };
+  const sumW = (rs: string[], f: (r: string, p: string) => number, p: string) => rs.reduce((a, r) => a + Math.max(0, f(r, p) || 0), 0);
+  const walk = (n: CascadeNode, amounts: Grid): void => {
+    if (!n.children.length) { result.routes[n.id] = { ...amounts }; return; }
+    result.nodes[n.id] = { ...amounts };
+    const kids = n.children;
+    const kr = kids.map((c) => routesOf.get(c.id)!);
+    const out: Grid[] = kids.map(() => ({}));
+    /** One pack between the children, with the cascade's fallbacks (and the Admin's edits). */
+    const perPack = (p: string, amount: number): number[] => {
+      let w = kr.map((rs) => sumW(rs, inp.weight, p));
+      let basis: keyof CascadeResult['basisCount'] = 'pack_sales';
+      if (!w.some((x) => x > 0)) { basis = 'category_sales'; w = kr.map((rs) => sumW(rs, inp.categoryAvg, p)); }
+      if (!w.some((x) => x > 0)) { basis = 'route_target'; w = kr.map((rs) => sumW(rs, inp.routeTarget, p)); }
+      if (!w.some((x) => x > 0)) { basis = 'equal'; w = kr.map((rs) => rs.length); }
+      if (amount > 0) { result.basisCount[basis] += 1; if (basis !== 'pack_sales') note(basis, p); }
+      const fx = inp.fixed ? kids.map((c) => { const v = inp.fixed!(c.id, p); return v !== undefined && Number.isInteger(v) && v >= 0 ? v : undefined; }) : [];
+      if (fx.some((v) => v !== undefined)) {
+        let rest = amount - fx.reduce<number>((a, v) => a + (v ?? 0), 0);
+        if (rest < 0) { result.issues.push({ node: n.id, pack: p, kind: 'over', cases: -rest }); rest = 0; }
+        const free = kids.map((_c, i) => i).filter((i) => fx[i] === undefined);
+        if (!free.length && rest > 0) result.issues.push({ node: n.id, pack: p, kind: 'short', cases: rest });
+        const any = free.some((i) => w[i]! > 0);
+        const sp = free.length ? largestRemainder(free.map((i) => ({ key: String(i), value: any ? w[i]! : kr[i]!.length })), rest) : {};
+        return kids.map((_c, i) => fx[i] ?? sp[String(i)] ?? 0);
+      }
+      const sp = largestRemainder(kids.map((_c, i) => ({ key: String(i), value: w[i]! })), amount);
+      return kids.map((_c, i) => sp[String(i)] ?? 0);
+    };
+    const edited = (p: string) => !!inp.fixed && kids.some((c) => inp.fixed!(c.id, p) !== undefined);
+    const packs = Object.keys(amounts);
+    for (const c of [...new Set(packs.map(inp.catOf))]) {
+      const list = packs.filter((p) => inp.catOf(p) === c && !edited(p) && (amounts[p] ?? 0) > 0);
+      for (const p of packs.filter((q) => inp.catOf(q) === c && !list.includes(q))) perPack(p, amounts[p] ?? 0).forEach((v, i) => { out[i]![p] = v; });
+      if (!list.length) continue;
+      const seed = list.map((p) => perPack(p, amounts[p] ?? 0));
+      if (kids.length > 1) {
+        const all = inp.allPacks.filter((p) => inp.catOf(p) === c);
+        const cw = kr.map((rs) => all.reduce((a, p) => a + sumW(rs, inp.weight, p), 0));
+        const catTotal = list.reduce((a, p) => a + (amounts[p] ?? 0), 0);
+        if (cw.some((x) => x > 0)) {
+          const per = largestRemainder(kids.map((_k, i) => ({ key: String(i), value: cw[i]! })), catTotal);
+          const dm: Record<string, Record<string, Grid>> = Object.fromEntries(kids.map((_k, i) => [String(i), { x: Object.fromEntries(list.map((p, j) => [p, seed[j]![i]!])) }]));
+          const cols: [string, string][] = kids.map((_k, i) => [String(i), 'x']);
+          if (balancePacks(dm, list, cols, Object.fromEntries(list.map((p) => [p, amounts[p] ?? 0])), kids.map((_k, i) => per[String(i)] ?? 0))) {
+            list.forEach((p, j) => kids.forEach((_k, i) => { seed[j]![i] = dm[String(i)]!.x![p] ?? 0; }));
+          }
+        }
+      }
+      list.forEach((p, j) => kids.forEach((_k, i) => { out[i]![p] = seed[j]![i]!; }));
+    }
+    kids.forEach((k, i) => walk(k, out[i]!));
+  };
+  walk(inp.root, Object.fromEntries(inp.packs.map((p) => [p, inp.target[p] ?? 0])));
+  for (const [b, set] of fb) result.fallbackPacks[b as keyof CascadeResult['fallbackPacks']].push(...set);
+  return result;
 }
 
 /** Reconciliation lines per department and category (section 6). */
