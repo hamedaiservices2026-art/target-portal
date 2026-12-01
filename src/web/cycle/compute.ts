@@ -323,7 +323,38 @@ export function defaultDeptSplit(args: {
       for (const [c, n] of Object.entries(alloc)) (dm[d]![c] ??= {})[pack] = n;
     }
   }
+  onlySoldChannels(dm, args, pagoHist);
   return { dm, basis };
+}
+
+/**
+ * A Head's cases of a pack stay with the channels that sold the pack (the months picked or PAGO) or had a
+ * PAGO target for it: a channel with neither gets 0 and its cases go to the Head's other channels (by their
+ * cases, else by their sales and PAGO target of the pack). Nothing changes when no channel of the Head qualifies.
+ */
+function onlySoldChannels(dm: Record<string, Record<string, Grid>>, args: { period: Month; org: Org; sales: RouteMonthData; avgMonths: Month[]; chanSales?: Record<string, Grid> }, pagoHist: Record<string, Grid>): void {
+  const byChan = groupSales(args.sales, salesChannelKey(args.org));
+  const months = [...new Set([...args.avgMonths, pagoOf(args.period)])];
+  const sold = (d: string, c: string, p: string) => {
+    const k = `${d}\u0000${c}`;
+    return months.reduce((s, m) => s + Math.max(0, byChan[m]?.[k]?.[p] ?? 0), 0) + Math.max(0, args.chanSales?.[k]?.[p] ?? 0) + Math.max(0, pagoHist[c]?.[p] ?? 0);
+  };
+  for (const [d, chans] of Object.entries(dm)) {
+    const names = Object.keys(chans);
+    if (names.length < 2) continue;
+    const packs = new Set(names.flatMap((c) => Object.keys(chans[c] ?? {})));
+    for (const p of packs) {
+      const ok = names.filter((c) => sold(d, c, p) > 0);
+      if (!ok.length || ok.length === names.length) continue;
+      const moved = names.filter((c) => !ok.includes(c)).reduce((s, c) => s + Math.max(0, chans[c]?.[p] ?? 0), 0);
+      if (moved <= 0) continue;
+      const total = names.reduce((s, c) => s + Math.max(0, chans[c]?.[p] ?? 0), 0);
+      const cur = Object.fromEntries(ok.map((c) => [c, Math.max(0, chans[c]?.[p] ?? 0)]));
+      const w = ok.some((c) => (cur[c] ?? 0) > 0) ? cur : Object.fromEntries(ok.map((c) => [c, sold(d, c, p)]));
+      const per = splitByWeights(total, ok, w);
+      for (const c of names) if (chans[c]?.[p] !== undefined || ok.includes(c)) (chans[c] ??= {})[p] = ok.includes(c) ? per[c] ?? 0 : 0;
+    }
+  }
 }
 
 /** The months of the list that have previous department & channel targets uploaded. */
@@ -358,18 +389,28 @@ export function balancePacks(dm: Record<string, Record<string, Grid>>, packs: st
   const T = rowT.reduce((a, b) => a + b, 0);
   if (T !== colT.reduce((a, b) => a + b, 0) || !cols.length) return false;
   if (!want && packs.every((p, i) => cols.reduce((s, [d, c]) => s + Math.round(dm[d]?.[c]?.[p] ?? 0), 0) === rowT[i])) return true;
-  // The current cases, with a small share everywhere both a pack and a column have cases (so a fit always exists).
-  const m = packs.map((p, i) => cols.map(([d, c], j) => Math.max(0, dm[d]?.[c]?.[p] ?? 0) + (T ? (1e-3 * rowT[i]! * colT[j]!) / T : 0)));
-  for (let it = 0; it < 500; it++) {
+  // The current cases: a cell with no cases stays at 0 (a Head or channel gets no target in a pack it has
+  // none of) when the packs and columns can still be balanced that way; else a small share everywhere both
+  // a pack and a column have cases (so a fit always exists).
+  const fit = (eps: boolean): [number[][], number] => {
+    const m = packs.map((p, i) => cols.map(([d, c], j) => Math.max(0, dm[d]?.[c]?.[p] ?? 0) + (eps && T ? (1e-3 * rowT[i]! * colT[j]!) / T : 0)));
     let off = 0;
-    m.forEach((r, i) => { const s = r.reduce((a, b) => a + b, 0); if (s > 0) for (let j = 0; j < r.length; j++) r[j]! *= rowT[i]! / s; else r.fill(0); });
-    for (let j = 0; j < cols.length; j++) {
-      const s = m.reduce((a, r) => a + r[j]!, 0);
-      off += Math.abs(s - colT[j]!);
-      if (s > 0) for (const r of m) r[j]! *= colT[j]! / s;
+    for (let it = 0; it < 2000; it++) {
+      off = 0;
+      m.forEach((r, i) => { const s = r.reduce((a, b) => a + b, 0); if (s > 0) for (let j = 0; j < r.length; j++) r[j]! *= rowT[i]! / s; else r.fill(0); });
+      for (let j = 0; j < cols.length; j++) {
+        const s = m.reduce((a, r) => a + r[j]!, 0);
+        off += Math.abs(s - colT[j]!);
+        if (s > 0) for (const r of m) r[j]! *= colT[j]! / s;
+      }
+      if (off < 1e-6) break;
     }
-    if (off < 1e-6) break;
-  }
+    // Rows too (the column step was last).
+    rowT.forEach((t, i) => { off += Math.abs(m[i]!.reduce((a, b) => a + b, 0) - t); });
+    return [m, off];
+  };
+  let [m, off] = fit(false);
+  if (off > 0.5) [m] = fit(true);
   // Whole cases: each pack to its target, then units moved inside a pack from a column over its total to one under.
   const out = m.map((r, i) => { const x = largestRemainder(r.map((v, j) => ({ key: String(j), value: Math.max(0, v) })), rowT[i]!); return r.map((_v, j) => x[String(j)] ?? 0); });
   const gap = () => cols.map((_c, j) => out.reduce((a, r) => a + r[j]!, 0) - colT[j]!);

@@ -236,6 +236,15 @@ describe('balancePacks', () => {
     expect(balancePacks(dm, ['A'], cols, { A: 700 })).toBe(false);
     expect(dm['1'].TT.A).toBe(500);
   });
+  it('a column with no cases in a pack stays at 0 in it when the packs can balance without it', () => {
+    // MT Bulk (MT SSV here) never had pack B: it keeps 0 in B, its total all in A.
+    const dm = { '1': { TT: { A: 300, B: 300 } }, '2': { MT: { A: 200, B: 100 }, 'MT SSV': { A: 100, B: 0 } } };
+    expect(balancePacks(dm, ['A', 'B'], cols, { A: 650, B: 350 }, [600, 300, 100])).toBe(true);
+    expect(dm['2']['MT SSV'].B).toBe(0);
+    expect(dm['2']['MT SSV'].A).toBe(100);
+    expect(dm['1'].TT.A + dm['2'].MT.A + dm['2']['MT SSV'].A).toBe(650);
+    expect(dm['1'].TT.B + dm['2'].MT.B + dm['2']['MT SSV'].B).toBe(350);
+  });
   it('a pack with no cases yet takes a share where the columns need it', () => {
     const dm: Record<string, Record<string, Record<string, number>>> = { '1': { TT: { A: 400, B: 0 } }, '2': { MT: { A: 100 }, 'MT SSV': { A: 0 } } };
     expect(balancePacks(dm, ['A', 'B'], cols, { A: 300, B: 200 })).toBe(true);
@@ -370,6 +379,27 @@ describe('categoryFirstSplit', () => {
     expect([dept('1'), dept('2')]).toEqual([750, 250]);
     const pack = (p: string) => Object.values(r.dm).reduce((a, ch) => a + Object.values(ch).reduce((b, g) => b + (g[p] ?? 0), 0), 0);
     expect([pack('CSD_CANS150'), pack('CSD_PET1000')]).toEqual([600, 400]);
+  });
+
+  it('a channel gets no target in a pack it never sold and had no PAGO target for', async () => {
+    const { categoryFirstSplit, defaultDeptSplit: dds } = await import('../../src/web/cycle/compute');
+    const o: Org = { ...org, packs: [...org.packs, { code: 'CSD_PET1000', grp: 'CSD', active: true, sort: 3 }] };
+    // MT sells both packs, MT SSV only the cans; MT SSV had a PAGO target in CSD (cans only).
+    const s = {
+      '2026-07': { R1: { CSD_CANS150: 30, CSD_PET1000: 30 }, M1: { CSD_CANS150: 20, CSD_PET1000: 20 }, M2: { CSD_CANS150: 20 } },
+      '2026-08': { R1: { CSD_CANS150: 30, CSD_PET1000: 30 }, M1: { CSD_CANS150: 20, CSD_PET1000: 20 }, M2: { CSD_CANS150: 20 } },
+      '2026-09': { R1: { CSD_CANS150: 30, CSD_PET1000: 30 }, M1: { CSD_CANS150: 20, CSD_PET1000: 20 }, M2: { CSD_CANS150: 20 } },
+    };
+    const deptChannel = { '2026-09': { MT: { CSD_CANS150: 20 }, 'MT SSV': { CSD_CANS150: 20 } } };
+    const nt = { CSD_CANS150: 700, CSD_PET1000: 500 };
+    const months = ['2026-07', '2026-08', '2026-09'];
+    const r = dds({ period: '2026-10', nt, org: o, sales: s, avgMonths: months, deptChannel });
+    expect(r.dm['2']?.['MT SSV']?.CSD_PET1000 ?? 0).toBe(0);
+    expect(categoryFirstSplit({ dm: r.dm, nt, org: o, sales: s, period: '2026-10', avgMonths: months })).toBe(true);
+    expect(r.dm['2']?.['MT SSV']?.CSD_PET1000 ?? 0).toBe(0);
+    expect(r.dm['2']?.['MT SSV']?.CSD_CANS150 ?? 0).toBeGreaterThan(0);
+    const pack = (p: string) => Object.values(r.dm).reduce((a, ch) => a + Object.values(ch).reduce((b, g) => b + (g[p] ?? 0), 0), 0);
+    expect([pack('CSD_CANS150'), pack('CSD_PET1000')]).toEqual([700, 500]);
   });
 
   it('average sales only: PAGO is left out of the contribution', async () => {
