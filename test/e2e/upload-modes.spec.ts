@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import writeXlsxFile from 'write-excel-file/node';
 
 // Uploaded files: a monthly sales file can add only the new months, or update the months it holds.
@@ -8,12 +8,22 @@ async function file(rows: (string | number)[][]) {
   return { name: 'sales.xlsx', mimeType: XLSX, buffer: await writeXlsxFile(data as never).toBuffer() };
 }
 
+/** The texts below are English: the account's language is put back to English (another spec may have left it Arabic). */
+async function english(page: Page) {
+  const me = await (await page.request.get('/api/me')).json() as { user: { lang: string } };
+  if (me.user.lang === 'en') return;
+  expect((await page.request.patch('/api/me', { data: { lang: 'en' } })).ok()).toBe(true);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+}
+
 test('sales upload: add new months only, then update existing months', async ({ page }) => {
   await page.goto('/admin/cycle/ops/2033-01?tab=files');
   await page.getByLabel('Username').fill('admin');
   await page.getByLabel('Password').fill('admin-pass-123');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByTestId('admin-cycle')).toBeVisible();
+  await english(page);
   const api = async (method: 'post' | 'get', path: string, data?: unknown) => {
     const res = await page.request[method](`/api${path}`, data === undefined ? undefined : { data });
     expect(res.ok(), await res.text()).toBe(true);
@@ -49,6 +59,7 @@ test('upload the target by pack in Uploaded files, then use it as the New Target
   await page.getByLabel('Password').fill('admin-pass-123');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByTestId('admin-cycle')).toBeVisible();
+  await english(page);
   const step = page.getByTestId('step-3');
   await expect(step).toContainText('Upload target');
   await step.getByTestId('target-up-pack').check();
