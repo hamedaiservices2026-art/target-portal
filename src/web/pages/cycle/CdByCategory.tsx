@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 // The CD's "Distribute by category" (as on the Head of Department screen):
 // categories open to their sub categories, one column per Head with Avg
 // sales, PAGO and YAGO. Typing a Head's (or a channel's) total for a row
@@ -28,9 +29,9 @@ function spread(cur: Record<string, Grid>, chans: string[], p: string, v: number
   return Object.fromEntries(chans.map((c) => [c, r[c] ?? 0]));
 }
 
-export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPacks = [], chanBench, editable, setWork, saved, uploaded, salesSplit, onSaveSplit, saving }: {
+export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPacks = [], chanBench, editable, setWork, saved, uploaded, salesSplit, onSaveSplit, saving, splitBar }: {
   /** Save and split by pack: the packs split by sales contribution within the category totals, then saved. */
-  onSaveSplit?: () => void; saving?: boolean;
+  onSaveSplit?: () => void; saving?: boolean; splitBar?: ComponentChildren;
   /** The split of some packs by the average sales of the months picked: how the packs of a row are spread. */
   salesSplit?: (nt: Grid) => CdWork['dm'];
   /** The target as last saved (what Reset goes back to). */
@@ -289,8 +290,8 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
       <div class="cy-section-head">
         <h2><span class="n">1</span> {tc('distByCategory')}</h2>
         <span class="muted small">{tc('cdByCategoryHelp')}</span>
-        {editable && onSaveSplit && <button type="button" class="btn primary" data-testid="cd-save-split" disabled={saving} title={tc('cdSaveSplitHelp')} onClick={onSaveSplit}>{tc('catSaveSplit')}</button>}
       </div>
+      {splitBar}
       {work.catT && heads.some((h) => CATEGORIES.some((c) => { const l2 = inCat(c); return l2.length > 0 && shownHead(h, c, l2) !== l2.reduce((s, p) => s + val(p, h), 0); })) && (
         <p class="banner warn small" data-testid="cd-cat-gaps">{tc('cdCatGapsBanner')}</p>
       )}
@@ -341,6 +342,11 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
         })}
         {packs.length > 0 && row('all', <b>{tc('total')}</b>, packs, 'sub l1 cd-cat-total', true)}</tbody>
       </table></TableWrap>
+      {editable && onSaveSplit && (
+        <div class="toolbar" style={{ marginTop: '8px' }}>
+          <button type="button" class="btn primary" data-testid="cd-save-split" disabled={saving} title={tc('cdSaveSplitHelp')} onClick={onSaveSplit}>{tc('catSaveSplit')}</button>
+        </div>
+      )}
     </section>
   );
 }
