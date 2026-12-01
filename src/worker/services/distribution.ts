@@ -62,6 +62,8 @@ export type BranchNode = { nodeId: number; parentId: number | null; name: string
 
 export type TaskDto = {
   monthId: number; period: string; nodeId: number; nodeName: string; deptCode: string; status: NodeStatus; deadline: string | null;
+  /** Assign Target: the manager this task is done for (null: the user's own). */
+  forName?: string | null;
 };
 
 export type SubmitResult = { version: number; status: 'submitted'; deptComplete: boolean };
@@ -227,11 +229,16 @@ const sameGrid = (a: Grid, b: Grid, codes: string[]): boolean => codes.every((c)
 const parseGrids = (json: string | null): Record<ChildKey, Grid> | null =>
   json === null ? null : (JSON.parse(json) as Record<ChildKey, Grid>);
 
+/** The user manages the node, or acts for its manager (Assign Target). */
+export function actsAs(user: Pick<SessionUser, 'id' | 'actFor'>, managerId: number | null | undefined): boolean {
+  return managerId != null && (managerId === user.id || (user.actFor ?? []).includes(managerId));
+}
+
 export function canView(d: Dept, user: SessionUser, nodeId: number): boolean {
   if (user.role === 'admin') return true;
-  if (d.nodes.get(nodeId)?.manager_user_id === user.id) return true;
+  if (actsAs(user, d.nodes.get(nodeId)?.manager_user_id)) return true;
   const list = [...d.nodes.values()].map((n) => ({ id: n.node_id, parent_id: n.parent_id }));
-  return ancestors(list, nodeId).some((a) => d.nodes.get(a)?.manager_user_id === user.id);
+  return ancestors(list, nodeId).some((a) => actsAs(user, d.nodes.get(a)?.manager_user_id));
 }
 
 // ---------- guarded write statements ----------
@@ -402,7 +409,7 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
     cats: parseCats(node.cats_json ?? null),
     split: parseSplit(node.split_json ?? null, children.map((c) => c.key), d.codes),
     version: node.version,
-    editable: node.manager_user_id === user.id && node.status === 'in_progress',
+    editable: actsAs(user, node.manager_user_id) && node.status === 'in_progress',
   };
 }
 
@@ -418,13 +425,17 @@ export async function getBranch(db: D1Database, user: SessionUser, monthId: numb
 
 /** Month nodes the user manages, all months, newest month first (idx_month_nodes_manager). */
 export async function myTasks(db: D1Database, userId: number): Promise<TaskDto[]> {
-  return all<TaskDto>(
+  // The user's own nodes, and the nodes of the people who assigned their target distribution to them.
+  const rows = await all<TaskDto>(
     db,
     `SELECT mn.month_id AS monthId, m.period, mn.node_id AS nodeId, mn.name AS nodeName, d.code AS deptCode,
-            mn.status, m.deadline
+            mn.status, m.deadline, CASE WHEN mn.manager_user_id = ? THEN NULL ELSE u.name END AS forName
      FROM month_nodes mn JOIN months m ON m.id = mn.month_id JOIN departments d ON d.id = mn.dept_id
+     LEFT JOIN users u ON u.id = mn.manager_user_id
      WHERE mn.manager_user_id = ?
-     ORDER BY m.period DESC, d.code, mn.name, mn.node_id`, userId);
+        OR mn.manager_user_id IN (SELECT g.from_user_id FROM delegations g JOIN users f ON f.id = g.from_user_id AND f.active = 1 WHERE g.to_user_id = ?)
+     ORDER BY m.period DESC, d.code, mn.name, mn.node_id`, userId, userId, userId);
+  return rows.map(({ forName, ...r }) => (forName ? { ...r, forName } : r));
 }
 
 // ---------- open a turn ----------
@@ -524,10 +535,10 @@ function cleanCats(raw: unknown, keys: string[]): CatTargets | null {
 }
 
 /** Saves the manager's draft. Not rule-checked (the screen shows the rules); version-checked. */
-export async function saveDraft(db: D1Database, actorId: number, monthId: number, nodeId: number, body: Obj): Promise<{ version: number }> {
+export async function saveDraft(db: D1Database, actorId: number, monthId: number, nodeId: number, body: Obj, actFor: number[] = []): Promise<{ version: number }> {
   const expected = version(body.version);
   const { d, node } = await loadDept(db, monthId, nodeId, 'direct');
-  if (node.manager_user_id !== actorId) throw forbidden();
+  if (!actsAs({ id: actorId, actFor }, node.manager_user_id)) throw forbidden();
   if (node.status !== 'in_progress') throw conflict('not_in_progress');
   const values = parseValues(body.values, childKeys(d, nodeId), d.codes);
   const cats = body.cats === undefined ? undefined : cleanCats(body.cats, childKeys(d, nodeId));
@@ -566,7 +577,7 @@ export async function saveDraft(db: D1Database, actorId: number, monthId: number
  */
 export async function submitNode(
   db: D1Database, env: Env, monthId: number, nodeId: number, actorId: number, source: 'draft' | 'baseline',
-  opts: { expectedVersion?: number; asManager?: boolean } = {},
+  opts: { expectedVersion?: number; asManager?: boolean; actFor?: number[] } = {},
 ): Promise<SubmitResult> {
   return (await submitWith(db, env, monthId, nodeId, actorId, source, opts)).result;
 }
@@ -579,10 +590,10 @@ export async function submitNode(
  */
 export async function submitWith(
   db: D1Database, env: Env, monthId: number, nodeId: number, actorId: number, source: 'draft' | 'baseline' | 'auto',
-  opts: { expectedVersion?: number; asManager?: boolean; audit?: (used: 'draft' | 'baseline') => { action: string; detail: unknown } } = {},
+  opts: { expectedVersion?: number; asManager?: boolean; actFor?: number[]; audit?: (used: 'draft' | 'baseline') => { action: string; detail: unknown } } = {},
 ): Promise<{ result: SubmitResult; used: 'draft' | 'baseline' }> {
   const { d, node } = await loadDept(db, monthId, nodeId, 'subtree');
-  if (opts.asManager && node.manager_user_id !== actorId) throw forbidden();
+  if (opts.asManager && !actsAs({ id: actorId, actFor: opts.actFor }, node.manager_user_id)) throw forbidden();
   if (node.status !== 'in_progress') throw conflict('not_in_progress');
   if (node.parent_id !== null && d.nodes.get(node.parent_id)?.status !== 'submitted') throw conflict('parent_not_submitted');
   if (opts.expectedVersion !== undefined && opts.expectedVersion !== node.version) throw stale();

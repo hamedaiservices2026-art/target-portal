@@ -12,7 +12,13 @@ export type Workspace = 'ops' | 'ka';
  * `cd`: the workspaces where the user is Commercial Director (user_roles).
  * `mustChangePw`: first login, the password must be changed before anything else.
  */
-export type SessionUser = { id: number; role: Role; lang: Lang; name: string; cd: Workspace[]; mustChangePw: boolean };
+export type SessionUser = {
+  id: number; role: Role; lang: Lang; name: string; cd: Workspace[]; mustChangePw: boolean;
+  /** The users who assigned their target distribution to this user (Assign Target): they act for them. */
+  actFor?: number[];
+  /** Manages a Head or Manager node: may assign their target distribution (Assign Target). */
+  lead?: boolean;
+};
 
 /** Shared by every route module: `new Hono<AppEnv>()`. */
 export type AppEnv = { Bindings: Env; Variables: { user: SessionUser } };
@@ -129,10 +135,13 @@ export const requireUser = createMiddleware<AppEnv>(async (c, next) => {
   const sid = getCookie(c, SESSION_COOKIE);
   if (!sid) return c.json({ error: 'unauthenticated' }, 401);
   const token = await sha256Hex(sid);
-  const row = await one<{ id: number; role: Role; lang: Lang; name: string; active: number; expires_at: string; cd: string | null; must_change_pw: number }>(
+  const row = await one<{ id: number; role: Role; lang: Lang; name: string; active: number; expires_at: string; cd: string | null; must_change_pw: number; act_for: string | null; lead: number }>(
     c.env.DB,
     `SELECT u.id, u.role, u.lang, u.name, u.active, s.expires_at, u.must_change_pw,
-            (SELECT group_concat(r.workspace) FROM user_roles r WHERE r.user_id = u.id AND r.role = 'cd') AS cd
+            (SELECT group_concat(r.workspace) FROM user_roles r WHERE r.user_id = u.id AND r.role = 'cd') AS cd,
+            (SELECT group_concat(g.from_user_id) FROM delegations g JOIN users f ON f.id = g.from_user_id AND f.active = 1 WHERE g.to_user_id = u.id) AS act_for,
+            EXISTS (SELECT 1 FROM nodes n WHERE n.manager_user_id = u.id
+                      AND (n.parent_id IS NULL OR (SELECT p.parent_id FROM nodes p WHERE p.id = n.parent_id) IS NULL)) AS lead
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = ?`,
     token,
@@ -148,7 +157,8 @@ export const requireUser = createMiddleware<AppEnv>(async (c, next) => {
   }
   if (!row.active) return c.json({ error: 'unauthenticated' }, 401);
   const cd = (row.cd ?? '').split(',').filter((w): w is Workspace => w === 'ops' || w === 'ka');
-  c.set('user', { id: row.id, role: row.role, lang: row.lang, name: row.name, cd, mustChangePw: row.must_change_pw === 1 });
+  const actFor = (row.act_for ?? '').split(',').filter(Boolean).map(Number);
+  c.set('user', { id: row.id, role: row.role, lang: row.lang, name: row.name, cd, mustChangePw: row.must_change_pw === 1, actFor, lead: row.lead === 1 });
   // First login: only reading the session, changing the password and signing out are allowed.
   if (row.must_change_pw === 1 && !/^\/api\/(me|auth\/logout)(\/|$)/.test(new URL(c.req.url).pathname)) {
     return c.json({ error: 'password_change_required' }, 403);

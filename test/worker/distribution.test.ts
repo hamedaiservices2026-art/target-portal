@@ -833,3 +833,58 @@ describe('salesman IDs before a supervisor submits', () => {
     expect((await submit(supAS, month, supA, ws.version)).status).toBe(200);
   });
 });
+
+describe('Assign Target (delegation)', () => {
+  const getDel = (cookie: string) => api('GET', '/my/delegation', cookie);
+  const putDel = (cookie: string, userIds: number[]) => api('PUT', '/my/delegation', cookie, { userIds });
+
+  it('a Head sees the team, assigns a supervisor, who then sees, saves and submits the head\'s node; taking it back removes access', async () => {
+    const d0 = await json(await getDel(headS));
+    expect(d0.canAssign).toBe(true);
+    expect(d0.team.map((m: Json) => m.username).sort()).toEqual(['area', 'supa', 'supb']);
+    expect(d0.assigned).toEqual([]);
+
+    // Before: Sup A cannot touch the head's node.
+    const ws0 = await json(await getWs(headS, month, head));
+    expect((await submit(supAS, month, head, ws0.version)).status).toBe(403);
+
+    const put = await putDel(headS, [supAU]);
+    expect(put.status).toBe(200);
+    expect((await json(put)).assigned.map((a: Json) => a.id)).toEqual([supAU]);
+    const notes = await all<{ user_id: number }>(env.DB, `SELECT user_id FROM notifications WHERE kind = 'delegated'`);
+    expect(notes.map((n) => n.user_id)).toEqual([supAU]);
+
+    // Sup A acts for the head: it is on their Home page with the head's name.
+    const tasks = await json(await api('GET', '/my/tasks', supAS));
+    const t = (tasks as unknown as Json[]).find((x) => x.nodeId === head)!;
+    expect(t.forName).toBe('Name head');
+    expect((await json(await getDel(supAS))).actingFor.map((a: Json) => a.id)).toEqual([headU]);
+    const ws = await json(await getWs(supAS, month, head));
+    expect(ws.editable).toBe(true);
+    const d = await putDraft(supAS, month, head, valuesOf(ws), ws.version);
+    expect(d.status).toBe(200);
+    // The head still can open it too.
+    expect((await json(await getWs(headS, month, head))).editable).toBe(true);
+    const s = await submit(supAS, month, head, (await json(d)).version);
+    expect(s.status).toBe(200);
+    expect((await nodeRow(month, head)).status).toBe('submitted');
+
+    // Take it back: Sup A loses access to the head's nodes.
+    expect((await putDel(headS, [])).status).toBe(200);
+    const after = await json(await api('GET', '/my/tasks', supAS));
+    expect((after as unknown as Json[]).some((x) => x.nodeId === head)).toBe(false);
+  });
+
+  it('only team members can be assigned, and a supervisor cannot assign', async () => {
+    const other = await addUser('other');
+    expect((await putDel(headS, [other])).status).toBe(400);
+    expect((await putDel(headS, [headU])).status).toBe(400);
+    expect((await json(await getDel(supAS))).canAssign).toBe(false);
+    expect((await putDel(supAS, [supBU])).status).toBe(403);
+    // A manager (depth 1) can assign their supervisors.
+    const a = await json(await getDel(areaS));
+    expect(a.canAssign).toBe(true);
+    expect(a.team.map((m: Json) => m.username).sort()).toEqual(['supa', 'supb']);
+    expect((await putDel(areaS, [supBU])).status).toBe(200);
+  });
+});

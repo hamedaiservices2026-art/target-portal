@@ -64,6 +64,7 @@ export function Home() {
                 <div class="who">
                   <b>{task.nodeName}</b>
                   <span class="muted"><bdi>{task.deptCode}</bdi></span>
+                  {task.forName && <span class="pill" data-testid="task-for">{tc('asgOnBehalf')} {task.forName}</span>}
                 </div>
                 <StatusPill status={task.status} testId="task-status" />
                 <span class="muted">
