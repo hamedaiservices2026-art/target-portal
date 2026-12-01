@@ -1031,6 +1031,7 @@ export const CY = {
   splitBasisAvg: ["Average Sales", "متوسط المبيعات"],
   splitBasisSum: ["Sum Sales", "مجموع المبيعات"],
   splitSumNote: ["Contribution % = total sales of the selected months ÷ the team's total sales of the same months × 100", "نسبة المساهمة = إجمالي مبيعات الأشهر المحددة ÷ إجمالي مبيعات الفريق لنفس الأشهر × 100"],
+  upTargetHasDept: ["This file also has the split by department & channel. \"By pack\" uses only the pack totals (the CD then splits them by sales). To keep the file's split, choose \"By pack & department\" above.", "يحتوي هذا الملف أيضاً على التوزيع حسب القسم والقناة. خيار \"حسب العبوة\" يستخدم إجماليات العبوات فقط (ثم يوزعها CD حسب المبيعات). للاحتفاظ بتوزيع الملف اختر \"حسب العبوة والقسم\" أعلاه."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

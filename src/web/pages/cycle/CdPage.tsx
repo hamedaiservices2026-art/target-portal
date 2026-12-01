@@ -512,7 +512,14 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
   }
   function split(how: How) { setWork(splitWork(how)); }
   /** Save and split by pack: the packs by sales contribution within the category totals, then saved. */
-  function saveSplit() { const next = splitWork('sales'); setWork(next); void onSave?.(next); }
+  function saveSplit() {
+    // An uploaded split (Admin's target by pack & department, or the CD's own upload) with no category total
+    // typed is saved as uploaded: it is not split again by sales.
+    const uploaded = Object.keys(work.nt).length > 0 && Object.keys(work.nt).every((p) => (work.basis?.[p] ?? '').startsWith('uploaded'));
+    const next = uploaded && !work.catT ? work : splitWork('sales');
+    setWork(next);
+    void onSave?.(next);
+  }
   /** Back to the starting split for one pack (by the average sales, or the uploaded split it came from). */
   function resetPack(p: string) {
     // A pack in the saved target: back to its saved target and split.

@@ -332,7 +332,7 @@ export function defaultDeptSplit(args: {
       for (const [c, n] of Object.entries(alloc)) (dm[d]![c] ??= {})[pack] = n;
     }
   }
-  onlySoldChannels(dm, args, pagoHist);
+  onlySoldChannels(dm, args, pagoHist, (p) => (basis[p] ?? '').startsWith('uploaded'));
   return { dm, basis };
 }
 
@@ -341,7 +341,7 @@ export function defaultDeptSplit(args: {
  * PAGO target for it: a channel with neither gets 0 and its cases go to the Head's other channels (by their
  * cases, else by their sales and PAGO target of the pack). Nothing changes when no channel of the Head qualifies.
  */
-function onlySoldChannels(dm: Record<string, Record<string, Grid>>, args: { period: Month; org: Org; sales: RouteMonthData; avgMonths: Month[]; chanSales?: Record<string, Grid> }, pagoHist: Record<string, Grid>): void {
+function onlySoldChannels(dm: Record<string, Record<string, Grid>>, args: { period: Month; org: Org; sales: RouteMonthData; avgMonths: Month[]; chanSales?: Record<string, Grid> }, pagoHist: Record<string, Grid>, keep: (p: string) => boolean): void {
   const byChan = groupSales(args.sales, salesChannelKey(args.org));
   const months = [...new Set([...args.avgMonths, pagoOf(args.period)])];
   const sold = (d: string, c: string, p: string) => {
@@ -353,6 +353,8 @@ function onlySoldChannels(dm: Record<string, Record<string, Grid>>, args: { peri
     if (names.length < 2) continue;
     const packs = new Set(names.flatMap((c) => Object.keys(chans[c] ?? {})));
     for (const p of packs) {
+      // An uploaded split by department & channel is kept as uploaded.
+      if (keep(p)) continue;
       const ok = names.filter((c) => sold(d, c, p) > 0);
       if (!ok.length || ok.length === names.length) continue;
       const moved = names.filter((c) => !ok.includes(c)).reduce((s, c) => s + Math.max(0, chans[c]?.[p] ?? 0), 0);

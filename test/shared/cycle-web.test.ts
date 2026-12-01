@@ -385,6 +385,17 @@ describe('Admin calculate like the teams (category first, contribution)', () => 
   });
 });
 
+describe('uploaded split by department & channel', () => {
+  it('is kept as uploaded, even for a channel with no sales of the pack', () => {
+    const s = { '2026-09': { M1: { CSD_CANS150: 50 } } };
+    const up = { 'TT DMM': { CSD_CANS150: 300 }, MT: { CSD_CANS150: 100 }, 'MT SSV': { CSD_CANS150: 600 } };
+    const r = defaultDeptSplit({ period: '2026-10', nt: { CSD_CANS150: 1000 }, org, sales: s, avgMonths: ['2026-07', '2026-08', '2026-09'], deptChannel: {}, uploadedByChannel: up });
+    expect(r.dm['2']?.['MT SSV']?.CSD_CANS150).toBe(600);
+    expect(r.dm['2']?.MT?.CSD_CANS150).toBe(100);
+    expect(r.dm['1']?.['TT DMM']?.CSD_CANS150).toBe(300);
+  });
+});
+
 describe('Sum Sales', () => {
   // R2 has no sales in July: its average skips the month (40), its sum does not (80).
   const o: Org = { ...org, packs: [...org.packs, { code: 'CSD_PET1000', grp: 'CSD', active: true, sort: 3 }] };

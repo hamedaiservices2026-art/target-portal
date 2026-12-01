@@ -581,6 +581,7 @@ function UploadedTargetStep({ ws, period, org, saved, by, modePicker, onSaved }:
               : tc('upTargetHelp', { file: up.file ?? '', how: up.by === 'dept' ? tc('byPackDept') : tc('byPackOnly'), cats: CATEGORIES.map((c) => `${c} ${fmtNum(sumCat(up.byPack, cats, c))}`).join(' · ') })}</p></div></div>
         <div class="cy-step-body">
           {up && by === 'dept' && canDept && !used && <FileTargetTable org={org} g={up.byChannel!} layout={up.layout ?? []} />}
+          {up && by === 'pack' && canDept && <div class="banner warn small" data-testid="up-target-has-dept">{tc('upTargetHasDept')}</div>}
           <button type="button" class="btn primary" data-testid="up-target-use-btn" disabled={busy || !up || (by === 'dept' && !canDept)} onClick={() => void use()}>{used ? tc('aopDeptUseAgain') : tc('upTargetUse')}</button>
           {err && <div class="alert" role="alert">{err}</div>}
         </div>
