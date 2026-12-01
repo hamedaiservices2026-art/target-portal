@@ -170,9 +170,8 @@ test('a change made elsewhere shows "Changed elsewhere — reload" instead of ov
 
 test('Distribute: by category first, or directly by pack (as on the CD), and each split says what it changed', async ({ page }) => {
   await open(page);
-  await expect(page.getByTestId('dist-cat')).toBeChecked();
-  await expect(page.getByTestId('by-category')).toBeVisible();
-  await page.getByTestId('dist-pack').check();
+  // Directly by pack is the default.
+  await expect(page.getByTestId('dist-pack')).toBeChecked();
   await expect(page.getByTestId('by-category')).toHaveCount(0);
   await expect(page.getByTestId('split-bar-cat')).toHaveCount(0);
   await expect(page.getByTestId('pack-save-split')).toBeVisible();
@@ -224,6 +223,7 @@ test('every table has its own Download Excel: the table by pack as on screen', a
 
 test('a category total typed for each person is split by pack with no Remaining, and Save keeps it', async ({ page }) => {
   await open(page);
+  await page.getByTestId('dist-cat').check();
   const byCat = page.getByTestId('by-category');
   const csd = byCat.getByRole('textbox', { name: /^CSD \d+$/ });
   await expect(csd).toHaveCount(4);
@@ -275,6 +275,7 @@ test('a category total typed for each person is split by pack with no Remaining,
   await expect(page.getByText('Draft saved.')).toBeVisible();
   await page.reload();
   await expect(page.getByTestId('distribution-table')).toBeVisible();
+  await page.getByTestId('dist-cat').check();
   await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
   await expect(csd.nth(1)).toHaveValue((b - 100).toLocaleString('en-US'));
   expect(await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(before);

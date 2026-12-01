@@ -386,7 +386,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
   // vs PAGO / vs YAGO: the difference in % (default), or the PAGO / YAGO sales themselves.
   const [asPct, setAsPct] = useState(true);
   const [hideZero, setHideZero] = useState(true);
-  const [byCat, setByCat] = useState(true);
+  const [byCat, setByCat] = useState(() => !!work.catT);
   const [upChecks, setUpChecks] = useState<Check[] | null>(null);
   const [sh, setSh] = useState<{ p: string; from: string; to: string; n: string }>({ p: '', from: '', to: '', n: '' });
   // A target sent already split by department: the CD may still choose to distribute it by sales.

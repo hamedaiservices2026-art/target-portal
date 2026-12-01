@@ -112,6 +112,7 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   // The CD changes a cell: only the cell changes, the pack's New Target stays and the Remaining shows the gap
   // (no submit until it is 0); the CSD target typed in the category table closes it.
   const cell = cd.getByLabel('CSD_CANS150 Presell – TT');
+  await cd.getByTestId('cd-dist-cat').check();
   const csdTarget = cd.getByTestId('cd-by-category').getByLabel('CSD Target', { exact: true });
   const raise = async (n: string) => {
     await cell.fill(n);
