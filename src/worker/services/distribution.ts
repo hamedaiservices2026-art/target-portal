@@ -403,9 +403,30 @@ export async function childTotals(db: D1Database, monthId: number, nodeId: numbe
   return childGrids(d, nodeId, subtreeTotals(d, nodeId));
 }
 
+/**
+ * Key Account: the KAE name of each leaf (a KAE ID), by leaf id: the name typed for the leaf in the
+ * hierarchy, else the KAE node it is under.
+ */
+export async function kaeNames(db: D1Database, d: Tree, leafIds: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  if (!leafIds.length) return out;
+  const rows = await all<{ id: number; label: string; route_code: string }>(db,
+    `SELECT id, label, route_code FROM leaves WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(leafIds));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const nodeOf = new Map(d.leaves.map((l) => [l.leaf_id, l.node_id]));
+  for (const id of leafIds) {
+    const r = byId.get(id);
+    const name = r && r.label.trim() && r.label !== r.route_code ? r.label : d.nodes.get(nodeOf.get(id) ?? -1)?.name ?? '';
+    out.set(id, name);
+  }
+  return out;
+}
+
 export async function getWorkspace(db: D1Database, user: SessionUser, monthId: number, nodeId: number): Promise<Workspace> {
   const { d, node } = await loadDept(db, monthId, nodeId, 'subtree');
   if (!canView(d, user, nodeId)) throw forbidden();
+  // Key Account: a KAE ID shows the KAE name (no salesman ID).
+  const kae = d.ws === 'ka' ? await kaeNames(db, d, (d.leavesByNode.get(nodeId) ?? []).map((l) => l.leaf_id)) : null;
   const totals = subtreeTotals(d, nodeId);
   const starts = parseGrids(node.baseline_json) ?? childGrids(d, nodeId, totals);
   const values = parseGrids(node.draft_json) ?? starts;
@@ -421,7 +442,7 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
     } else {
       const l = ownLeaves.get(id)!;
       label = l.route_code;
-      sub = l.salesman_id ?? '';
+      sub = kae ? kae.get(id) ?? '' : l.salesman_id ?? '';
     }
     return { key, label, sub, starts: pick(starts[key], d.codes), values: pick(values[key], d.codes) };
   });

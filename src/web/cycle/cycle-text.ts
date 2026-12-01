@@ -1043,6 +1043,7 @@ export const CY = {
   teamModeList: ["Your team's distribution", "توزيع فريقك"],
   teamModeOpen: ["Distribute", "وزّع"],
   teamByHead: ["Your Head distributes this team's target (whole-team mode).", "يقوم رئيس القسم بتوزيع هدف هذا الفريق (وضع الفريق كاملاً)."],
+  rvBy: ["By", "حسب"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

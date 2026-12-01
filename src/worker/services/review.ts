@@ -8,7 +8,7 @@ import type { SessionUser } from '../auth';
 import { all, batch, one } from '../db';
 import type { Env } from '../index';
 import { auditStatement } from './audit';
-import { actsAs, conflict, loadDept, canView, teamHead } from './distribution';
+import { actsAs, conflict, kaeNames, loadDept, canView, teamHead } from './distribution';
 import { reopenNode } from './flow';
 import { forbidden, notFound } from './masters';
 import { ADMINS, notifySql } from './notify';
@@ -172,8 +172,10 @@ export async function closeDept(db: D1Database, actorId: number, monthId: number
 }
 
 /** Routes of the branch with their targets (by route view). */
-export async function branchRoutes(db: D1Database, user: SessionUser, monthId: number, nodeId: number): Promise<{ codes: string[]; routes: { nodeId: number; route: string; salesman: string | null; values: number[] }[] }> {
+export async function branchRoutes(db: D1Database, user: SessionUser, monthId: number, nodeId: number): Promise<{ codes: string[]; ka?: boolean; routes: { nodeId: number; route: string; salesman: string | null; values: number[] }[] }> {
   const { d } = await loadDept(db, monthId, nodeId, 'subtree');
   if (!canView(d, user, nodeId)) throw forbidden();
-  return { codes: d.codes, routes: d.leaves.map((l) => ({ nodeId: l.node_id, route: l.route_code, salesman: l.salesman_id, values: [...l.v] })) };
+  // Key Account: the KAE name instead of a salesman ID.
+  const kae = d.ws === 'ka' ? await kaeNames(db, d, d.leaves.map((l) => l.leaf_id)) : null;
+  return { codes: d.codes, ka: !!kae, routes: d.leaves.map((l) => ({ nodeId: l.node_id, route: l.route_code, salesman: kae ? kae.get(l.leaf_id) ?? null : l.salesman_id, values: [...l.v] })) };
 }

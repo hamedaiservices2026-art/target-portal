@@ -993,3 +993,20 @@ describe('the Head distributes for the whole team', () => {
     }
   });
 });
+
+describe('Key Account shows the KAE name, not a salesman ID', () => {
+  it('the KAE IDs of a team carry the KAE name in the workspace and the by-route view', async () => {
+    await run(env.DB, `UPDATE departments SET workspace = 'ka' WHERE id = ?`, tt);
+    await run(env.DB, `UPDATE leaves SET label = 'Kae One' WHERE id = ?`, r1);
+    await run(env.DB, `UPDATE leaves SET label = route_code WHERE id = ?`, r2);
+    await headSubmits();
+    const area0 = await json(await getWs(areaS, month, area));
+    await submit(areaS, month, area, area0.version);
+    const ws = await json(await getWs(supAS, month, supA));
+    const subs = Object.fromEntries(ws.children.map((c: Json) => [c.label, c.sub]));
+    expect(subs).toEqual({ R1: 'Kae One', R2: 'Sup A' });
+    const routes = await json(await api('GET', `/months/${month}/nodes/${head}/routes`, headS));
+    expect(routes.ka).toBe(true);
+    expect(routes.routes.find((x: Json) => x.route === 'R1').salesman).toBe('Kae One');
+  });
+});

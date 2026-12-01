@@ -170,7 +170,8 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   const members = useMemo<Member[]>(() => (ws ? ws.children.map((c) => {
     const leaf = c.key.startsWith('l:');
     const title = leaf ? `${ws.node.workspace === 'ka' ? 'KAE' : t('dsRoute')} ${c.label}` : c.label;
-    const sub = leaf ? (c.sub ? `${t('dsSalesman')} ${c.sub}` : '') : c.sub;
+    // Key Account: a KAE ID with the KAE name (no salesman ID).
+    const sub = leaf ? (c.sub ? (ws.node.workspace === 'ka' ? c.sub : `${t('dsSalesman')} ${c.sub}`) : '') : c.sub;
     return { key: c.key, title, sub, aria: sub ? `${title} · ${sub}` : title };
   }) : []), [ws, lang]);
 
@@ -511,7 +512,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         </div>
         <div class="card">
           <div class="k">{t('dsTeam')}</div>
-          <div class="v">{fmtNum(ws.children.length)} <small>{t(leafTeam ? 'dsSalesmen' : 'dsMembers')}</small></div>
+          <div class="v">{fmtNum(ws.children.length)} <small>{leafTeam && ws.node.workspace === 'ka' ? 'KAE IDs' : t(leafTeam ? 'dsSalesmen' : 'dsMembers')}</small></div>
         </div>
         <div class="card">
           <div class="k">{t('dsCap')}</div>
@@ -623,7 +624,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         onApply={apply} onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} cats={cats} onCats={setCats}
         catCheck={(c) => catChecks.byCat[c]} onReset={onResetAll} method={method} />}
       {byCat && catGaps.length > 0 && <div class="banner warn small" data-testid="cat-gaps">{tc('catGapsBanner', { list: catGaps.join(' · ') })}</div>}
-      {ws.children.some((c) => c.key.startsWith('l:')) && <SalesmanPanel ws={ws} mid={mid} onChanged={() => void load()} />}
+      {ws.node.workspace !== 'ka' && ws.children.some((c) => c.key.startsWith('l:')) && <SalesmanPanel ws={ws} mid={mid} onChanged={() => void load()} />}
       <h2 class="cy-step-title"><span class="n">{byCat ? 2 : 1}</span> {tc('distByPack')}</h2>
       {!byCat && editable && <div class="toolbar">
         <button type="button" class="btn" data-testid="reset-saved" disabled={busy !== null} title={tc('resetSavedHelp')} onClick={() => onResetAll('saved')}>{tc('resetSaved')}</button>

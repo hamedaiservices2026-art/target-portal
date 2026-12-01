@@ -196,7 +196,7 @@ export function Hierarchy() {
         <div class="row">
           <b>{L.route}</b>
           <input aria-label={tc('hzNewRoute')} placeholder={t('adRouteCode')} value={add.route} style={{ width: '120px' }} onInput={(e) => set('route', e.currentTarget.value)} />
-          <input aria-label={tc('salesman')} placeholder={tc('salesman')} value={add.label} style={{ width: '120px' }} onInput={(e) => set('label', e.currentTarget.value)} />
+          <input aria-label={(ws === 'ka' ? 'KAE name' : tc('salesman'))} placeholder={(ws === 'ka' ? 'KAE name' : tc('salesman'))} value={add.label} style={{ width: '120px' }} onInput={(e) => set('label', e.currentTarget.value)} />
           <input aria-label={t('adDeliverySystem')} placeholder={t('adDeliverySystem')} list="hz-ch" value={add.ds} style={{ width: '150px' }} onInput={(e) => set('ds', e.currentTarget.value)} />
           <span class="muted">{tc('hzUnder')}</span>
           <select aria-label={tc('hzRouteParent')} value={add.routeP} onChange={(e) => set('routeP', e.currentTarget.value)}>
@@ -279,11 +279,11 @@ export function Hierarchy() {
           <span class="muted">{tc('hzOf', { n: fmtNum(routes.length), total: fmtNum(leaves.length) })}</span>
         </div>
         <TableWrap style={{ maxHeight: '480px' }}><table class="ad-table" data-testid="hz-routes">
-          <thead><tr><th>{L.route}</th><th>{tc('salesman')}</th><th>{t('adDeliverySystem')}</th><th>{L.sup}</th><th>{L.mgr}</th><th /></tr></thead>
+          <thead><tr><th>{L.route}</th><th>{(ws === 'ka' ? 'KAE name' : tc('salesman'))}</th><th>{t('adDeliverySystem')}</th><th>{L.sup}</th><th>{L.mgr}</th><th /></tr></thead>
           <tbody>{routes.slice(0, 400).map(({ l, node }) => (
             <tr key={l.id} data-testid="hz-route">
               <td>{l.route_code}</td>
-              <td><input value={l.label} key={`${l.id}:${l.label}`} style={{ width: '110px' }} aria-label={`${tc('salesman')} ${l.route_code}`}
+              <td><input value={l.label} key={`${l.id}:${l.label}`} style={{ width: '110px' }} aria-label={`${(ws === 'ka' ? 'KAE name' : tc('salesman'))} ${l.route_code}`}
                 onChange={(e) => { const v = e.currentTarget.value.trim(); if (v && v !== l.label) void run(() => api('PATCH', `/api/admin/leaves/${l.id}`, { label: v }), t('adSaved')); }} /></td>
               <td>{l.delivery_system}</td>
               <td>

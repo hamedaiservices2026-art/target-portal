@@ -114,6 +114,10 @@ export function Branch({ mid = '', nid = '' }: { mid?: string; nid?: string }) {
   }
 
   const { ws } = data;
+  // Key Account: MDM -> KAM -> KAE -> KAE ID (the lowest team level is the KAE, or the KAM when there is no KAE level).
+  const ka = data.ws.node.workspace === 'ka';
+  const depthOf = (id: number): number => { const n = data.nodes.find((x) => x.nodeId === id); return n?.parentId == null ? 0 : 1 + depthOf(n.parentId); };
+  const lowName = data.nodes.some((n) => !data.nodes.some((c) => c.parentId === n.nodeId) && depthOf(n.nodeId) + ({ head: 0, manager: 1, supervisor: 2 } as const)[data.ws.node.level] >= 2) ? 'KAE' : 'KAM';
   return (
     <section class="branch">
       <div class="ds-head">
@@ -149,7 +153,7 @@ export function Branch({ mid = '', nid = '' }: { mid?: string; nid?: string }) {
       <div class="toolbar" role="radiogroup" aria-label={tc('rvView')} data-testid="branch-view" style={{ margin: '8px 0' }}>
         <b class="small">{tc('rvView')}:</b>
         {(['tree', 'sup', 'route'] as View[]).map((v) => (
-          <label class="small" key={v}><input type="radio" name="branch-view" checked={view === v} data-testid={`branch-view-${v}`} onChange={() => setView(v)} /> {tc(v === 'tree' ? 'rvViewTree' : v === 'sup' ? 'rvViewSup' : 'rvViewRoute')}</label>
+          <label class="small" key={v}><input type="radio" name="branch-view" checked={view === v} data-testid={`branch-view-${v}`} onChange={() => setView(v)} /> {v === 'tree' ? tc('rvViewTree') : ka ? `${tc('rvBy')} ${v === 'sup' ? lowName : 'KAE ID'}` : tc(v === 'sup' ? 'rvViewSup' : 'rvViewRoute')}</label>
         ))}
       </div>
       {view === 'sup' && (() => {
@@ -159,7 +163,7 @@ export function Branch({ mid = '', nid = '' }: { mid?: string; nid?: string }) {
         return (
           <TableWrap class="card">
             <table class="ad-table" data-testid="branch-sup-table">
-              <thead><tr><th>{tc('rvSupervisor')}</th><th>{tc('rvUnder')}</th>{codes.map((c) => <th key={c} class="num">{c}</th>)}<th class="num">{t('branchTotal')}</th></tr></thead>
+              <thead><tr><th>{ka ? lowName : tc('rvSupervisor')}</th><th>{tc('rvUnder')}</th>{codes.map((c) => <th key={c} class="num">{c}</th>)}<th class="num">{t('branchTotal')}</th></tr></thead>
               <tbody>
                 {sups.map((n) => (
                   <tr key={n.nodeId} data-testid="sup-row">
@@ -182,7 +186,7 @@ export function Branch({ mid = '', nid = '' }: { mid?: string; nid?: string }) {
         return (
           <TableWrap class="card">
             <table class="ad-table" data-testid="branch-route-table">
-              <thead><tr><th>{tc('rvRoute')}</th><th>{tc('rvSalesman')}</th><th>{tc('rvSupervisor')}</th>{routes.codes.map((c) => <th key={c} class="num">{c}</th>)}<th class="num">{t('branchTotal')}</th></tr></thead>
+              <thead><tr><th>{ka ? 'KAE ID' : tc('rvRoute')}</th><th>{ka ? 'KAE name' : tc('rvSalesman')}</th><th>{ka ? lowName : tc('rvSupervisor')}</th>{routes.codes.map((c) => <th key={c} class="num">{c}</th>)}<th class="num">{t('branchTotal')}</th></tr></thead>
               <tbody>
                 {routes.routes.map((r) => (
                   <tr key={r.route} data-testid="route-row">
