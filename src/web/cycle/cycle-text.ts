@@ -1027,6 +1027,10 @@ export const CY = {
   rvReturnedNow: ["{name} was returned for changes.", "تمت إعادة {name} للتعديل."],
   calcMethodTitle: ["Split to routes by:", "التوزيع على المسارات حسب:"],
   calcMethodHelp: ["As the Heads and Managers split: each category first by contribution, then the packs; a route gets no target in a pack it never sold when the numbers can balance without it.", "كما يوزع رؤساء الأقسام والمديرون: كل فئة أولاً حسب المساهمة ثم العبوات؛ لا يحصل المسار على هدف في عبوة لم يبعها عندما يمكن موازنة الأرقام بدونه."],
+  splitBasisHelp: ["Average Sales: the existing formula (with or without PAGO). Sum Sales: each person's total sales of the months ticked ÷ the team's total × the target.", "متوسط المبيعات: المعادلة الحالية (مع أو بدون PAGO). مجموع المبيعات: إجمالي مبيعات كل شخص في الأشهر المحددة ÷ إجمالي الفريق × الهدف."],
+  splitBasisAvg: ["Average Sales", "متوسط المبيعات"],
+  splitBasisSum: ["Sum Sales", "مجموع المبيعات"],
+  splitSumNote: ["Contribution % = total sales of the selected months ÷ the team's total sales of the same months × 100", "نسبة المساهمة = إجمالي مبيعات الأشهر المحددة ÷ إجمالي مبيعات الفريق لنفس الأشهر × 100"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

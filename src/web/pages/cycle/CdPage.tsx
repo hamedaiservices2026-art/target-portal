@@ -29,7 +29,7 @@ import { packIndex, parseChannelGrid, type Check, type FileRow, type RouteMonthD
 import { readSheet } from '../../excel';
 import * as T from '../../cycle/templates';
 import { packKey } from '../../../shared/calc/packs';
-import { MethodSelect } from './DistributeExtras';
+import { MethodSelect, methodNote } from './DistributeExtras';
 import { CdByCategory } from './CdByCategory';
 import { approvalLines } from '../../cycle/approval';
 import { hasLayout, orderPacks } from '../../../shared/calc/packOrder';
@@ -588,7 +588,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
           {prevOk && <button type="button" class="btn" data-testid="split-prev-cat" onClick={() => splitWhole('prev')}>{tc('splitByPrev')}</button>}
           <button type="button" class="btn" data-testid="split-avg-cat" onClick={() => splitWhole('sales')}>{tc('splitAll')}</button>
           <MethodSelect value={work.method ?? 'mix'} onChange={(m) => setWork({ ...work, method: m })} id="cat" />
-          <span class="muted small" data-testid="split-note">{tc(work.method === 'avg' ? 'splitAvgNote' : 'splitAllNote')}</span>
+          <span class="muted small" data-testid="split-note">{tc(methodNote(work.method))}</span>
         </div>
       ) : undefined} />}
       <Section title={tc('deptTitle', { period: cycle.period })} right={
@@ -596,7 +596,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
           {edit && calcOn && prevOk && <button type="button" class={`btn${fromPrev ? ' primary' : ''}`} aria-pressed={fromPrev} data-testid="split-prev" onClick={() => split('prev')}>{tc('splitByPrev')}</button>}
           {edit && calcOn && <button type="button" class={`btn${fromPrev || fromUpload ? '' : ' primary'}`} aria-pressed={!fromPrev && !fromUpload} data-testid="split-all" onClick={() => split('sales')}>{tc('splitAll')}</button>}
           {edit && calcOn && <MethodSelect value={work.method ?? 'mix'} onChange={(m) => setWork({ ...work, method: m })} id="dept" />}
-          {edit && calcOn && <span class="muted small" data-testid="split-note">{tc(work.method === 'avg' ? 'splitAvgNote' : 'splitAllNote')}</span>}
+          {edit && calcOn && <span class="muted small" data-testid="split-note">{tc(methodNote(work.method))}</span>}
           {edit && uploadedSplit && !useCalc && <button type="button" class="btn" data-testid="split-uploaded" title={tc('backToUploadedHelp')} onClick={() => split('uploaded')}>{tc('backToUploaded')}</button>}
           <label class="small"><input type="checkbox" checked={hideZero} onChange={(e) => setHideZero(e.currentTarget.checked)} /> {tc('hideZero')}</label>
           <Tabs<View> value={view} onChange={setView} items={[{ id: 'cases', label: tc('viewSplit') }, { id: 'pago', label: tc('vsPagoSales') }, { id: 'yago', label: tc('vsYagoSales') }]} />

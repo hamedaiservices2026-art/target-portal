@@ -82,7 +82,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   // Distribute: by category first, then by pack (the category table), or directly by pack (no category table).
   const [byCat, setByCat] = useState(true);
   // The Sales Contribution % method: (Avg + PAGO) ÷ 2, or the average sales only (remembered on this browser).
-  const [method, setMethodState] = useState<SplitMethod>(() => { try { return localStorage.getItem('split-method') === 'avg' ? 'avg' : 'mix'; } catch { return 'mix'; } });
+  const [method, setMethodState] = useState<SplitMethod>(() => { try { return (['avg', 'sum'] as const).find((x) => x === localStorage.getItem('split-method')) ?? 'mix'; } catch { return 'mix'; } });
   const setMethod = (m: SplitMethod) => { setMethodState(m); try { localStorage.setItem('split-method', m); } catch { /* ignore */ } };
   // The split of the last "Save and split by pack" (per person, per pack): shifts after it are measured from it.
   const [split, setSplitState] = useState<Record<string, Record<string, number>> | null>(null);

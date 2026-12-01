@@ -27,7 +27,7 @@ export type CdWork = {
    */
   catT?: Record<string, Record<string, Record<string, number>>>;
   /** Sales contribution: (average sales + PAGO) ÷ 2 (default), or the average sales only. */
-  method?: 'mix' | 'avg';
+  method?: 'mix' | 'avg' | 'sum';
 };
 
 /** Column J is in use when any department has a value in it (older cycles). */

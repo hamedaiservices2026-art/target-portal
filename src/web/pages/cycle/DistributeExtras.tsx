@@ -22,8 +22,8 @@ import { writeXlsxSheets, type HeadKind } from '../../excel';
 import { TableWrap } from '../../components/TableWrap';
 
 type PackMeta = Record<string, { grp: string; sub: string | null }>;
-type Bench = { avg: number; pago: number; yago: number; prev?: number };
-type BenchRow = [string, string, number | null, number | null, number | null, (number | null)?];
+type Bench = { avg: number; pago: number; yago: number; prev?: number; sum?: number };
+type BenchRow = [string, string, number | null, number | null, number | null, (number | null)?, (number | null)?];
 /** A member's sales benchmark for a pack (or undefined when the benchmarks are off). */
 export type BenchFn = (pack: string, i: number) => Bench | undefined;
 
@@ -56,9 +56,9 @@ export function useBench(ws: Workspace | null, mid: string, nid: string) {
     if (!on || !data.data || !ws) return undefined;
     const idx = new Map<string, number>(ws.children.map((c, i) => [c.key, i]));
     const m = new Map<string, Bench>();
-    for (const [child, p, avg, pago, yago, prev] of data.data) {
+    for (const [child, p, avg, pago, yago, prev, sum] of data.data) {
       const i = idx.get(child);
-      if (i !== undefined) m.set(`${p}|${i}`, { avg: avg ?? 0, pago: pago ?? 0, yago: yago ?? 0, prev: prev ?? 0 });
+      if (i !== undefined) m.set(`${p}|${i}`, { avg: avg ?? 0, pago: pago ?? 0, yago: yago ?? 0, prev: prev ?? 0, sum: sum ?? 0 });
     }
     return (p, i) => m.get(`${p}|${i}`) ?? ZERO;
   }, [on, data.data, ws]);
@@ -83,8 +83,8 @@ export function BenchControls({ ws, b }: { ws: Workspace; b: BenchState }) {
 }
 
 export function sumBench(list: (Bench | undefined)[]): Bench {
-  const t = { avg: 0, pago: 0, yago: 0 };
-  for (const b of list) if (b) { t.avg += b.avg; t.pago += b.pago; t.yago += b.yago; }
+  const t = { avg: 0, pago: 0, yago: 0, sum: 0 };
+  for (const b of list) if (b) { t.avg += b.avg; t.pago += b.pago; t.yago += b.yago; t.sum += b.sum ?? 0; }
   return t;
 }
 
@@ -138,25 +138,43 @@ function toMatrix(packs: string[], n: number, v: (p: string, i: number) => numbe
  * same numbers every time for the same months (it never looks at the cells as they are now).
  */
 /** The split kinds: average sales, previous targets, or (PAGO + average sales) ÷ 2. */
-export type SplitKind = 'avg' | 'prev' | 'mix';
-/** Sales contribution: (average sales + PAGO) ÷ 2, or the average sales only (PAGO left out). */
-export type SplitMethod = 'mix' | 'avg';
+export type SplitKind = 'avg' | 'prev' | 'mix' | 'sum';
+/**
+ * Sales contribution. Average Sales: (average sales + PAGO) ÷ 2 ('mix'), or the average sales only ('avg').
+ * Sum Sales ('sum'): the total sales of the months ticked (PAGO not added).
+ */
+export type SplitMethod = 'mix' | 'avg' | 'sum';
 /** A person's sales contribution weight by the method. */
-export const methodWeight = (m: SplitMethod | undefined, b: Bench | undefined): number => (m === 'avg' ? Math.max(0, b?.avg ?? 0) : mixWeight(b));
-/** The method's dropdown, beside the split button. */
+export const methodWeight = (m: SplitMethod | undefined, b: Bench | undefined): number =>
+  (m === 'avg' ? Math.max(0, b?.avg ?? 0) : m === 'sum' ? Math.max(0, b?.sum ?? 0) : mixWeight(b));
+/** The split kind of a method (the sales button). */
+export const methodKind = (m: SplitMethod | undefined): SplitKind => m ?? 'mix';
+/** The note under the split: the formula used. */
+export const methodNote = (m: SplitMethod | undefined) => (m === 'avg' ? 'splitAvgNote' : m === 'sum' ? 'splitSumNote' : 'splitAllNote') as 'splitAllNote';
+/** The method's dropdowns, beside the split button: Average Sales / Sum Sales, then (Average) with or without PAGO. */
 export function MethodSelect({ value, onChange, id }: { value: SplitMethod; onChange: (m: SplitMethod) => void; id: string }) {
   useLang();
+  const [lastAvg, setLastAvg] = useState<SplitMethod>(value === 'sum' ? 'mix' : value);
   return (
-    <select value={value} aria-label={tc('splitMethod')} data-testid={`split-method-${id}`} title={tc('splitMethodHelp')} onChange={(e) => onChange(e.currentTarget.value as SplitMethod)}>
-      <option value="mix">{tc('splitMethodMix')}</option>
-      <option value="avg">{tc('splitMethodAvg')}</option>
-    </select>
+    <>
+      <select value={value === 'sum' ? 'sum' : 'avg'} aria-label={tc('splitBasisAvg')} data-testid={`split-basis-${id}`} title={tc('splitBasisHelp')}
+        onChange={(e) => { if (e.currentTarget.value === 'sum') { if (value !== 'sum') setLastAvg(value); onChange('sum'); } else onChange(lastAvg); }}>
+        <option value="avg">{tc('splitBasisAvg')}</option>
+        <option value="sum">{tc('splitBasisSum')}</option>
+      </select>
+      {value !== 'sum' && (
+        <select value={value} aria-label={tc('splitMethod')} data-testid={`split-method-${id}`} title={tc('splitMethodHelp')} onChange={(e) => { setLastAvg(e.currentTarget.value as SplitMethod); onChange(e.currentTarget.value as SplitMethod); }}>
+          <option value="mix">{tc('splitMethodMix')}</option>
+          <option value="avg">{tc('splitMethodAvg')}</option>
+        </select>
+      )}
+    </>
   );
 }
 /** A person's weight in a pack for a split kind. */
 export function splitWeight(kind: SplitKind, b: Bench | undefined): number {
   if (!b) return 0;
-  return kind === 'mix' ? mixWeight(b) : Math.max(0, b[kind] ?? 0);
+  return kind === 'mix' ? mixWeight(b) : Math.max(0, (kind === 'sum' ? b.sum : b[kind]) ?? 0);
 }
 
 function teamSplit(kind: SplitKind, packs: string[], ws: Workspace, bench: BenchFn, totals: Record<string, number>, cat: Map<string, Category>): Record<string, Record<string, Grid>> {
@@ -238,7 +256,7 @@ export function catFirstNumbers(x: SplitCtx): { values: Record<string, number[]>
     const per = splitByWeights(list.reduce((a, p) => a + Math.round(totals[p] ?? 0), 0), w, people.map((_p, i) => packSum(i, c)));
     people.forEach((pc, i) => { next[pc.key]![c] = per[i] ?? 0; });
   }
-  const r = splitNumbers(x.method === 'avg' ? 'avg' : 'mix', true, { ...x, cats: next });
+  const r = splitNumbers(methodKind(x.method), true, { ...x, cats: next });
   return { values: r.values, cats: next };
 }
 
@@ -274,7 +292,7 @@ export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, ke
   const hasPrev = !!bench && packs.some((p) => people.some((_c, i) => (bench(p, i)?.prev ?? 0) > 0));
   function numbers(kind: SplitKind): { values: Record<string, number[]>; cats?: CatTargets } {
     const ctx = { ws, packs, info, totals, bench: bench!, cat, sub, cats, method };
-    if (kind === 'mix' && method === 'avg') kind = 'avg';
+    if (kind === 'mix') kind = methodKind(method);
     // Directly by pack: every pack by the formula, the category totals are what it gives (not kept).
     if (direct) return { values: splitNumbers(kind, false, ctx).values, cats: {} };
     // The whole target again, by category first, then by pack (the totals typed are replaced).
@@ -304,7 +322,7 @@ export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, ke
       <button type="button" class="btn" disabled={!bench || !hasPrev} title={hasPrev ? undefined : tc('splitNoPrev')} data-testid={`split-prev-${id}`} onClick={() => run('prev')}>{tc('splitByPrev')}</button>
       <button type="button" class="btn" disabled={!bench} data-testid={`split-avg-${id}`} onClick={() => run('mix')}>{tc('splitAll')}</button>
       {onMethod && <MethodSelect value={method} onChange={onMethod} id={id} />}
-      <span class="muted small" data-testid="split-note">{tc(method === 'avg' ? 'splitAvgNote' : 'splitAllNote')}</span>
+      <span class="muted small" data-testid="split-note">{tc(methodNote(method))}</span>
       {direct && onSaveSplit && <button type="button" class="btn primary" disabled={!bench || saving} data-testid="pack-save-split" title={tc('catSaveSplitHelp')} onClick={() => run('mix', true)}>{tc('catSaveSplit')}</button>}
       {!bench && <span class="muted small">{tc('splitNeedsBench')}</span>}
       {msg && <span class={`small ${msg.bad ? 'bad-text' : 'ok-text'}`} role="status" data-testid={`split-msg-${id}`}>{msg.text}</span>}
@@ -422,7 +440,7 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
       // The row adds up (Remaining 0): its packs by the team's average sales, each person keeping the total typed,
       // then the whole category as "Split by average sales" (packs only) does it, so that button changes nothing.
       const catList = codes.filter((p) => ((totals[p] ?? 0) > 0 || packs.includes(p)) && (cat.get(p) ?? 'LRB-Others') === (cat.get(packs[0]!) ?? 'LRB-Others'));
-      const seed = bench ? teamSplit(method === 'avg' ? 'avg' : 'mix', catList, ws, bench, totals, cat) : toMatrix(catList, people.length, (p, i) => (packs.includes(p) ? next[p]![i]! : fin(info(p).nums[i])));
+      const seed = bench ? teamSplit(methodKind(method), catList, ws, bench, totals, cat) : toMatrix(catList, people.length, (p, i) => (packs.includes(p) ? next[p]![i]! : fin(info(p).nums[i])));
       const row = structuredClone(seed);
       if (balancePacks(row, packs, cols, totals, want)) {
         const now = toMatrix(catList, people.length, (p, i) => (packs.includes(p) ? row.m![String(i)]![p] ?? 0 : fin(info(p).nums[i])));

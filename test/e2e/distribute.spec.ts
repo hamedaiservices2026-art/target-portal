@@ -182,6 +182,16 @@ test('Distribute: by category first, or directly by pack (as on the CD), and eac
   await expect(page.getByTestId('by-category')).toBeVisible();
   await page.getByTestId('split-avg-cat').click();
   await expect(page.getByTestId('split-msg-cat')).toBeVisible();
+  // Sum Sales: the PAGO choice goes away and the note shows the sum formula; back to Average keeps the last choice.
+  await expect(page.getByTestId('split-method-cat')).toHaveValue('mix');
+  await page.getByTestId('split-basis-cat').selectOption('sum');
+  await expect(page.getByTestId('split-method-cat')).toHaveCount(0);
+  await expect(page.getByTestId('split-bar-cat').getByTestId('split-note')).toContainText('total sales of the selected months');
+  if (process.env.SHOT) await page.getByTestId('split-bar-cat').screenshot({ path: '/tmp/claude-0/-home-user/d185b21e-8a0f-547c-9777-be58d6386cb8/scratchpad/sumsales.png' });
+  await page.getByTestId('split-avg-cat').click();
+  await expect(page.getByTestId('split-msg-cat')).toBeVisible();
+  await page.getByTestId('split-basis-cat').selectOption('avg');
+  await expect(page.getByTestId('split-method-cat')).toHaveValue('mix');
   await page.reload();
 });
 

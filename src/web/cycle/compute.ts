@@ -108,6 +108,13 @@ export function groupSales(sales: RouteMonthData, keyOf: (route: string) => stri
 }
 
 /** Average over months of one key and pack, skipping months with no value (Excel AVERAGE). */
+/** Total sales of the months (Sum Sales). */
+export function sumOf(byMonth: Record<Month, Record<string, Grid>>, key: string, pack: string, months: Month[]): number {
+  let t = 0;
+  for (const m of new Set(months)) { const v = byMonth[m]?.[key]?.[pack]; if (v !== undefined && Number.isFinite(v)) t += v; }
+  return t;
+}
+
 export function avgOf(byMonth: Record<Month, Record<string, Grid>>, key: string, pack: string, months: Month[]): number {
   const series: Record<Month, number | undefined> = {};
   for (const m of months) {
@@ -213,7 +220,7 @@ export function defaultDeptSplit(args: {
    */
   chanSales?: Record<string, Grid>;
   /** Sales contribution: (average sales + PAGO) ÷ 2 (default), or the average sales only (PAGO left out). */
-  method?: 'mix' | 'avg';
+  method?: 'mix' | 'avg' | 'sum';
 }): DeptSplitResult {
   const { period, nt, org, sales, avgMonths, deptChannel } = args;
   const prevMonths = args.byPrevTarget ? prevTargetMonths(deptChannel, avgMonths) : [];
@@ -284,18 +291,20 @@ export function defaultDeptSplit(args: {
         continue;
       }
     }
+    // Sum Sales: the total of the months for both parts, so (sum + sum) ÷ 2 = the sum.
+    const base = args.method === 'sum' ? sumOf : avgOf;
     const catAvg = (d: string) => {
       let s = 0;
-      for (const p of Object.keys(nt)) if (cats.get(p) === cat) s += avgOf(byDept, d, p, avgMonths);
+      for (const p of Object.keys(nt)) if (cats.get(p) === cat) s += base(byDept, d, p, avgMonths);
       return s;
     };
     const split = departmentSplit({
       newTarget: target, depts,
-      packAvg3: w((d) => avgOf(byDept, d, pack, avgMonths)),
-      // Average sales only: PAGO counts as the average, so (avg + avg) ÷ 2 = the average.
-      packPago: args.method === 'avg' ? w((d) => avgOf(byDept, d, pack, avgMonths)) : w((d) => byDept[pm]?.[d]?.[pack] ?? 0),
+      packAvg3: w((d) => base(byDept, d, pack, avgMonths)),
+      // Average sales only: PAGO counts as the average, so (avg + avg) ÷ 2 = the average (the same with Sum Sales).
+      packPago: args.method === 'avg' || args.method === 'sum' ? w((d) => base(byDept, d, pack, avgMonths)) : w((d) => byDept[pm]?.[d]?.[pack] ?? 0),
       catAvg3: w(catAvg),
-      catPago: args.method === 'avg' ? w(catAvg) : w((d) => sumCat(byDept[pm]?.[d], cats, cat)),
+      catPago: args.method === 'avg' || args.method === 'sum' ? w(catAvg) : w((d) => sumCat(byDept[pm]?.[d], cats, cat)),
       pagoTarget: w((d) => pagoDeptTarget[d]?.[pack] ?? 0),
       uploaded: uploaded && Object.keys(upDept).length ? w((d) => upDept[d]?.[pack] ?? 0) : undefined,
     });
@@ -646,7 +655,7 @@ export function calculate(args: {
   /** The month calculated: with it, the split is by category first with the contribution (method) as the teams do. */
   period?: Month;
   /** Contribution: (PAGO + average sales) ÷ 2 (default), or the average sales only. */
-  method?: 'mix' | 'avg';
+  method?: 'mix' | 'avg' | 'sum';
 }): { depts: DeptCalc[]; problems: string[]; routeAvg: Map<string, Grid> } {
   const { org, dept, sales, avgMonths, routeTargets, fixed, uploadedLeaf } = args;
   const cats = catMap(org);
@@ -680,6 +689,7 @@ export function calculate(args: {
       weight: (id, p) => {
         const r = id.slice(2);
         const avg = routeAvg.get(r)?.[p] ?? 0;
+        if (args.method === 'sum') return Math.max(0, avgMonths.reduce((t, m) => t + (sales[m]?.[r]?.[p] ?? 0), 0));
         return args.method === 'avg' ? Math.max(0, avg) : Math.max(0, (avg + Math.max(0, sales[pagoOf(args.period!)]?.[r]?.[p] ?? 0)) / 2);
       },
       allPacks: [...new Set([...Object.keys(target), ...[...routeAvg.values()].flatMap((g) => Object.keys(g)), ...Object.values(sales[pagoOf(args.period)] ?? {}).flatMap((g) => Object.keys(g))])],
@@ -839,7 +849,7 @@ export function segmentAdjust(org: Org, routes: Record<string, Grid>, seg: Recor
 export function categoryFirstSplit(args: {
   dm: Record<string, Record<string, Grid>>; nt: Grid; org: Org; sales: RouteMonthData; period: Month; avgMonths: Month[];
   /** Average sales only: PAGO left out of the contribution. */
-  method?: 'mix' | 'avg';
+  method?: 'mix' | 'avg' | 'sum';
 }): boolean {
   const { dm, nt, org, sales, period, avgMonths } = args;
   const cats = catMap(org);
@@ -857,7 +867,8 @@ export function categoryFirstSplit(args: {
     const all = [...new Set([...list, ...Object.values(byDept).flatMap((m) => Object.values(m).flatMap((g) => Object.keys(g)))])]
       .filter((p) => (cats.get(p) ?? 'LRB-Others') === c);
     const w = Object.fromEntries(depts.map((d) => [d,
-      Math.max(0, args.method === 'avg' ? all.reduce((s, p) => s + avgOf(byDept, d, p, avgMonths), 0)
+      Math.max(0, args.method === 'sum' ? all.reduce((s, p) => s + sumOf(byDept, d, p, avgMonths), 0)
+        : args.method === 'avg' ? all.reduce((s, p) => s + avgOf(byDept, d, p, avgMonths), 0)
         : (all.reduce((s, p) => s + avgOf(byDept, d, p, avgMonths), 0) + all.reduce((s, p) => s + (byDept[pm]?.[d]?.[p] ?? 0), 0)) / 2)]));
     if (!depts.some((d) => (w[d] ?? 0) > 0)) continue;
     const perDept = splitByWeights(target, depts, w);

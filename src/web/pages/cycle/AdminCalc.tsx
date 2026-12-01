@@ -4,7 +4,7 @@
 // manager, supervisor and route by pack (each level's share of the level
 // above), may change any of them without going over what the CD gave, checks
 // the totals, exports, and applies it as the new target.
-import { MethodSelect, type SplitMethod } from './DistributeExtras';
+import { MethodSelect, methodNote, type SplitMethod } from './DistributeExtras';
 import { useMemo, useState } from 'preact/hooks';
 import { CATEGORIES, type Category } from '../../../shared/calc/packs';
 import { addMonths, pago as pagoOf } from '../../../shared/calc/periods';
@@ -64,7 +64,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   const [msg, setMsg] = useState<string | null>(null);
   const pm = pagoOf(period);
   // The contribution formula, as on the team screens ("Split by Sales Contribution %").
-  const [method, setMethodState] = useState<SplitMethod>(() => { try { return localStorage.getItem('split-method') === 'avg' ? 'avg' : 'mix'; } catch { return 'mix'; } });
+  const [method, setMethodState] = useState<SplitMethod>(() => { try { return (['avg', 'sum'] as const).find((x) => x === localStorage.getItem('split-method')) ?? 'mix'; } catch { return 'mix'; } });
   const setMethod = (m: SplitMethod) => { setMethodState(m); try { localStorage.setItem('split-method', m); } catch { /* ignore */ } };
   const dept = cycle.dept;
   const deptT: Record<string, Grid> = dept ?? {};
@@ -176,7 +176,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
         <div class="toolbar" data-testid="calc-method">
           <b class="small">{tc('calcMethodTitle')}</b>
           <MethodSelect value={method} onChange={setMethod} id="calc" />
-          <span class="muted small" data-testid="split-note">{tc(method === 'avg' ? 'splitAvgNote' : 'splitAllNote')}</span>
+          <span class="muted small" data-testid="split-note">{tc(methodNote(method))}</span>
           <span class="muted small">{tc('calcMethodHelp')}</span>
         </div>
       )}

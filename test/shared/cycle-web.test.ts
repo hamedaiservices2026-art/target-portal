@@ -385,6 +385,24 @@ describe('Admin calculate like the teams (category first, contribution)', () => 
   });
 });
 
+describe('Sum Sales', () => {
+  // R2 has no sales in July: its average skips the month (40), its sum does not (80).
+  const o: Org = { ...org, packs: [...org.packs, { code: 'CSD_PET1000', grp: 'CSD', active: true, sort: 3 }] };
+  const s = {
+    '2026-07': { R1: { CSD_CANS150: 60 } },
+    '2026-08': { R1: { CSD_CANS150: 60 }, R2: { CSD_CANS150: 20 } },
+    '2026-09': { R1: { CSD_CANS150: 60 }, R2: { CSD_CANS150: 60 } },
+  };
+  const months = ['2026-07', '2026-08', '2026-09'];
+  it('Admin calculate: contribution = total sales of the months ÷ the parent total', () => {
+    const dept = { '1': { CSD_CANS150: 180 } };
+    const tot = (m: 'avg' | 'sum') => Object.values(calculate({ org: o, dept, sales: s, avgMonths: months, routeTargets: {}, period: '2026-10', method: m }).depts[0]!.routes.R1 ?? {}).reduce((a, b) => a + b, 0);
+    // Sum: 180 / 260 x 180 = 124.6 -> 125; average: 60 / 100 x 180 = 108 (unchanged formula).
+    expect(tot('sum')).toBe(125);
+    expect(tot('avg')).toBe(108);
+  });
+});
+
 describe('categoryFirstSplit', () => {
   it('splits each category between the Heads by (PAGO + Avg) ÷ 2 of the category, then balances the packs', async () => {
     const { categoryFirstSplit, defaultDeptSplit: dds } = await import('../../src/web/cycle/compute');
