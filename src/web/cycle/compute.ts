@@ -413,7 +413,21 @@ export function keepCategoryTotals(next: Record<string, Record<string, Grid>>, o
       }
     };
     if (parts.every(ok)) { bySub(old); continue; }
-    if (!ok(list)) continue;
+    if (!ok(list)) {
+      // The category totals don't add up to the category's target (a total typed above or below it): each Head &
+      // channel still keeps its category total as it is, its packs by the new split; the packs then show what
+      // is left (Remaining) instead of the category totals changing.
+      const want = tot(list);
+      cols.forEach(([d, c], i) => {
+        const w = list.map((p) => Math.max(0, seed[d]?.[c]?.[p] ?? 0));
+        const w2 = w.some((x) => x > 0) ? w : list.map((p) => Math.max(0, old[d]?.[c]?.[p] ?? 0));
+        const w3 = w2.some((x) => x > 0) ? w2 : list.map((p) => Math.max(0, nt[p] ?? 0));
+        if (!w3.some((x) => x > 0)) return;
+        const per = largestRemainder(list.map((p, k) => ({ key: p, value: w3[k]! })), want[i]!);
+        for (const p of list) ((next[d] ??= {})[c] ??= {})[p] = per[p] ?? 0;
+      });
+      continue;
+    }
     // The sub categories don't add up on their own: the category first, then its sub categories as that left them
     // (so a second press, which finds them adding up, gives the same numbers).
     const t = structuredClone(seed);

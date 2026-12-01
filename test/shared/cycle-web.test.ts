@@ -259,6 +259,19 @@ describe('keepCategoryTotals', () => {
     expect(next['1'].TT.W).toBe(50);
     expect(next['2'].MT.W).toBe(50);
   });
+
+  it('a category whose totals do not add up to its target keeps each column total; the packs show the gap', () => {
+    const cols: [string, string][] = [['1', 'TT'], ['2', 'MT']];
+    // CSD typed: TT 900, MT 300 = 1,200 against a target of 1,000.
+    const old = { '1': { TT: { A: 800, B: 100 } }, '2': { MT: { A: 100, B: 200 } } };
+    const next = { '1': { TT: { A: 300, B: 250 } }, '2': { MT: { A: 400, B: 50 } } };
+    const nt = { A: 700, B: 300 };
+    keepCategoryTotals(next, old, nt, cols, () => 'CSD', () => 'CSD');
+    expect(next['1'].TT.A + next['1'].TT.B).toBe(900);
+    expect(next['2'].MT.A + next['2'].MT.B).toBe(300);
+    // TT's 900 by the new split's TT weights (300 : 250).
+    expect(next['1'].TT.A).toBe(491);
+  });
 });
 
 describe('keepCategoryTotals twice', () => {
