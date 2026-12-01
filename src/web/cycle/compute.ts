@@ -212,6 +212,8 @@ export function defaultDeptSplit(args: {
    * makes the Head's cases of that category split by these sales.
    */
   chanSales?: Record<string, Grid>;
+  /** Sales contribution: (average sales + PAGO) ÷ 2 (default), or the average sales only (PAGO left out). */
+  method?: 'mix' | 'avg';
 }): DeptSplitResult {
   const { period, nt, org, sales, avgMonths, deptChannel } = args;
   const prevMonths = args.byPrevTarget ? prevTargetMonths(deptChannel, avgMonths) : [];
@@ -290,9 +292,10 @@ export function defaultDeptSplit(args: {
     const split = departmentSplit({
       newTarget: target, depts,
       packAvg3: w((d) => avgOf(byDept, d, pack, avgMonths)),
-      packPago: w((d) => byDept[pm]?.[d]?.[pack] ?? 0),
+      // Average sales only: PAGO counts as the average, so (avg + avg) ÷ 2 = the average.
+      packPago: args.method === 'avg' ? w((d) => avgOf(byDept, d, pack, avgMonths)) : w((d) => byDept[pm]?.[d]?.[pack] ?? 0),
       catAvg3: w(catAvg),
-      catPago: w((d) => sumCat(byDept[pm]?.[d], cats, cat)),
+      catPago: args.method === 'avg' ? w(catAvg) : w((d) => sumCat(byDept[pm]?.[d], cats, cat)),
       pagoTarget: w((d) => pagoDeptTarget[d]?.[pack] ?? 0),
       uploaded: uploaded && Object.keys(upDept).length ? w((d) => upDept[d]?.[pack] ?? 0) : undefined,
     });
@@ -392,6 +395,25 @@ export function balancePacks(dm: Record<string, Record<string, Grid>>, packs: st
  * category) each Head & channel keeps its total of `old`, the packs are spread as in `next` and each adds up
  * to its target. Groups whose totals don't add up to their targets take `next` as it is.
  */
+/**
+ * The split with the category totals typed on the CD's category table: each Head & channel's packs of a
+ * category resized to the total typed (by their cases now). Used as the totals a new pack split keeps.
+ */
+export function withCatTargets(dm: Record<string, Record<string, Grid>>, catT: Record<string, Record<string, Record<string, number>>> | undefined, catOf: (p: string) => string, packs: string[]): Record<string, Record<string, Grid>> {
+  if (!catT) return dm;
+  const out = structuredClone(dm);
+  for (const [d, chans] of Object.entries(catT)) for (const [c, byCat] of Object.entries(chans)) for (const [cat, n] of Object.entries(byCat)) {
+    const list = packs.filter((p) => catOf(p) === cat);
+    if (!list.length) continue;
+    const g = ((out[d] ??= {})[c] ??= {});
+    const cur = list.map((p) => Math.max(0, g[p] ?? 0));
+    const w = cur.some((x) => x > 0) ? cur : list.map(() => 1);
+    const per = largestRemainder(list.map((p, i) => ({ key: p, value: w[i]! })), Math.max(0, Math.round(n)));
+    for (const p of list) g[p] = per[p] ?? 0;
+  }
+  return out;
+}
+
 export function keepCategoryTotals(next: Record<string, Record<string, Grid>>, old: Record<string, Record<string, Grid>>, nt: Grid, cols: [string, string][], catOf: (p: string) => string, subOf: (p: string) => string): void {
   if (!Object.keys(old).length) return;
   const tot = (list: string[]) => cols.map(([d, c]) => list.reduce((s, p) => s + Math.max(0, Math.round(old[d]?.[c]?.[p] ?? 0)), 0));
@@ -679,6 +701,8 @@ export function segmentAdjust(org: Org, routes: Record<string, Grid>, seg: Recor
  */
 export function categoryFirstSplit(args: {
   dm: Record<string, Record<string, Grid>>; nt: Grid; org: Org; sales: RouteMonthData; period: Month; avgMonths: Month[];
+  /** Average sales only: PAGO left out of the contribution. */
+  method?: 'mix' | 'avg';
 }): boolean {
   const { dm, nt, org, sales, period, avgMonths } = args;
   const cats = catMap(org);
@@ -696,7 +720,8 @@ export function categoryFirstSplit(args: {
     const all = [...new Set([...list, ...Object.values(byDept).flatMap((m) => Object.values(m).flatMap((g) => Object.keys(g)))])]
       .filter((p) => (cats.get(p) ?? 'LRB-Others') === c);
     const w = Object.fromEntries(depts.map((d) => [d,
-      Math.max(0, (all.reduce((s, p) => s + avgOf(byDept, d, p, avgMonths), 0) + all.reduce((s, p) => s + (byDept[pm]?.[d]?.[p] ?? 0), 0)) / 2)]));
+      Math.max(0, args.method === 'avg' ? all.reduce((s, p) => s + avgOf(byDept, d, p, avgMonths), 0)
+        : (all.reduce((s, p) => s + avgOf(byDept, d, p, avgMonths), 0) + all.reduce((s, p) => s + (byDept[pm]?.[d]?.[p] ?? 0), 0)) / 2)]));
     if (!depts.some((d) => (w[d] ?? 0) > 0)) continue;
     const perDept = splitByWeights(target, depts, w);
     const want: number[] = [];

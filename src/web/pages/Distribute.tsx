@@ -19,7 +19,7 @@ import { statusText } from '../components/StatusBadge';
 import { StatusPill } from '../components/StatusPill';
 import { fmtDeadline, fmtPeriod } from '../format';
 import { fmtNum, t, tf, useLang, type TextKey } from '../i18n';
-import { BenchControls, ByCategory, DownloadTables, SalesmanPanel, ShiftBar, SplitBar, useBench } from './cycle/DistributeExtras';
+import { BenchControls, ByCategory, DownloadTables, type SplitMethod, SalesmanPanel, ShiftBar, SplitBar, useBench } from './cycle/DistributeExtras';
 import { tc } from '../cycle/i18n';
 
 const GROUPS: PackGroup[] = ['CSD', 'Water', 'LRB-Others'];
@@ -81,6 +81,9 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   const [cats, setCatsState] = useState<CatTargets>({});
   // Distribute: by category first, then by pack (the category table), or directly by pack (no category table).
   const [byCat, setByCat] = useState(true);
+  // The Sales Contribution % method: (Avg + PAGO) ÷ 2, or the average sales only (remembered on this browser).
+  const [method, setMethodState] = useState<SplitMethod>(() => { try { return localStorage.getItem('split-method') === 'avg' ? 'avg' : 'mix'; } catch { return 'mix'; } });
+  const setMethod = (m: SplitMethod) => { setMethodState(m); try { localStorage.setItem('split-method', m); } catch { /* ignore */ } };
   // The split of the last "Save and split by pack" (per person, per pack): shifts after it are measured from it.
   const [split, setSplitState] = useState<Record<string, Record<string, number>> | null>(null);
   const [version, setVersion] = useState(0);
@@ -612,10 +615,10 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
             onChange={() => { setByCat(false); if (Object.keys(cats).length) setCats({}); }} /> {tc('cdDistPack')}</label>
         </div>
       )}
-      {byCat && <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} cats={cats} onCats={setCats} onSplit={onSplit} />}
+      {byCat && <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} cats={cats} onCats={setCats} onSplit={onSplit} method={method} onMethod={setMethod} />}
       {byCat && <ByCategory ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn}
         onApply={apply} onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} cats={cats} onCats={setCats}
-        catCheck={(c) => catChecks.byCat[c]} onReset={onResetAll} />}
+        catCheck={(c) => catChecks.byCat[c]} onReset={onResetAll} method={method} />}
       {byCat && catGaps.length > 0 && <div class="banner warn small" data-testid="cat-gaps">{tc('catGapsBanner', { list: catGaps.join(' · ') })}</div>}
       {ws.children.some((c) => c.key.startsWith('l:')) && <SalesmanPanel ws={ws} mid={mid} onChanged={() => void load()} />}
       <h2 class="cy-step-title"><span class="n">{byCat ? 2 : 1}</span> {tc('distByPack')}</h2>
@@ -624,7 +627,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         <button type="button" class="btn danger" data-testid="reset-start" disabled={busy !== null} title={tc('resetStartHelp')} onClick={() => onResetAll('start')}>{tc('resetStart')}</button>
       </div>}
       <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep={byCat} direct={!byCat} cats={cats} onCats={setCats} onSplit={onSplit}
-        onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} />
+        onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} method={method} onMethod={setMethod} />
       <ShiftBar ws={ws} codes={codes.filter((p) => (totals[p] ?? 0) > 0)} info={info} editable={editable} onApply={apply} />
 
       <DistributionTable

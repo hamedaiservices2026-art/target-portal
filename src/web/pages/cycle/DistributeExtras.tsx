@@ -139,6 +139,20 @@ function toMatrix(packs: string[], n: number, v: (p: string, i: number) => numbe
  */
 /** The split kinds: average sales, previous targets, or (PAGO + average sales) ÷ 2. */
 export type SplitKind = 'avg' | 'prev' | 'mix';
+/** Sales contribution: (average sales + PAGO) ÷ 2, or the average sales only (PAGO left out). */
+export type SplitMethod = 'mix' | 'avg';
+/** A person's sales contribution weight by the method. */
+export const methodWeight = (m: SplitMethod | undefined, b: Bench | undefined): number => (m === 'avg' ? Math.max(0, b?.avg ?? 0) : mixWeight(b));
+/** The method's dropdown, beside the split button. */
+export function MethodSelect({ value, onChange, id }: { value: SplitMethod; onChange: (m: SplitMethod) => void; id: string }) {
+  useLang();
+  return (
+    <select value={value} aria-label={tc('splitMethod')} data-testid={`split-method-${id}`} title={tc('splitMethodHelp')} onChange={(e) => onChange(e.currentTarget.value as SplitMethod)}>
+      <option value="mix">{tc('splitMethodMix')}</option>
+      <option value="avg">{tc('splitMethodAvg')}</option>
+    </select>
+  );
+}
 /** A person's weight in a pack for a split kind. */
 export function splitWeight(kind: SplitKind, b: Bench | undefined): number {
   if (!b) return 0;
@@ -166,6 +180,7 @@ type SplitCtx = {
   cat: Map<string, Category>; sub: (p: string) => string; cats: CatTargets;
   /** Every pack on the screen (with no target too): their sales count in a category's contribution. */
   allPacks?: string[];
+  method?: SplitMethod;
 };
 /**
  * The numbers of a split by average sales (or previous targets) of the packs with a target: keep = the
@@ -219,11 +234,11 @@ export function catFirstNumbers(x: SplitCtx): { values: Record<string, number[]>
     // Each person's contribution in the category: (PAGO + average sales) ÷ 2 of all its packs, the packs
     // with sales but no target too (the same sums as the category table shows).
     const all = (x.allPacks ?? packs).filter((p) => (cat.get(p) ?? 'LRB-Others') === c);
-    const w = people.map((_p, i) => mixWeight(sumBench(all.map((p) => bench(p, i)))));
+    const w = people.map((_p, i) => methodWeight(x.method, sumBench(all.map((p) => bench(p, i)))));
     const per = splitByWeights(list.reduce((a, p) => a + Math.round(totals[p] ?? 0), 0), w, people.map((_p, i) => packSum(i, c)));
     people.forEach((pc, i) => { next[pc.key]![c] = per[i] ?? 0; });
   }
-  const r = splitNumbers('mix', true, { ...x, cats: next });
+  const r = splitNumbers(x.method === 'avg' ? 'avg' : 'mix', true, { ...x, cats: next });
   return { values: r.values, cats: next };
 }
 
@@ -237,7 +252,8 @@ export function changedCells(values: Record<string, number[]>, info: (p: string)
  * table: everything is split again. Above the table by pack (keep): only the packs move, each person keeps
  * their category (sub category) totals. Each pack adds up to its locked target.
  */
-export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, keep, direct, cats = {}, onCats, onSplit, onSaveSplit, saving }: {
+export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, keep, direct, cats = {}, onCats, onSplit, onSaveSplit, saving, method = 'mix', onMethod }: {
+  method?: SplitMethod; onMethod?: (m: SplitMethod) => void;
   ws: Workspace; codes: string[]; info: (p: string) => PackInfo; totals: Record<string, number>;
   editable: boolean; onApply: (next: Record<string, string[]>) => void; bench?: BenchFn; keep?: boolean;
   /** "Directly by pack": each pack between the people by the formula, no category totals kept. */
@@ -257,11 +273,12 @@ export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, ke
   const packs = codes.filter((p) => (totals[p] ?? 0) > 0);
   const hasPrev = !!bench && packs.some((p) => people.some((_c, i) => (bench(p, i)?.prev ?? 0) > 0));
   function numbers(kind: SplitKind): { values: Record<string, number[]>; cats?: CatTargets } {
-    const ctx = { ws, packs, info, totals, bench: bench!, cat, sub, cats };
+    const ctx = { ws, packs, info, totals, bench: bench!, cat, sub, cats, method };
+    if (kind === 'mix' && method === 'avg') kind = 'avg';
     // Directly by pack: every pack by the formula, the category totals are what it gives (not kept).
     if (direct) return { values: splitNumbers(kind, false, ctx).values, cats: {} };
     // The whole target again, by category first, then by pack (the totals typed are replaced).
-    if (!keep && kind === 'mix') return catFirstNumbers({ ...ctx, cats: {}, allPacks: codes });
+    if (!keep && kind !== 'prev') return catFirstNumbers({ ...ctx, cats: {}, allPacks: codes });
     return splitNumbers(kind, !!keep, ctx);
   }
   function run(kind: SplitKind, save?: boolean) {
@@ -286,7 +303,8 @@ export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, ke
       <b class="small">{tc(direct ? 'splitDirectTitle' : keep ? 'splitPacksTitle' : 'splitAllTitle')}</b>
       <button type="button" class="btn" disabled={!bench || !hasPrev} title={hasPrev ? undefined : tc('splitNoPrev')} data-testid={`split-prev-${id}`} onClick={() => run('prev')}>{tc('splitByPrev')}</button>
       <button type="button" class="btn" disabled={!bench} data-testid={`split-avg-${id}`} onClick={() => run('mix')}>{tc('splitAll')}</button>
-      <span class="muted small" data-testid="split-note">{tc('splitAllNote')}</span>
+      {onMethod && <MethodSelect value={method} onChange={onMethod} id={id} />}
+      <span class="muted small" data-testid="split-note">{tc(method === 'avg' ? 'splitAvgNote' : 'splitAllNote')}</span>
       {direct && onSaveSplit && <button type="button" class="btn primary" disabled={!bench || saving} data-testid="pack-save-split" title={tc('catSaveSplitHelp')} onClick={() => run('mix', true)}>{tc('catSaveSplit')}</button>}
       {!bench && <span class="muted small">{tc('splitNeedsBench')}</span>}
       {msg && <span class={`small ${msg.bad ? 'bad-text' : 'ok-text'}`} role="status" data-testid={`split-msg-${id}`}>{msg.text}</span>}
@@ -338,7 +356,7 @@ export function ShiftBar({ ws, codes, info, editable, onApply }: {
  * categories; type a new total for one person and the packs of that row are
  * rebalanced across the team (the pack totals stay locked).
  */
-export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, onSaveSplit, saving, cats = {}, onCats, catCheck, onReset }: {
+export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, onSaveSplit, saving, cats = {}, onCats, catCheck, onReset, method = 'mix' }: {
   ws: Workspace; codes: string[]; info: (p: string) => PackInfo; totals: Record<string, number>;
   editable: boolean; onApply: (next: Record<string, string[]>) => void; bench?: BenchFn;
   /** Saves the draft: the category totals typed, split by pack over the team. */
@@ -347,6 +365,7 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
   catCheck?: (c: Category) => PackCheck | undefined;
   /** Back to the numbers last saved, or to the starting target. */
   onReset?: (to: 'saved' | 'start') => void;
+  method?: SplitMethod;
   /** The category totals typed per person (child key → category → cases): they stay as typed when packs change. */
   cats?: CatTargets; onCats?: (next: CatTargets) => void;
 }) {
@@ -385,7 +404,7 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
     setErr(null);
     // The person's new total over the row's packs by their average sales of the months ticked, else their
     // current cases, else the pack targets.
-    const avg = packs.map((p) => mixWeight(bench?.(p, who)));
+    const avg = packs.map((p) => methodWeight(method, bench?.(p, who)));
     const cur = packs.map((p) => fin(info(p).nums[who]));
     const tw = packs.map((p) => totals[p] ?? 0);
     const w = avg.some((x) => x > 0) ? avg : cur.some((x) => x > 0) ? cur : tw.some((x) => x > 0) ? tw : packs.map(() => 1);
@@ -403,7 +422,7 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
       // The row adds up (Remaining 0): its packs by the team's average sales, each person keeping the total typed,
       // then the whole category as "Split by average sales" (packs only) does it, so that button changes nothing.
       const catList = codes.filter((p) => ((totals[p] ?? 0) > 0 || packs.includes(p)) && (cat.get(p) ?? 'LRB-Others') === (cat.get(packs[0]!) ?? 'LRB-Others'));
-      const seed = bench ? teamSplit('mix', catList, ws, bench, totals, cat) : toMatrix(catList, people.length, (p, i) => (packs.includes(p) ? next[p]![i]! : fin(info(p).nums[i])));
+      const seed = bench ? teamSplit(method === 'avg' ? 'avg' : 'mix', catList, ws, bench, totals, cat) : toMatrix(catList, people.length, (p, i) => (packs.includes(p) ? next[p]![i]! : fin(info(p).nums[i])));
       const row = structuredClone(seed);
       if (balancePacks(row, packs, cols, totals, want)) {
         const now = toMatrix(catList, people.length, (p, i) => (packs.includes(p) ? row.m![String(i)]![p] ?? 0 : fin(info(p).nums[i])));
@@ -424,7 +443,7 @@ export function ByCategory({ ws, codes, info, totals, editable, onApply, bench, 
     setErr(null);
     setMsg(null);
     try {
-      const r = catFirstNumbers({ ws, packs: codes.filter((p) => (totals[p] ?? 0) > 0), info, totals, bench, cat, sub, cats, allPacks: codes });
+      const r = catFirstNumbers({ ws, packs: codes.filter((p) => (totals[p] ?? 0) > 0), info, totals, bench, cat, sub, cats, allPacks: codes, method });
       const n = changedCells(r.values, info);
       onSaveSplit?.(r.values, r.cats);
       setMsg(n ? tc('splitChanged', { n: fmtNum(n) }) : tc('splitSame'));

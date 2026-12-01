@@ -21,6 +21,13 @@ export type CdWork = {
   colJ: Record<string, Record<string, number>>;
   /** Months the Commercial Director picked for the average sales (default: the cycle's months). */
   avgMonths?: string[];
+  /**
+   * The category totals typed on the category table: dept -> channel -> category -> cases. They stay as typed
+   * when packs change in the table by pack (the difference shows as a variance) and the pack split keeps them.
+   */
+  catT?: Record<string, Record<string, Record<string, number>>>;
+  /** Sales contribution: (average sales + PAGO) ÷ 2 (default), or the average sales only. */
+  method?: 'mix' | 'avg';
 };
 
 /** Column J is in use when any department has a value in it (older cycles). */

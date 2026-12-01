@@ -180,8 +180,24 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(cd.getByTestId('pack-rem-CSD_CANS150')).toHaveText('0');
   await expect(csdTarget).toHaveValue(/551/);
   await raise('550');
-  // Avg sales / PAGO / YAGO columns can be hidden and shown again.
+  // A Head's category total typed stays when a pack changes below: the variance shows; Save and split by pack
+  // spreads the total typed over its packs again (and saves).
   const catTable = cd.getByTestId('cd-by-category');
+  const csdHead = catTable.getByRole('textbox', { name: /^CSD (?!Target)/ }).first();
+  await csdHead.fill('560');
+  await csdHead.press('Tab');
+  await expect(cell).toHaveValue(/^560$/);
+  await cell.fill('600');
+  await cell.press('Tab');
+  await expect(csdHead).toHaveValue(/^560$/);
+  await expect(catTable).toContainText('-40 in packs');
+  await cd.getByTestId('cd-save-split').click();
+  await expect(cd.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+  await expect(cell).toHaveValue(/^560$/);
+  await expect(catTable).not.toContainText('in packs');
+  await raise('550');
+  await expect(cd.getByTestId('split-method-dept')).toHaveValue('mix');
+  // Avg sales / PAGO / YAGO columns can be hidden and shown again.
   await expect(catTable.getByRole('columnheader', { name: 'PAGO' }).first()).toBeVisible();
   await cd.getByTestId('cd-cat-bench').uncheck();
   await expect(catTable.getByRole('columnheader', { name: 'PAGO' })).toHaveCount(0);
@@ -189,6 +205,10 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(catTable.getByRole('columnheader', { name: 'PAGO' }).first()).toBeVisible();
   await cd.getByRole('tab', { name: 'vs PAGO sales' }).click();
   await expect(cd.getByTestId('head-sales-cat')).toContainText('CSD');
+  // vs PAGO: in % (default) or the PAGO sales themselves.
+  await expect(cd.getByTestId('cd-view-pct')).toBeChecked();
+  await cd.getByTestId('cd-view-abs').check();
+  await expect(cd.getByTestId('dept-table')).toBeVisible();
   await cd.getByRole('button', { name: 'Approve and return to Admin' }).click();
   await expect(cd.getByTestId('cd-status')).toHaveText('Submitted by the Commercial Director');
   // After the approval: the approval template for signing.

@@ -372,6 +372,21 @@ describe('categoryFirstSplit', () => {
     expect([pack('CSD_CANS150'), pack('CSD_PET1000')]).toEqual([600, 400]);
   });
 
+  it('average sales only: PAGO is left out of the contribution', async () => {
+    const { categoryFirstSplit, defaultDeptSplit: dds } = await import('../../src/web/cycle/compute');
+    // TT: avg 30, PAGO (2026-09) 90; MT: avg 30, PAGO 10 -> with PAGO 60 : 20; average only 30 : 30.
+    const s = { '2026-07': { R1: { CSD_CANS150: 0 }, M1: { CSD_CANS150: 50 } }, '2026-08': { R1: { CSD_CANS150: 0 }, M1: { CSD_CANS150: 30 } }, '2026-09': { R1: { CSD_CANS150: 90 }, M1: { CSD_CANS150: 10 } } };
+    const nt = { CSD_CANS150: 1000 };
+    const months = ['2026-07', '2026-08', '2026-09'];
+    const r = dds({ period: '2026-10', nt, org, sales: s, avgMonths: months, deptChannel: {}, method: 'avg' });
+    categoryFirstSplit({ dm: r.dm, nt, org, sales: s, period: '2026-10', avgMonths: months, method: 'avg' });
+    const dept = (d: string) => Object.values(r.dm[d] ?? {}).reduce((a, g) => a + (g.CSD_CANS150 ?? 0), 0);
+    expect([dept('1'), dept('2')]).toEqual([500, 500]);
+    const r2 = dds({ period: '2026-10', nt, org, sales: s, avgMonths: months, deptChannel: {} });
+    categoryFirstSplit({ dm: r2.dm, nt, org, sales: s, period: '2026-10', avgMonths: months });
+    expect(Object.values(r2.dm['1'] ?? {}).reduce((a, g) => a + (g.CSD_CANS150 ?? 0), 0)).toBe(750);
+  });
+
   it('counts the sales of the category packs with no target in the contribution, as the table shows them', async () => {
     const { categoryFirstSplit, defaultDeptSplit: dds } = await import('../../src/web/cycle/compute');
     const o: Org = { ...org, packs: [...org.packs, { code: 'CSD_PET1000', grp: 'CSD', active: true, sort: 3 }] };
