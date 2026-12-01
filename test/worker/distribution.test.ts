@@ -944,3 +944,52 @@ describe('approval chain (Manager -> Head -> Admin)', () => {
     expect((await nodeRow(month, area)).review_status).toBeNull();
   });
 });
+
+describe('the Head distributes for the whole team', () => {
+  const teamMode = (cookie: string, mode: string) => api('PUT', `/months/${month}/nodes/${head}/team-mode`, cookie, { mode });
+  const allow = (on: boolean) => run(env.DB,
+    `INSERT INTO cycles(ws, period, settings_json, updated_at) VALUES ('ops', '2026-10', ?, 'x')
+     ON CONFLICT(ws, period) DO UPDATE SET settings_json = excluded.settings_json`, JSON.stringify({ headTeam: on }));
+
+  it('only when the Admin allows it; then the Head fills every split below, sees them on Home and approves the department', async () => {
+    try {
+      await allow(false);
+      expect((await json(await getWs(headS, month, head))).team).toBeUndefined();
+      expect((await teamMode(headS, 'team')).status).toBe(409);
+      await allow(true);
+      expect((await json(await getWs(headS, month, head))).team).toEqual({ mode: 'managers', mine: true });
+      expect((await teamMode(areaS, 'team')).status).toBe(403); // not the Head
+      await headSubmits();
+      // Managers only: the head cannot touch the area's split.
+      let ws = await json(await getWs(headS, month, area));
+      expect(ws.editable).toBe(false);
+      expect((await teamMode(headS, 'team')).status).toBe(200);
+      expect((await json(await getWs(headS, month, head))).team.mode).toBe('team');
+      // Whole team: the area, then each supervisor, from the head's Home page.
+      const tasks = (await json(await api('GET', '/my/tasks', headS))) as unknown as Json[];
+      expect(tasks.filter((x) => x.forName).map((x) => x.nodeId).sort()).toEqual([area, supA, supB].sort());
+      ws = await json(await getWs(headS, month, area));
+      expect(ws.editable).toBe(true);
+      expect(ws.byHead).toBeUndefined();
+      expect((await json(await getWs(areaS, month, area))).byHead).toBe(true);
+      expect((await submit(headS, month, area, ws.version)).status).toBe(200);
+      for (const s of [supA, supB]) {
+        const w = await json(await getWs(headS, month, s));
+        expect((await submit(headS, month, s, w.version)).status).toBe(200);
+      }
+      expect(await grandTotals(month, tt)).toEqual(start);
+      // One approval for the whole department.
+      const r = await json(await api('GET', `/months/${month}/nodes/${head}/review`, headS));
+      expect(r.canApprove).toBe(true);
+      expect((await api('POST', `/months/${month}/nodes/${head}/approve`, headS)).status).toBe(200);
+      expect((await nodeRow(month, area)).review_status).toBe('approved');
+      expect((await one<{ approved_at: string | null }>(env.DB, `SELECT approved_at FROM month_depts WHERE month_id = ? AND dept_id = ?`, month, tt))!.approved_at).not.toBeNull();
+      // Back to Managers only: the head loses the area's tasks.
+      expect((await teamMode(headS, 'managers')).status).toBe(200);
+      const after = (await json(await api('GET', '/my/tasks', headS))) as unknown as Json[];
+      expect(after.some((x) => x.nodeId === area)).toBe(false);
+    } finally {
+      await run(env.DB, `DELETE FROM cycles WHERE ws = 'ops' AND period = '2026-10'`);
+    }
+  });
+});

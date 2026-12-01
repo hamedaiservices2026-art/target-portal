@@ -20,6 +20,8 @@ export type NodeRow = {
   status: NodeStatus; held_status: string | null; baseline_json: string | null; draft_json: string | null; version: number;
   cats_json?: string | null;
   split_json?: string | null;
+  /** Root node only: 'team' when the Head distributes for the whole team. */
+  team_mode?: string | null;
 };
 export type LeafRow = { leaf_id: number; node_id: number; route_code: string; salesman_id: string | null; v: Vec };
 

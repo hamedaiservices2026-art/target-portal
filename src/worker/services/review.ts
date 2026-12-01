@@ -8,7 +8,7 @@ import type { SessionUser } from '../auth';
 import { all, batch, one } from '../db';
 import type { Env } from '../index';
 import { auditStatement } from './audit';
-import { actsAs, conflict, loadDept, canView } from './distribution';
+import { actsAs, conflict, loadDept, canView, teamHead } from './distribution';
 import { reopenNode } from './flow';
 import { forbidden, notFound } from './masters';
 import { ADMINS, notifySql } from './notify';
@@ -70,13 +70,16 @@ export async function getReview(db: D1Database, user: SessionUser, monthId: numb
   const walk = (id: number) => { sub.add(id); for (const n of nodes) if (n.parent === id) walk(n.id); };
   walk(nodeId);
   const me = byId.get(nodeId)!;
-  const mine = actsAs(user, me.mgr);
+  const head = teamHead(d, user);
+  const mine = actsAs(user, me.mgr) || head;
+  // Whole-team mode: the Head approves the whole department at once, once every target is submitted.
+  const allIn = nodes.every((n) => n.status === 'submitted');
   const dept = await one<{ approvedAt: string | null; closedAt: string | null; closedBy: string | null }>(db,
     `SELECT md.approved_at AS approvedAt, md.closed_at AS closedAt, u.name AS closedBy FROM month_depts md LEFT JOIN users u ON u.id = md.closed_by
      WHERE md.month_id = ? AND md.dept_id = ?`, monthId, d.deptId);
   return {
     nodes: nodes.filter((n) => sub.has(n.id)).map((n) => ({ nodeId: n.id, state: st.get(n.id)!, reviewedAt: n.at, reviewedBy: n.by })),
-    canApprove: mine && st.get(nodeId) === 'ready',
+    canApprove: mine && (st.get(nodeId) === 'ready' || (head && me.parent === null && st.get(nodeId) !== 'approved' && allIn)),
     canReturn: mine && st.get(nodeId) !== 'approved' && me.status === 'submitted'
       ? nodes.filter((n) => n.parent === nodeId && n.status === 'submitted').map((n) => n.id) : [],
     dept: dept ?? { approvedAt: null, closedAt: null, closedBy: null },
@@ -102,17 +105,25 @@ export async function approveTeam(db: D1Database, user: SessionUser, monthId: nu
   const deptId = await deptOf(db, monthId, nodeId);
   const nodes = await deptNodes(db, monthId, deptId);
   const n = nodes.find((x) => x.id === nodeId)!;
-  if (!actsAs(user, n.mgr)) throw forbidden();
+  const { d } = await loadDept(db, monthId, nodeId, 'none');
+  const head = teamHead(d, user);
+  if (!actsAs(user, n.mgr) && !head) throw forbidden();
   const st = reviewStates(nodes).get(nodeId);
   if (st === 'approved') throw conflict('already_approved');
-  if (st !== 'ready') throw conflict('team_not_ready');
-  const now = new Date().toISOString();
   const root = n.parent === null;
+  // Whole-team mode: the Head filled every split, so approving the department approves every team in it.
+  const whole = head && root && nodes.every((x) => x.status === 'submitted');
+  if (st !== 'ready' && !whole) throw conflict('team_not_ready');
+  const now = new Date().toISOString();
+  const hasKids = new Set(nodes.map((x) => x.parent).filter((x): x is number => x !== null));
+  const below = whole ? nodes.filter((x) => x.id !== nodeId && hasKids.has(x.id) && x.review !== 'approved').map((x) => x.id) : [];
   const period = (await one<{ period: string }>(db, `SELECT period FROM months WHERE id = ?`, monthId))?.period ?? '';
   const res = await batch(db, [
     db.prepare(`UPDATE month_nodes SET review_status = 'approved', reviewed_at = ?, reviewed_by = ? WHERE month_id = ? AND node_id = ? AND review_status IS NULL AND status = 'submitted'`)
       .bind(now, user.id, monthId, nodeId),
-    auditStatement(db, user.id, 'node.approve', { monthId, nodeId }, { root }),
+    auditStatement(db, user.id, 'node.approve', { monthId, nodeId }, { root, ...(below.length ? { wholeTeam: below } : {}) }),
+    ...(below.length ? [db.prepare(`UPDATE month_nodes SET review_status = 'approved', reviewed_at = ?, reviewed_by = ?
+       WHERE month_id = ? AND node_id IN (SELECT value FROM json_each(?)) AND review_status IS NULL`).bind(now, user.id, monthId, JSON.stringify(below))] : []),
     ...(root ? [
       db.prepare(`UPDATE month_depts SET approved_at = ? WHERE month_id = ? AND dept_id = ?`).bind(now, monthId, deptId),
       notifySql(db, ADMINS, [], 'review_done', {
@@ -132,7 +143,8 @@ export async function returnMember(db: D1Database, env: Env, user: SessionUser, 
   const nodes = await deptNodes(db, monthId, deptId);
   const n = nodes.find((x) => x.id === nodeId)!;
   const c = nodes.find((x) => x.id === childId);
-  if (!actsAs(user, n.mgr)) throw forbidden();
+  const { d } = await loadDept(db, monthId, nodeId, 'none');
+  if (!actsAs(user, n.mgr) && !teamHead(d, user)) throw forbidden();
   if (!c || c.parent !== nodeId) throw notFound();
   if (n.review === 'approved') throw conflict('already_approved');
   await reopenNode(db, env, user.id, monthId, childId);

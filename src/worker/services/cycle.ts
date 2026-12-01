@@ -56,6 +56,8 @@ export type CycleSettings = {
   capPct: number | null;
   /** PAGO forecast closing set by the Admin before the send to the CD: days with sales and days left. */
   pagoFc?: { on: boolean; done: number; left: number } | null;
+  /** The Head may distribute for the whole team (Managers then Supervisors; KAMs then KAEs), not only to the Managers. */
+  headTeam?: boolean;
 };
 
 /** The Commercial Director's work (CD tabs 1-3). */
@@ -287,6 +289,10 @@ function parseSettings(body: Obj, period: string): CycleSettings {
       return v;
     };
     s.pagoFc = f === null ? null : { on: f?.on === true, done: day(f?.done, 'done'), left: day(f?.left, 'left') };
+  }
+  if (body.headTeam !== undefined) {
+    if (typeof body.headTeam !== 'boolean') throw bad('headTeam must be true or false');
+    s.headTeam = body.headTeam;
   }
   if (body.avgMonths !== undefined) {
     if (!Array.isArray(body.avgMonths) || body.avgMonths.length === 0 || body.avgMonths.length > 24) throw bad('avgMonths must list 1 to 24 months');

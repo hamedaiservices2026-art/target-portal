@@ -210,10 +210,10 @@ function SettingsStep({ ws, period, cycle, exists, onSaved }: { ws: Workspace; p
     setBusy(true);
     setErr(null);
     try {
-      await api('PUT', `/api/admin/cycle/${ws}/${period}/settings`, { deadlines: s.deadlines });
-      // One step for both: the deadlines apply to Operation and Key Account.
+      await api('PUT', `/api/admin/cycle/${ws}/${period}/settings`, { deadlines: s.deadlines, headTeam: !!s.headTeam });
+      // One step for both: the deadlines and the Head's whole-team option apply to Operation and Key Account.
       const other: Workspace = ws === 'ops' ? 'ka' : 'ops';
-      await api('PUT', `/api/admin/cycle/${other}/${period}/settings`, { deadlines: s.deadlines });
+      await api('PUT', `/api/admin/cycle/${other}/${period}/settings`, { deadlines: s.deadlines, headTeam: !!s.headTeam });
       onSaved();
     } catch (x) {
       setErr(errText(x));
@@ -239,6 +239,11 @@ function SettingsStep({ ws, period, cycle, exists, onSaved }: { ws: Workspace; p
         {dl('manager', tc('dlManager'))}
         {dl('supervisor', tc('dlSupervisor'))}
       </div>
+      <label class="small" style={{ display: 'block', margin: '8px 0' }}>
+        <input type="checkbox" checked={!!s.headTeam} onChange={(e) => setS({ ...s, headTeam: e.currentTarget.checked })} data-testid="head-team" />{' '}
+        <b>{tc('headTeamOpt')}</b>
+        <span class="muted small" style={{ display: 'block' }}>{tc('headTeamOptHelp')}</span>
+      </label>
       <p class="muted small">{tc('capInSetup')} <a href="/admin/cycle-setup">{tc('navSetup')}</a></p>
       <div class="actions">
         <button type="button" class="btn primary" disabled={busy} onClick={() => void save()}>{exists ? tc('save') : tc('openCycle')}</button>

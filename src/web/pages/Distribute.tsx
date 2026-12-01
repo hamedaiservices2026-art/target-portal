@@ -21,6 +21,7 @@ import { fmtDeadline, fmtPeriod } from '../format';
 import { fmtNum, t, tf, useLang, type TextKey } from '../i18n';
 import { BenchControls, ByCategory, DownloadTables, type SplitMethod, SalesmanPanel, ShiftBar, SplitBar, useBench } from './cycle/DistributeExtras';
 import { tc } from '../cycle/i18n';
+import { TeamModeBar } from './cycle/TeamMode';
 
 const GROUPS: PackGroup[] = ['CSD', 'Water', 'LRB-Others'];
 
@@ -532,6 +533,8 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         {ws.rules.rule3 && <span><b>{t('dsRule3h')}</b> {t('dsRule3')}</span>}
       </p>
 
+      <TeamModeBar ws={ws} mid={mid} nid={nid} onChanged={() => void load()} />
+      {ws.byHead && <div class="banner info" data-testid="by-head">{tc('teamByHead')}</div>}
       {readOnlyKey && <div class="banner info" data-testid="read-only">{t(readOnlyKey)}</div>}
       {stale && (
         <div class="banner bad" role="alert" data-testid="stale-banner">

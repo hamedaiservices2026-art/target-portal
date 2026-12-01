@@ -3,7 +3,7 @@
 // decided per node in services/distribution.ts.
 import { Hono } from 'hono';
 import { requireUser, type AppEnv } from '../auth';
-import { getBranch, getWorkspace, myTasks, saveDraft, submitNode } from '../services/distribution';
+import { getBranch, getWorkspace, myTasks, saveDraft, setTeamMode, submitNode } from '../services/distribution';
 import { bad, int, parseId } from '../services/masters';
 import { approveOnRootSubmit } from '../services/cycle';
 import { getDelegation, setDelegation } from '../services/delegation';
@@ -36,6 +36,7 @@ work.post('/api/months/:mid/nodes/:nid/submit', h(async (c, db, me, body) => {
   return c.json(out);
 }));
 
+work.put('/api/months/:mid/nodes/:nid/team-mode', h(async (c, db, _me, body) => c.json(await setTeamMode(db, c.var.user, ...ids(c), await body()))));
 work.get('/api/months/:mid/nodes/:nid/review', h(async (c, db) => c.json(await getReview(db, c.var.user, ...ids(c)))));
 work.get('/api/months/:mid/nodes/:nid/routes', h(async (c, db) => c.json(await branchRoutes(db, c.var.user, ...ids(c)))));
 work.post('/api/months/:mid/nodes/:nid/approve', h(async (c, db) => c.json(await approveTeam(db, c.var.user, ...ids(c)))));

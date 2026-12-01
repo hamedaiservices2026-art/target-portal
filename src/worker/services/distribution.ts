@@ -56,6 +56,10 @@ export interface Workspace {
   split: Record<string, Grid> | null;
   version: number;
   editable: boolean;
+  /** Root node, when the Admin lets Heads distribute for the whole team: the Head's choice. */
+  team?: { mode: 'team' | 'managers'; mine: boolean };
+  /** The Head distributes this split for the team (whole-team mode). */
+  byHead?: boolean;
 }
 
 export type BranchNode = { nodeId: number; parentId: number | null; name: string; manager: string; status: NodeStatus; totals: Grid };
@@ -90,6 +94,8 @@ export interface Dept extends Tree {
   capPct: number;
   rules: RulesSettings;
   packs: MonthPack[];
+  /** The Admin lets Heads distribute for the whole team in this cycle. */
+  headTeam?: boolean;
 }
 
 /** Depth of a node in the month tree (root = 0). */
@@ -184,13 +190,14 @@ export async function loadDept(db: D1Database, monthId: number, nodeId: number, 
     db.prepare(
       `SELECT m.id, m.period, m.deadline, m.packs_json, n.dept_id, d.code AS dept_code, d.workspace AS ws,
               (SELECT value FROM settings WHERE key = 'cap_pct') AS cap_pct,
-              (SELECT value FROM settings WHERE key = 'rules_json') AS rules_json
+              (SELECT value FROM settings WHERE key = 'rules_json') AS rules_json,
+              (SELECT json_extract(c.settings_json, '$.headTeam') FROM cycles c WHERE c.ws = d.workspace AND c.period = m.period) AS head_team
        FROM month_nodes n JOIN months m ON m.id = n.month_id JOIN departments d ON d.id = n.dept_id
        WHERE n.month_id = ? AND n.node_id = ?`,
     ).bind(monthId, nodeId),
     db.prepare(
       `SELECT mn.node_id, mn.parent_id, mn.name, mn.manager_user_id, u.name AS manager_name, mn.status, mn.held_status,
-              mn.baseline_json, mn.draft_json, mn.cats_json, mn.split_json, mn.version
+              mn.baseline_json, mn.draft_json, mn.cats_json, mn.split_json, mn.team_mode, mn.version
        FROM month_nodes mn LEFT JOIN users u ON u.id = mn.manager_user_id
        WHERE mn.month_id = ? AND mn.dept_id = ${deptOf}
        ORDER BY mn.name, mn.node_id`,
@@ -199,7 +206,7 @@ export async function loadDept(db: D1Database, monthId: number, nodeId: number, 
   if (scope !== 'none') stmts.push(leafQuery(db, monthId, nodeId, scope, true));
   const [head, nodesRes, leavesRes] = await batch(db, stmts);
   const h = head!.results[0] as
-    | { id: number; period: string; deadline: string | null; packs_json: string; dept_id: number; dept_code: string; ws: string | null; cap_pct: string | null; rules_json: string | null }
+    | { id: number; period: string; deadline: string | null; packs_json: string; dept_id: number; dept_code: string; ws: string | null; cap_pct: string | null; rules_json: string | null; head_team: number | null }
     | undefined;
   if (!h) throw notFound();
 
@@ -221,6 +228,7 @@ export async function loadDept(db: D1Database, monthId: number, nodeId: number, 
     capPct: capPctFrom(h.cap_pct),
     rules: parseRules(h.rules_json, capPctFrom(h.cap_pct)),
     packs,
+    headTeam: h.head_team === 1,
   };
   return { d, node: d.nodes.get(nodeId)! };
 }
@@ -236,6 +244,23 @@ const parseGrids = (json: string | null): Record<ChildKey, Grid> | null =>
 /** The user manages the node, or acts for its manager (Assign Target). */
 export function actsAs(user: Pick<SessionUser, 'id' | 'actFor'>, managerId: number | null | undefined): boolean {
   return managerId != null && (managerId === user.id || (user.actFor ?? []).includes(managerId));
+}
+
+/** The department's root node (the Head). */
+export function rootOf(d: Tree): NodeRow | undefined {
+  for (const n of d.nodes.values()) if (n.parent_id === null) return n;
+  return undefined;
+}
+
+/** The Head distributes for the whole team (the Admin allows it and the Head chose it): the user is that Head. */
+export function teamHead(d: Dept, user: Pick<SessionUser, 'id' | 'actFor'>): boolean {
+  const r = rootOf(d);
+  return !!d.headTeam && r?.team_mode === 'team' && actsAs(user, r.manager_user_id);
+}
+
+/** The user may change the node's split: its manager (or who acts for them), or the Head in whole-team mode. */
+export function canEdit(d: Dept, user: Pick<SessionUser, 'id' | 'actFor'>, nodeId: number): boolean {
+  return actsAs(user, d.nodes.get(nodeId)?.manager_user_id) || teamHead(d, user);
 }
 
 export function canView(d: Dept, user: SessionUser, nodeId: number): boolean {
@@ -413,7 +438,10 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
     cats: parseCats(node.cats_json ?? null),
     split: parseSplit(node.split_json ?? null, children.map((c) => c.key), d.codes),
     version: node.version,
-    editable: actsAs(user, node.manager_user_id) && node.status === 'in_progress',
+    editable: canEdit(d, user, nodeId) && node.status === 'in_progress',
+    // The Head's choice (root node, when the Admin allows it); byHead: the Head fills this split for the team.
+    ...(node.parent_id === null && d.headTeam ? { team: { mode: node.team_mode === 'team' ? 'team' as const : 'managers' as const, mine: actsAs(user, node.manager_user_id) } } : {}),
+    ...(node.parent_id !== null && d.headTeam && rootOf(d)?.team_mode === 'team' && !teamHead(d, user) ? { byHead: true } : {}),
   };
 }
 
@@ -433,13 +461,17 @@ export async function myTasks(db: D1Database, userId: number): Promise<TaskDto[]
   const rows = await all<TaskDto>(
     db,
     `SELECT mn.month_id AS monthId, m.period, mn.node_id AS nodeId, mn.name AS nodeName, d.code AS deptCode,
-            mn.status, m.deadline, CASE WHEN mn.manager_user_id = ? THEN NULL ELSE u.name END AS forName,
+            mn.status, m.deadline, CASE WHEN mn.manager_user_id = ? THEN NULL ELSE COALESCE(u.name, mn.name) END AS forName,
             EXISTS (SELECT 1 FROM month_nodes k WHERE k.month_id = mn.month_id AND k.parent_id = mn.node_id) AS team, mn.review_status AS review
      FROM month_nodes mn JOIN months m ON m.id = mn.month_id JOIN departments d ON d.id = mn.dept_id
      LEFT JOIN users u ON u.id = mn.manager_user_id
      WHERE mn.manager_user_id = ?
         OR mn.manager_user_id IN (SELECT g.from_user_id FROM delegations g JOIN users f ON f.id = g.from_user_id AND f.active = 1 WHERE g.to_user_id = ?)
-     ORDER BY m.period DESC, d.code, mn.name, mn.node_id`, userId, userId, userId);
+        OR (mn.parent_id IS NOT NULL AND EXISTS (
+              SELECT 1 FROM month_nodes r JOIN cycles c ON c.ws = d.workspace AND c.period = m.period
+               WHERE r.month_id = mn.month_id AND r.dept_id = mn.dept_id AND r.parent_id IS NULL AND r.team_mode = 'team'
+                 AND r.manager_user_id = ? AND json_extract(c.settings_json, '$.headTeam') = 1))
+     ORDER BY m.period DESC, d.code, mn.name, mn.node_id`, userId, userId, userId, userId);
   return rows.map(({ forName, team, review, ...r }) => ({ ...r, ...(forName ? { forName } : {}), ...(team ? { team: 1 } : {}), ...(review ? { review } : {}) }));
 }
 
@@ -543,7 +575,7 @@ function cleanCats(raw: unknown, keys: string[]): CatTargets | null {
 export async function saveDraft(db: D1Database, actorId: number, monthId: number, nodeId: number, body: Obj, actFor: number[] = []): Promise<{ version: number }> {
   const expected = version(body.version);
   const { d, node } = await loadDept(db, monthId, nodeId, 'direct');
-  if (!actsAs({ id: actorId, actFor }, node.manager_user_id)) throw forbidden();
+  if (!canEdit(d, { id: actorId, actFor }, nodeId)) throw forbidden();
   if (node.status !== 'in_progress') throw conflict('not_in_progress');
   const values = parseValues(body.values, childKeys(d, nodeId), d.codes);
   const cats = body.cats === undefined ? undefined : cleanCats(body.cats, childKeys(d, nodeId));
@@ -598,7 +630,7 @@ export async function submitWith(
   opts: { expectedVersion?: number; asManager?: boolean; actFor?: number[]; audit?: (used: 'draft' | 'baseline') => { action: string; detail: unknown } } = {},
 ): Promise<{ result: SubmitResult; used: 'draft' | 'baseline' }> {
   const { d, node } = await loadDept(db, monthId, nodeId, 'subtree');
-  if (opts.asManager && !actsAs({ id: actorId, actFor: opts.actFor }, node.manager_user_id)) throw forbidden();
+  if (opts.asManager && !canEdit(d, { id: actorId, actFor: opts.actFor }, nodeId)) throw forbidden();
   if (node.status !== 'in_progress') throw conflict('not_in_progress');
   if (node.parent_id !== null && d.nodes.get(node.parent_id)?.status !== 'submitted') throw conflict('parent_not_submitted');
   if (opts.expectedVersion !== undefined && opts.expectedVersion !== node.version) throw stale();
@@ -728,4 +760,26 @@ export async function submitWith(
   if (opened.length) await notifyTurnOpened(env, monthId, opened);
   if (deptComplete) await notifyDeptComplete(env, monthId, d.deptId);
   return { result: { version: node.version + 1, status: 'submitted', deptComplete }, used };
+}
+
+// ---------- the Head distributes for the whole team ----------
+
+/**
+ * The Head's choice, when the Admin allows it in the cycle: 'team' (the Head fills every Manager's and
+ * Supervisor's split too, as on the Assign Target screens) or 'managers' (the Head splits to the Managers only).
+ */
+export async function setTeamMode(db: D1Database, user: SessionUser, monthId: number, nodeId: number, body: Obj): Promise<{ mode: 'team' | 'managers' }> {
+  const mode = body.mode;
+  if (mode !== 'team' && mode !== 'managers') throw bad('mode must be team or managers');
+  const { d, node } = await loadDept(db, monthId, nodeId, 'none');
+  if (node.parent_id !== null) throw bad('only the Head chooses this');
+  if (!actsAs(user, node.manager_user_id) && user.role !== 'admin') throw forbidden();
+  if (!d.headTeam) throw conflict('the Admin has not allowed the Head to distribute for the whole team');
+  const now = new Date().toISOString();
+  await batch(db, [
+    db.prepare(`UPDATE month_nodes SET team_mode = ? WHERE month_id = ? AND node_id = ?`).bind(mode === 'team' ? 'team' : null, monthId, nodeId),
+    db.prepare(`INSERT INTO audit(at, user_id, action, month_id, node_id, detail_json) VALUES (?, ?, 'node.team_mode', ?, ?, ?)`)
+      .bind(now, user.id, monthId, nodeId, JSON.stringify({ mode })),
+  ]);
+  return { mode };
 }
