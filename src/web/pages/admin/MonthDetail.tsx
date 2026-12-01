@@ -503,7 +503,7 @@ function Board({ month, dept, onDeptChanged }: { month: Month; dept: Dept; onDep
 // ---------------------------------------------------------------- department
 
 function DeptCard({ month, dept, onChanged }: { month: Month; dept: Dept; onChanged: () => void }) {
-  useLang();
+  const [lang] = useLang();
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -550,6 +550,19 @@ function DeptCard({ month, dept, onChanged }: { month: Month; dept: Dept; onChan
       onChanged();
     }
   }
+  async function close() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api('POST', `/api/admin/months/${month.id}/depts/${dept.deptId}/close`);
+      say(() => tc('rvClosedNow', { dept: dept.name }));
+    } catch (x) {
+      setErr(monthErr(x));
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  }
   async function reset() {
     setErr(null);
     setFlash(null);
@@ -574,6 +587,15 @@ function DeptCard({ month, dept, onChanged }: { month: Month; dept: Dept; onChan
         {' · '}{tf('mcRoutesLoaded', { n: fmtNum(dept.leaves) })}
         {' · '}{t(loading ? 'mcStateLoadingHelp' : dept.state === 'running' ? 'mcStateRunningHelp' : 'mcStateCompleteHelp')}
       </p>
+      {!loading && (
+        <div class="banner small" data-testid="dept-review" style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <b>{tc('rvApprovalChain')}:</b>
+          <span data-testid="dept-review-state">{dept.closedAt ? tc('rvClosed', { at: fmtDateTime(dept.closedAt, lang) })
+            : dept.approvedAt ? tc('rvHeadApproved', { at: fmtDateTime(dept.approvedAt, lang) }) : tc('rvWaitingHead')}</span>
+          {dept.rootId != null && <a class="btn" data-testid="dept-view-targets" href={`/m/${month.id}/n/${dept.rootId}/branch`}>{tc('rvViewTargets')}</a>}
+          {dept.approvedAt && !dept.closedAt && <button type="button" class="btn primary" data-testid="dept-close" disabled={busy} onClick={close}>{tc('rvComplete')}</button>}
+        </div>
+      )}
       <div class="actions">
         {loading && (
           <button type="button" class={`btn${uploading ? '' : ' primary'}`} aria-expanded={uploading} onClick={() => setUploading(!uploading)}>

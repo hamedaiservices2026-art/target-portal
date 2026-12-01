@@ -7,6 +7,7 @@ import { getBranch, getWorkspace, myTasks, saveDraft, submitNode } from '../serv
 import { bad, int, parseId } from '../services/masters';
 import { approveOnRootSubmit } from '../services/cycle';
 import { getDelegation, setDelegation } from '../services/delegation';
+import { approveTeam, branchRoutes, getReview, notifyIfReady, returnMember } from '../services/review';
 import { h, p, type Ctx } from './handler';
 
 const work = new Hono<AppEnv>();
@@ -31,7 +32,14 @@ work.post('/api/months/:mid/nodes/:nid/submit', h(async (c, db, me, body) => {
   if (expectedVersion < 0) throw bad('version must be an integer of at least 0');
   const out = await submitNode(db, c.env, mid, nid, me, 'draft', { expectedVersion, asManager: true, actFor: c.var.user.actFor });
   await approveOnRootSubmit(db, c.var.user, mid, nid);
+  await notifyIfReady(db, mid, nid).catch(() => undefined);
   return c.json(out);
 }));
+
+work.get('/api/months/:mid/nodes/:nid/review', h(async (c, db) => c.json(await getReview(db, c.var.user, ...ids(c)))));
+work.get('/api/months/:mid/nodes/:nid/routes', h(async (c, db) => c.json(await branchRoutes(db, c.var.user, ...ids(c)))));
+work.post('/api/months/:mid/nodes/:nid/approve', h(async (c, db) => c.json(await approveTeam(db, c.var.user, ...ids(c)))));
+work.post('/api/months/:mid/nodes/:nid/return/:cid', h(async (c, db) =>
+  c.json(await returnMember(db, c.env, c.var.user, ...ids(c), parseId(p(c, 'cid'))))));
 
 export default work;

@@ -7,6 +7,7 @@ import {
 } from '../services/months';
 import { monthBoard, pushNode, reopenNode } from '../services/flow';
 import { exportDept, exportMonth } from '../services/export';
+import { closeDept } from '../services/review';
 import { parseId } from '../services/masters';
 import { h, p } from './handler';
 
@@ -47,5 +48,7 @@ months.post('/api/admin/months/:id/nodes/:nid/reopen', h(async (c, db, me, body)
 }));
 months.post('/api/admin/months/:id/nodes/:nid/push', h(async (c, db, me) =>
   c.json(await pushNode(db, c.env, me, parseId(p(c, 'id')), parseId(p(c, 'nid'))))));
+months.post('/api/admin/months/:id/depts/:deptId/close', h(async (c, db, me) =>
+  c.json(await closeDept(db, me, parseId(p(c, 'id')), parseId(p(c, 'deptId'))))));
 
 export default months;

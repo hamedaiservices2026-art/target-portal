@@ -117,15 +117,16 @@ export async function updateMonth(db: D1Database, actorId: number, id: number, b
 }
 
 export type MonthListDto = MonthDto & {
-  depts: { deptId: number; code: string; name: string; state: string; files: number; leaves: number }[];
+  depts: { deptId: number; code: string; name: string; state: string; files: number; leaves: number; approvedAt: string | null; closedAt: string | null; rootId: number | null }[];
 };
 
 export async function listMonths(db: D1Database): Promise<MonthListDto[]> {
   const months = await all<MonthDto>(
     db, `SELECT id, period, deadline, created_at AS createdAt FROM months ORDER BY period DESC`);
-  const depts = await all<{ month_id: number; deptId: number; code: string; name: string; state: string; files: number; leaves: number }>(
+  const depts = await all<{ month_id: number; deptId: number; code: string; name: string; state: string; files: number; leaves: number; approvedAt: string | null; closedAt: string | null; rootId: number | null }>(
     db,
-    `SELECT md.month_id, md.dept_id AS deptId, d.code, d.name, md.state,
+    `SELECT md.month_id, md.dept_id AS deptId, d.code, d.name, md.state, md.approved_at AS approvedAt, md.closed_at AS closedAt,
+            (SELECT r.node_id FROM month_nodes r WHERE r.month_id = md.month_id AND r.dept_id = md.dept_id AND r.parent_id IS NULL LIMIT 1) AS rootId,
             (SELECT COUNT(*) FROM month_files f WHERE f.month_id = md.month_id AND f.dept_id = md.dept_id) AS files,
             (SELECT COUNT(*) FROM month_leaves l WHERE l.month_id = md.month_id AND l.dept_id = md.dept_id) AS leaves
      FROM month_depts md JOIN departments d ON d.id = md.dept_id

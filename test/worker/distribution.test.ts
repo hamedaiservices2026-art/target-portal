@@ -681,8 +681,8 @@ describe('my tasks and branch', () => {
     const res = await api('GET', '/my/tasks', areaS);
     expect(res.status).toBe(200);
     expect(await json(res)).toEqual([
-      { monthId: nov, period: '2026-11', nodeId: area, nodeName: 'Area', deptCode: 'TT', status: 'waiting', deadline: '2026-11-20' },
-      { monthId: month, period: '2026-10', nodeId: area, nodeName: 'Area', deptCode: 'TT', status: 'in_progress', deadline: '2026-10-25' },
+      { monthId: nov, period: '2026-11', nodeId: area, nodeName: 'Area', deptCode: 'TT', status: 'waiting', deadline: '2026-11-20', team: 1 },
+      { monthId: month, period: '2026-10', nodeId: area, nodeName: 'Area', deptCode: 'TT', status: 'in_progress', deadline: '2026-10-25', team: 1 },
     ]);
     expect(await json(await api('GET', '/my/tasks', admin))).toEqual([]);
     expect((await api('GET', '/my/tasks', null)).status).toBe(401);
@@ -886,5 +886,61 @@ describe('Assign Target (delegation)', () => {
     expect(a.canAssign).toBe(true);
     expect(a.team.map((m: Json) => m.username).sort()).toEqual(['supa', 'supb']);
     expect((await putDel(areaS, [supBU])).status).toBe(200);
+  });
+});
+
+describe('approval chain (Manager -> Head -> Admin)', () => {
+  const review = async (cookie: string, node: number) => json(await api('GET', `/months/${month}/nodes/${node}/review`, cookie));
+  const approve = (cookie: string, node: number) => api('POST', `/months/${month}/nodes/${node}/approve`, cookie);
+  async function supSubmits(cookie: string, node: number) {
+    const ws = await json(await getWs(cookie, month, node));
+    expect((await submit(cookie, month, node, ws.version)).status).toBe(200);
+  }
+
+  it('the Manager approves once every Supervisor submitted, then the Head, then Admin completes', async () => {
+    await areaMoves50();
+    // Not ready while a supervisor has not submitted.
+    expect((await review(areaS, area)).canApprove).toBe(false);
+    expect((await approve(areaS, area)).status).toBe(409);
+    await supSubmits(supAS, supA);
+    await supSubmits(supBS, supB);
+    const notes = await all<{ user_id: number }>(env.DB, `SELECT user_id FROM notifications WHERE kind = 'review_ready'`);
+    expect(notes.map((n) => n.user_id)).toContain(areaU);
+    // The head cannot approve before the manager.
+    expect((await review(headS, head)).canApprove).toBe(false);
+    expect((await approve(supAS, area)).status).toBe(403);
+    const r = await review(areaS, area);
+    expect(r.canApprove).toBe(true);
+    expect(r.canReturn.sort()).toEqual([supA, supB].sort());
+    expect((await approve(areaS, area)).status).toBe(200);
+    expect((await review(headS, head)).canApprove).toBe(true);
+    // Admin cannot complete before the head approved.
+    expect((await api('POST', `/admin/months/${month}/depts/${tt}/close`, admin)).status).toBe(409);
+    expect((await approve(headS, head)).status).toBe(200);
+    expect((await one<{ approved_at: string | null }>(env.DB, `SELECT approved_at FROM month_depts WHERE month_id = ? AND dept_id = ?`, month, tt))!.approved_at).not.toBeNull();
+    expect((await api('POST', `/admin/months/${month}/depts/${tt}/close`, admin)).status).toBe(200);
+    const list = await json(await api('GET', '/admin/months', admin));
+    const dept = list.months.find((m: Json) => m.id === month).depts.find((d: Json) => d.deptId === tt);
+    expect(dept.closedAt).not.toBeNull();
+    expect(dept.rootId).toBe(head);
+    // By route: every route with its targets.
+    const routes = await json(await api('GET', `/months/${month}/nodes/${head}/routes`, admin));
+    expect(routes.routes.map((x: Json) => x.route).sort()).toEqual(['R1', 'R2', 'R3', 'R4']);
+  });
+
+  it('the Manager returns a Supervisor: they open again and the approval waits for the resubmit', async () => {
+    await areaMoves50();
+    await supSubmits(supAS, supA);
+    await supSubmits(supBS, supB);
+    const res = await api('POST', `/months/${month}/nodes/${area}/return/${supA}`, areaS);
+    expect(res.status).toBe(200);
+    expect((await nodeRow(month, supA)).status).toBe('in_progress');
+    expect((await json(res)).canApprove).toBe(false);
+    await supSubmits(supAS, supA);
+    expect((await review(areaS, area)).canApprove).toBe(true);
+    // A reopen above clears approvals.
+    expect((await approve(areaS, area)).status).toBe(200);
+    expect((await api('POST', `/admin/months/${month}/nodes/${supB}/reopen`, admin)).status).toBe(200);
+    expect((await nodeRow(month, area)).review_status).toBeNull();
   });
 });

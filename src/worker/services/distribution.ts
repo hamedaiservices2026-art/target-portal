@@ -64,6 +64,10 @@ export type TaskDto = {
   monthId: number; period: string; nodeId: number; nodeName: string; deptCode: string; status: NodeStatus; deadline: string | null;
   /** Assign Target: the manager this task is done for (null: the user's own). */
   forName?: string | null;
+  /** The node has a team of nodes below it: it reviews and approves their targets. */
+  team?: number;
+  /** 'approved' once the team's targets are approved. */
+  review?: string | null;
 };
 
 export type SubmitResult = { version: number; status: 'submitted'; deptComplete: boolean };
@@ -429,13 +433,14 @@ export async function myTasks(db: D1Database, userId: number): Promise<TaskDto[]
   const rows = await all<TaskDto>(
     db,
     `SELECT mn.month_id AS monthId, m.period, mn.node_id AS nodeId, mn.name AS nodeName, d.code AS deptCode,
-            mn.status, m.deadline, CASE WHEN mn.manager_user_id = ? THEN NULL ELSE u.name END AS forName
+            mn.status, m.deadline, CASE WHEN mn.manager_user_id = ? THEN NULL ELSE u.name END AS forName,
+            EXISTS (SELECT 1 FROM month_nodes k WHERE k.month_id = mn.month_id AND k.parent_id = mn.node_id) AS team, mn.review_status AS review
      FROM month_nodes mn JOIN months m ON m.id = mn.month_id JOIN departments d ON d.id = mn.dept_id
      LEFT JOIN users u ON u.id = mn.manager_user_id
      WHERE mn.manager_user_id = ?
         OR mn.manager_user_id IN (SELECT g.from_user_id FROM delegations g JOIN users f ON f.id = g.from_user_id AND f.active = 1 WHERE g.to_user_id = ?)
      ORDER BY m.period DESC, d.code, mn.name, mn.node_id`, userId, userId, userId);
-  return rows.map(({ forName, ...r }) => (forName ? { ...r, forName } : r));
+  return rows.map(({ forName, team, review, ...r }) => ({ ...r, ...(forName ? { forName } : {}), ...(team ? { team: 1 } : {}), ...(review ? { review } : {}) }));
 }
 
 // ---------- open a turn ----------

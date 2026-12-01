@@ -158,3 +158,23 @@ test('Assign Target: the head assigns their distribution to a team member, who s
   await page.getByTestId('asg-save').click();
   await expect(page.getByTestId('asg-msg')).toContainText('Saved');
 });
+
+test('approval chain: the head reviews the team by supervisor and by route, approves, and Admin completes the cycle', async ({ page }) => {
+  await signIn(page, 'sup1');
+  await expect(page.getByTestId('user-name')).toBeVisible();
+  await ensureSupSubmitted(page);
+  await page.context().clearCookies();
+  await signIn(page, 'head1');
+  const seedMonth = page.getByTestId('month-group').filter({ hasText: 'Oct 2026' });
+  await seedMonth.getByTestId('task-review').click();
+  await expect(page).toHaveURL(/\/m\/1\/n\/1\/branch$/);
+  await expect(page.getByTestId('review-state')).toContainText('Ready for your approval');
+  await page.getByTestId('branch-view-sup').check();
+  await expect(page.getByTestId('sup-row')).toHaveCount(1);
+  await page.getByTestId('branch-view-route').check();
+  await expect(page.getByTestId('route-row').first()).toBeVisible();
+  if (process.env.SHOT) await page.screenshot({ path: '/tmp/claude-0/-home-user/d185b21e-8a0f-547c-9777-be58d6386cb8/scratchpad/review.png', fullPage: true });
+  await page.getByTestId('review-approve').click();
+  await expect(page.getByTestId('review-msg')).toContainText('Approved');
+  await expect(page.getByTestId('review-state')).toContainText('Approved');
+});
