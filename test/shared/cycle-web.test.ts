@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, segmentChannel, withSalesPacks, balancePacks, keepCategoryTotals, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
+import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, segmentChannel, deptSalesTotals, withSalesPacks, balancePacks, keepCategoryTotals, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
 import { packIndex, parseAop, parseChannelGrid, parseNewTargetByPack, parsePrevTargets, parseSales, sheetMonth } from '../../src/web/cycle/parsers';
 
 const idx = packIndex(['CSD_CANS150', 'CSD_PET2250', 'AquafinA_330', 'LIT_PET500']);
@@ -146,6 +146,16 @@ describe('cycle compute', () => {
     // M1 leaves its MT key and splits by segment; V9 (no hierarchy, Wholesale) is MT Bulk; TT and X1 (not an MT segment) stay out.
     expect(adj).toEqual({ '2\u0000MT': { CSD_CANS150: -10 + 6 }, '2\u0000MT SSV': { CSD_CANS150: 4 }, '2\u0000MT Bulk': { CSD_CANS150: 7 } });
     expect(segmentAdjust(org, routes, seg)).toBeNull();
+  });
+
+  it('department sales totals: Total MT takes the MT, MT SSV and MT Bulk segments (Key Account ratio)', () => {
+    const o: Org = { ...org, depts: [org.depts[0]!, { ...org.depts[1]!, channels: [...org.depts[1]!.channels, { channel: 'MT Bulk', grp: 'MT' }] }] };
+    const routes = { R1: { CSD_CANS150: 9 }, M1: { CSD_CANS150: 10 }, V9: { CSD_CANS150: 7 }, X1: { CSD_CANS150: 4 } };
+    const extra = { M1: { seg: { 'Modern Trade': { CSD_CANS150: 6 }, 'Self Service': { CSD_CANS150: 4 } } }, V9: { seg: { Wholesale: { CSD_CANS150: 7 } } } };
+    const t = deptSalesTotals(o, routes, extra);
+    // MT: M1 (10) + V9 (7, Wholesale with no hierarchy -> MT Bulk); TT: R1 (9).
+    expect(t.get(2)).toBe(17);
+    expect(t.get(1)).toBe(9);
   });
 
   it('sales file: the Customer Segment column is kept by route', () => {

@@ -886,3 +886,18 @@ export function categoryFirstSplit(args: {
   }
   return ok;
 }
+
+/**
+ * Total sales of each department in one month (deptId -> cases), as the CD counts them: the routes of the
+ * department, with the MT, MT SSV and MT Bulk channels taken from the customer segments (Total MT).
+ */
+export function deptSalesTotals(org: Org, routes: Record<string, Grid>, extra: Record<string, unknown> | undefined): Map<number, number> {
+  const idx = routeIndex(org);
+  const out = new Map<number, number>();
+  const add = (d: number, n: number) => out.set(d, (out.get(d) ?? 0) + n);
+  for (const [r, g] of Object.entries(routes)) { const i = idx.get(r); if (i) add(i.deptId, total(g)); }
+  const seg: Record<string, Record<string, Grid>> = {};
+  for (const [r, x] of Object.entries(extra ?? {})) { const sg = (x as { seg?: Record<string, Grid> } | null)?.seg; if (sg) seg[r] = sg; }
+  for (const [k, g] of Object.entries(segmentAdjust(org, routes, seg) ?? {})) add(Number(k.split('\u0000')[0]), total(g));
+  return out;
+}
