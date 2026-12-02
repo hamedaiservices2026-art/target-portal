@@ -1085,6 +1085,11 @@ export const CY = {
   calcSavedView: ["These are the targets applied and sent to the Heads ({at}). To change them, click \"Recalculate\": your saved edits come back, and the sent targets stay as they are until you apply again.", "هذه هي الأهداف المطبقة والمرسلة إلى رؤساء الأقسام ({at}). لتغييرها اضغط \"إعادة الحساب\": تعود تعديلاتك المحفوظة، وتبقى الأهداف المرسلة كما هي حتى تطبق من جديد."],
   allDeptsOpt: ["All departments", "كل الأقسام"],
   totalLrb: ["Total LRB", "إجمالي LRB"],
+  urAllPw: ["One password for all users:", "كلمة مرور واحدة لكل المستخدمين:"],
+  urAllPwSet: ["Set for all users", "تعيين لكل المستخدمين"],
+  urAllPwConfirm: ["Yes, change every user's password", "نعم، غيّر كلمة مرور كل المستخدمين"],
+  urAllPwHelp: ["Every active user (not the admins) gets this password, is signed out, and must change it at the next sign-in.", "يحصل كل مستخدم نشط (عدا المسؤولين) على كلمة المرور هذه، ويُسجَّل خروجه، ويجب أن يغيّرها عند الدخول التالي."],
+  urAllPwDone: ["Password set for {n} users. Each one must change it at the next sign-in.", "تم تعيين كلمة المرور لـ {n} مستخدم. يجب على كل منهم تغييرها عند الدخول التالي."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],
