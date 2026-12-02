@@ -237,16 +237,22 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   for (const x of org.leaves) names.set(`r:${x.routeCode}`, `${ws === 'ka' ? 'KAE' : tc('route')} ${x.routeCode}`);
   const calcOf = (d: string) => cur.depts.find((x) => String(x.deptId) === d) ?? null;
   const baseOf = (d: string) => curBase.depts.find((x) => String(x.deptId) === d) ?? null;
-  const tree = deptSel ? deptTree(org, Number(deptSel)) : null;
-  const rows = tree ? flatten(tree, names) : [];
+  // "All departments": every Head's tree one after the other (one Excel download with every route).
+  const rowDept = new Map<string, string>();
+  const rows = (deptSel === 'all' ? deptIds : deptSel ? [deptSel] : []).flatMap((d) => {
+    const tree = deptTree(org, Number(d));
+    const rs = tree ? flatten(tree, names) : [];
+    for (const r of rs) rowDept.set(r.id, d);
+    return deptSel === 'all' ? rs.map((r) => (r.level === 0 ? { ...r, name: `${deptName(d)} · ${r.name}` } : r)) : rs;
+  });
+  const dOf = (id: string) => rowDept.get(id) ?? deptSel;
   const levelName = (r: TreeRow) => (r.level === 0 ? tc('lvHead') : r.leaf ? (ws === 'ka' ? 'KAE' : tc('lvRoute')) : r.level === 1 ? (ws === 'ka' ? 'KAM' : tc('lvManager')) : tc('lvSupervisor'));
-  const dc = calcOf(deptSel);
-  const targetOf = (id: string, p: string, c = dc): number => {
+  const targetOf = (id: string, p: string, c = calcOf(dOf(id))): number => {
     if (!c) return 0;
     return id.startsWith('r:') ? c.result.routes[id]?.[p] ?? 0 : c.result.nodes[id]?.[p] ?? 0;
   };
   const avgOfRow = (r: TreeRow, packs: string[]) => r.routes.reduce((s, x) => s + sumPacks(routeAvg.get(x), packs), 0);
-  const deptPacks = Object.keys(dept[deptSel] ?? {});
+  const deptPacks = deptSel === 'all' ? [...new Set(deptIds.flatMap((d) => Object.keys(dept[d] ?? {})))] : Object.keys(dept[deptSel] ?? {});
   const catPacks = (c: Category) => deptPacks.filter((p) => (cats.get(p) ?? 'LRB-Others') === c);
   const rowById = new Map(rows.map((r) => [r.id, r]));
 
@@ -284,7 +290,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
 
   const shown = rowById.get(showSel) ?? rows[0] ?? null;
   const shownParent = shown?.parent ? rowById.get(shown.parent) ?? null : null;
-  const bc = baseOf(deptSel);
+  const bc = shown ? baseOf(dOf(shown.id)) : null;
   function edit(id: string, p: string, n: number) {
     setFixed((f) => ({ ...f, [id]: { ...(f[id] ?? {}), [p]: n } }));
     setMsg(null);
@@ -320,7 +326,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
           if (!packs.length) return [];
           const catAvg = avgOfRow(shown, packs);
           const catT = packs.reduce((s, p) => s + targetOf(shown.id, p), 0);
-          const catRef = packs.reduce((s, p) => s + (shown.level === 0 ? dept[deptSel]?.[p] ?? 0 : targetOf(shown.id, p, bc)), 0);
+          const catRef = packs.reduce((s, p) => s + (shown.level === 0 ? dept[dOf(shown.id)]?.[p] ?? 0 : targetOf(shown.id, p, bc)), 0);
           return [
             <tr key={c} class="sub l2"><td>{c}</td><td class="num">{fmtNum(Math.round(catAvg))}</td><td class="num">{shown.level === 0 ? '100.00%' : fmtPct(shownParent && avgOfRow(shownParent, packs) > 0 ? catAvg / avgOfRow(shownParent, packs) : null, 2)}</td>
               <td class="num">{fmtNum(catT)}</td><td class="num">{fmtNum(catRef)}</td><td class="num">{catT - catRef === 0 ? '±0' : fmtNum(catT - catRef)}</td><td /></tr>,
@@ -328,7 +334,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
               const a = avgOfRow(shown, [p]);
               const share = shown.level === 0 ? (catAvg > 0 ? a / catAvg : null) : (shownParent && avgOfRow(shownParent, [p]) > 0 ? a / avgOfRow(shownParent, [p]) : null);
               const t = targetOf(shown.id, p);
-              const ref = shown.level === 0 ? dept[deptSel]?.[p] ?? 0 : targetOf(shown.id, p, bc);
+              const ref = shown.level === 0 ? dept[dOf(shown.id)]?.[p] ?? 0 : targetOf(shown.id, p, bc);
               const isFixed = fixed[shown.id]?.[p] !== undefined;
               return (
                 <tr key={p} class={isFixed ? 'edited' : ''}>
@@ -477,8 +483,9 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
       <Section title={tc('contribTitle')} right={<Tabs<'cat' | 'pack'> value={view} onChange={setView} items={[{ id: 'cat', label: tc('byCategory') }, { id: 'pack', label: tc('byPack') }]} />}>
         <div class="toolbar">
           <label class="small">{tc('head')}{' '}
-            <select value={deptSel} onChange={(e) => { setDeptSel(e.currentTarget.value); setShowSel(''); }}>
+            <select data-testid="calc-dept" value={deptSel} onChange={(e) => { setDeptSel(e.currentTarget.value); setShowSel(''); }}>
               {deptIds.map((d) => <option key={d} value={d}>{deptName(d)}</option>)}
+              <option value="all">{tc('allDeptsOpt')}</option>
             </select>
           </label>
           {nEdits > 0 && <span class="pill warn">{tc('nEdits', { n: nEdits })}</span>}

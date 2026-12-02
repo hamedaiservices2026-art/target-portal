@@ -270,6 +270,10 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(page.getByTestId('apply-calc')).toHaveCount(0);
   await page.getByTestId('calc-run').click();
   await expect(page.getByTestId('calc-saved')).toHaveCount(0);
+  // All departments: every Head's tree in one table (one Excel download with every route).
+  const one = await page.getByTestId('contribution-cat').locator('tbody tr').count();
+  await page.getByTestId('calc-dept').selectOption('all');
+  expect(await page.getByTestId('contribution-cat').locator('tbody tr').count()).toBeGreaterThanOrEqual(one);
   await expect(page.getByText('Matches').first()).toBeVisible();
   // The export is the MTFL file.
   const [dlM] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export target (MTFL)' }).click()]);

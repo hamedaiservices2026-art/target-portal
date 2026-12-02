@@ -1083,6 +1083,7 @@ export const CY = {
   wfResetDone: ["{name} starts again from the target they received.", "يبدأ {name} من جديد من الهدف الذي استلمه."],
   calcRecalc: ["Recalculate", "إعادة الحساب"],
   calcSavedView: ["These are the targets applied and sent to the Heads ({at}). To change them, click \"Recalculate\": your saved edits come back, and the sent targets stay as they are until you apply again.", "هذه هي الأهداف المطبقة والمرسلة إلى رؤساء الأقسام ({at}). لتغييرها اضغط \"إعادة الحساب\": تعود تعديلاتك المحفوظة، وتبقى الأهداف المرسلة كما هي حتى تطبق من جديد."],
+  allDeptsOpt: ["All departments", "كل الأقسام"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],
