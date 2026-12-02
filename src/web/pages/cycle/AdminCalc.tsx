@@ -17,7 +17,7 @@ import { useSession } from '../../session';
 import { errText } from '../../components/AdminBits';
 import { fmtDateTime } from '../../format';
 import { fmtNum, useLang } from '../../i18n';
-import { calculate, catMap, inPackOrder, deptTree, routeAverages, subMap, sumCat, total, type Grid } from '../../cycle/compute';
+import { calculate, channelFixed, catMap, inPackOrder, deptTree, routeAverages, subMap, sumCat, total, type Grid } from '../../cycle/compute';
 import { tc } from '../../cycle/i18n';
 import { loadMonthData, loadRouteData, useAsync } from '../../cycle/load';
 import { Checks, fmtPct, MonthPicker, monthsLabel, NumCell, Section, Tabs, writeWorkbook } from '../../cycle/ui';
@@ -74,11 +74,11 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
     const [sales, prev, nt] = await Promise.all([
       loadRouteData(ws, 'sales', months.includes(pm) ? months : [...months, pm]),
       loadRouteData(ws, 'prev_target', [period, pm]),
-      loadMonthData<{ mode: string; byPack: Grid; byLeaf?: Record<string, Grid> }>(ws, 'new_target'),
+      loadMonthData<{ mode: string; byPack: Grid; byLeaf?: Record<string, Grid>; byChannel?: Record<string, Grid> }>(ws, 'new_target'),
     ]);
     const salesmen: Record<string, string> = {};
     for (const m of [pm, period]) for (const [r, x] of Object.entries(prev.extra[m] ?? {})) if (x?.salesmanId) salesmen[r] = String(x.salesmanId);
-    return { sales: sales.data, routeTargets: prev.data[period] ?? prev.data[pm] ?? {}, upload: nt[period] ?? null, salesmen };
+    return { sales: sales.data, extra: sales.extra as Record<string, Record<string, unknown>>, routeTargets: prev.data[period] ?? prev.data[pm] ?? {}, upload: nt[period] ?? null, salesmen };
   } : null, [ws, period, months.join(',')]);
 
   async function setMonths(m: string[]) {
@@ -96,11 +96,30 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   const useUploaded = basis === 'uploaded' && !!uploadedLeaf;
 
   const routeAvg = useMemo(() => (data.data ? routeAverages(data.data.sales, months, org.leaves.map((x) => x.routeCode)) : new Map<string, Grid>()), [data.data, org]);
+  // The channel targets (the CD's split by department & channel, else the file by channel): each member under
+  // the Head first gets the target of their channel(s) (MT + MT SSV, MT Bulk…), not a share of the total by sales.
+  const chanFixed = useMemo(() => {
+    if (!dept || !data.data) return {};
+    let ct: Record<string, Record<string, Grid>> | null = cycle.cd?.dm && Object.keys(cycle.cd.dm).length ? cycle.cd.dm : null;
+    if (!ct && data.data.upload?.mode === 'dept' && data.data.upload.byChannel) {
+      ct = {};
+      for (const [c, g] of Object.entries(data.data.upload.byChannel)) {
+        const d = org.depts.find((x) => x.channels.some((y) => y.channel === c));
+        if (d) (ct[String(d.id)] ??= {})[c] = g;
+      }
+    }
+    return ct ? channelFixed({ org, dept, channelTarget: ct, sales: data.data.sales, extra: data.data.extra, months }) : {};
+  }, [dept, data.data, cycle.cd, org, months.join(',')]);
+  const withChan = (f: Record<string, Grid>) => {
+    const out: Record<string, Grid> = Object.fromEntries(Object.entries(chanFixed).map(([k, g]) => [k, { ...g }]));
+    for (const [k, g] of Object.entries(f)) out[k] = { ...(out[k] ?? {}), ...g };
+    return out;
+  };
   const base = useMemo(() => (dept && data.data && ran && months.length
-    ? calculate({ org, dept, sales: data.data.sales, avgMonths: months, routeTargets: data.data.routeTargets, uploadedLeaf: useUploaded ? uploadedLeaf : null, period, method })
-    : null), [dept, data.data, ran, useUploaded, org, method]);
+    ? calculate({ org, dept, sales: data.data.sales, avgMonths: months, routeTargets: data.data.routeTargets, uploadedLeaf: useUploaded ? uploadedLeaf : null, fixed: Object.keys(chanFixed).length ? chanFixed : undefined, period, method })
+    : null), [dept, data.data, ran, useUploaded, org, method, chanFixed]);
   const live = useMemo(() => (dept && data.data && ran && months.length && Object.keys(fixed).length
-    ? calculate({ org, dept, sales: data.data.sales, avgMonths: months, routeTargets: data.data.routeTargets, uploadedLeaf: useUploaded ? uploadedLeaf : null, fixed, period, method })
+    ? calculate({ org, dept, sales: data.data.sales, avgMonths: months, routeTargets: data.data.routeTargets, uploadedLeaf: useUploaded ? uploadedLeaf : null, fixed: withChan(fixed), period, method })
     : base), [base, fixed]);
 
   if (!dept) return <p class="card muted">{cycle.settings.cdStep ? tc('calcWaitCd') : tc('calcWaitDept')}</p>;

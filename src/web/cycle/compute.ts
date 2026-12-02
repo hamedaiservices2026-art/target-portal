@@ -901,3 +901,64 @@ export function deptSalesTotals(org: Org, routes: Record<string, Grid>, extra: R
   for (const [k, g] of Object.entries(segmentAdjust(org, routes, seg) ?? {})) add(Number(k.split('\u0000')[0]), total(g));
   return out;
 }
+
+/**
+ * The Admin calculator keeps the channel targets of a department with channels (MT, MT SSV, MT Bulk): each
+ * member right under the Head (a Manager, or a route) first gets the target of the channel(s) they sell in,
+ * per pack, instead of a share of the department total by sales. A member's channels are their sales by
+ * the sales file's customer segment (Modern Trade -> MT, Self Service -> MT SSV, Wholesale -> MT Bulk), else
+ * by their routes' channel. A channel nobody sells in is shared by total sales. The result is the calculator's
+ * fixed amounts ('n:<node id>' / 'r:<route>' -> pack -> cases); below each member the split goes on as usual.
+ */
+export function channelFixed(args: {
+  org: Org; dept: Record<string, Grid>; channelTarget: Record<string, Record<string, Grid>>;
+  sales: RouteMonthData; extra: Record<string, Record<string, unknown>>; months: Month[];
+}): Record<string, Grid> {
+  const { org, dept, channelTarget, sales, extra, months } = args;
+  const out: Record<string, Grid> = {};
+  const keyOf = salesChannelKey(org);
+  for (const [d, chans] of Object.entries(channelTarget)) {
+    const dd = org.depts.find((x) => String(x.id) === d);
+    if (!dd || dd.channels.length < 2 || !dept[d]) continue;
+    const root = deptTree(org, Number(d));
+    if (!root || root.children.length < 2) continue;
+    const kids = root.children;
+    const routesOf = (n: CascadeNode): string[] => (n.children.length ? n.children.flatMap(routesOf) : [n.id.slice(2)]);
+    const kr = kids.map(routesOf);
+    const chanName = new Map(dd.channels.map((c) => [c.channel.trim().toLowerCase(), c.channel]));
+    // Sales of each member by channel over the months.
+    const w = kids.map(() => new Map<string, number>());
+    kr.forEach((rs, i) => {
+      for (const m of months) for (const r of rs) {
+        const g = sales[m]?.[r];
+        if (!g) continue;
+        const seg = (extra[m]?.[r] as { seg?: Record<string, Grid> } | null | undefined)?.seg;
+        const own = keyOf(r)?.split('\u0000')[1] ?? NO_CHANNEL;
+        if (seg && Object.keys(seg).length) {
+          for (const [s, sg] of Object.entries(seg)) {
+            const c = chanName.get((segmentChannel(s) ?? '').toLowerCase()) ?? own;
+            w[i]!.set(c, (w[i]!.get(c) ?? 0) + total(sg));
+          }
+        } else w[i]!.set(own, (w[i]!.get(own) ?? 0) + total(g));
+      }
+    });
+    const allW = w.map((x) => [...x.values()].reduce((a, b) => a + b, 0));
+    // Each member's share of each pack: the channel targets by their sales of the channel.
+    const share: Grid[] = kids.map(() => ({}));
+    for (const [c, g] of Object.entries(chans)) {
+      let cw = w.map((x) => x.get(c) ?? 0);
+      if (!cw.some((x) => x > 0)) cw = allW;
+      if (!cw.some((x) => x > 0)) cw = kr.map((rs) => rs.length);
+      const sum = cw.reduce((a, b) => a + b, 0);
+      for (const [p, n] of Object.entries(g)) kids.forEach((_k, i) => { share[i]![p] = (share[i]![p] ?? 0) + (n * cw[i]!) / sum; });
+    }
+    // Whole cases adding up to the department's target of each pack.
+    for (const [p, n] of Object.entries(dept[d]!)) {
+      const a = share.map((s) => s[p] ?? 0);
+      if (!a.some((x) => x > 0)) continue;
+      const sp = largestRemainder(kids.map((_k, i) => ({ key: String(i), value: a[i]! })), Math.max(0, Math.round(n)));
+      kids.forEach((k, i) => { (out[k.id] ??= {})[p] = sp[String(i)] ?? 0; });
+    }
+  }
+  return out;
+}

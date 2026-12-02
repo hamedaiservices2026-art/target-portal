@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, segmentChannel, deptSalesTotals, withSalesPacks, balancePacks, keepCategoryTotals, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
+import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, segmentChannel, deptSalesTotals, channelFixed, withSalesPacks, balancePacks, keepCategoryTotals, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
 import { packIndex, parseAop, parseChannelGrid, parseNewTargetByPack, parsePrevTargets, parseSales, sheetMonth } from '../../src/web/cycle/parsers';
 
 const idx = packIndex(['CSD_CANS150', 'CSD_PET2250', 'AquafinA_330', 'LIT_PET500']);
@@ -146,6 +146,30 @@ describe('cycle compute', () => {
     // M1 leaves its MT key and splits by segment; V9 (no hierarchy, Wholesale) is MT Bulk; TT and X1 (not an MT segment) stay out.
     expect(adj).toEqual({ '2\u0000MT': { CSD_CANS150: -10 + 6 }, '2\u0000MT SSV': { CSD_CANS150: 4 }, '2\u0000MT Bulk': { CSD_CANS150: 7 } });
     expect(segmentAdjust(org, routes, seg)).toBeNull();
+  });
+
+  it('the Admin calculator keeps the channel targets: each manager under the Head gets their channels first', () => {
+    const o: Org = {
+      depts: [{ id: 2, code: 'MT', name: 'MT', sort: 0, channels: [{ channel: 'MT', grp: 'MT' }, { channel: 'MT SSV', grp: 'MT' }, { channel: 'MT Bulk', grp: 'MT' }] }],
+      nodes: [
+        { id: 20, deptId: 2, parentId: null, name: 'Head', managerUserId: null, managerName: null },
+        { id: 21, deptId: 2, parentId: 20, name: 'Walid', managerUserId: null, managerName: null },
+        { id: 22, deptId: 2, parentId: 20, name: 'Virtual', managerUserId: null, managerName: null },
+      ],
+      leaves: [
+        { id: 1, deptId: 2, nodeId: 21, routeCode: 'W1', deliverySystem: 'Presell- MT', label: 'W1' },
+        { id: 2, deptId: 2, nodeId: 22, routeCode: 'V1', deliverySystem: 'Presell- MT', label: 'V1' },
+      ],
+      packs: [{ code: 'CSD_CANS150', grp: 'CSD', active: true, sort: 1 }],
+    };
+    // By sales Virtual would get 1/3 (300 of 900); by channel it gets MT Bulk (210) and Walid MT + MT SSV (385).
+    const sales = { '2026-09': { W1: { CSD_CANS150: 600 }, V1: { CSD_CANS150: 300 } } };
+    const extra = { '2026-09': { W1: { seg: { 'Modern Trade': { CSD_CANS150: 500 }, 'Self Service': { CSD_CANS150: 100 } } }, V1: { seg: { Wholesale: { CSD_CANS150: 300 } } } } };
+    const channelTarget = { '2': { MT: { CSD_CANS150: 300 }, 'MT SSV': { CSD_CANS150: 85 }, 'MT Bulk': { CSD_CANS150: 210 } } };
+    const fx = channelFixed({ org: o, dept: { '2': { CSD_CANS150: 595 } }, channelTarget, sales, extra, months: ['2026-09'] });
+    expect(fx).toEqual({ 'n:21': { CSD_CANS150: 385 }, 'n:22': { CSD_CANS150: 210 } });
+    const r = calculate({ org: o, dept: { '2': { CSD_CANS150: 595 } }, sales, avgMonths: ['2026-09'], routeTargets: {}, fixed: fx, period: '2026-10' });
+    expect(r.depts[0]!.routes).toEqual({ W1: { CSD_CANS150: 385 }, V1: { CSD_CANS150: 210 } });
   });
 
   it('department sales totals: Total MT takes the MT, MT SSV and MT Bulk segments (Key Account ratio)', () => {
