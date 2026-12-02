@@ -45,6 +45,17 @@ export function WorkflowTab({ ws, period, l }: { ws: Workspace; period: string; 
       setMsg({ ok: false, text: /reopen_pending_below/.test(t) ? tc('wfReturnPendingBelow') : t });
     }
   }
+  /** Admin: a manager / supervisor still working starts again from the numbers they received. */
+  async function reset(n: ProgressNode) {
+    setMsg(null);
+    try {
+      await api('POST', `/api/admin/months/${prog.data!.monthId}/nodes/${n.nodeId}/reset`);
+      setMsg({ ok: true, text: tc('wfResetDone', { name: n.userName ?? n.name }) });
+      prog.reload();
+    } catch (x) {
+      setMsg({ ok: false, text: errText(x) });
+    }
+  }
   const prog = useAsync(() => api<Progress>('GET', `/api/cycle/${ws}/${period}/progress`), [ws, period, cycle.version]);
   const steps = workflowSteps(cycle);
   const nodes = prog.data?.nodes ?? [];
@@ -117,6 +128,9 @@ export function WorkflowTab({ ws, period, l }: { ws: Workspace; period: string; 
                         <td>{n.status === 'submitted' && prog.data?.monthId && (
                           <ConfirmButton label={tc('wfReturn')} question={tc('wfReturnQ', { name: n.userName ?? n.name })} yesLabel={tc('wfReturn')} danger={false} testId="wf-return"
                             onConfirm={() => giveBack(n)} />
+                        )}{n.status === 'in_progress' && prog.data?.monthId && (
+                          <ConfirmButton label={tc('wfReset')} question={tc('wfResetQ', { name: n.userName ?? n.name })} yesLabel={tc('wfReset')} danger={false} testId="wf-reset"
+                            onConfirm={() => reset(n)} />
                         )}</td>
                       </tr>
                     ))}</tbody>

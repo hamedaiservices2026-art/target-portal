@@ -138,6 +138,32 @@ export async function reopenNode(
   return { status: 'in_progress', version: v + 1 };
 }
 
+/**
+ * Admin reset of an in_progress node: its saved work is cleared (back to the starting numbers it received),
+ * so the manager starts again. Nobody below has a turn yet (they are waiting), so nothing else changes.
+ */
+export async function resetNode(
+  db: D1Database, actorId: number, monthId: number, nodeId: number,
+): Promise<{ status: 'in_progress'; version: number }> {
+  const [r] = await batch(db, [
+    db.prepare(`SELECT status, version FROM month_nodes WHERE month_id = ? AND node_id = ?`).bind(monthId, nodeId),
+  ]);
+  const node = r!.results[0] as { status: string; version: number } | undefined;
+  if (!node) throw notFound();
+  if (node.status !== 'in_progress') throw conflict('not_in_progress');
+  const now = new Date().toISOString();
+  const v = node.version;
+  const res = await batch(db, [
+    auditIf(db, guard(monthId, nodeId, v, 'in_progress'), actorId, 'node.reset', monthId, nodeId, { version: v + 1 }, now),
+    db.prepare(
+      `UPDATE month_nodes SET draft_json = NULL, cats_json = NULL, split_json = NULL, opened_at = ?, version = version + 1
+       WHERE month_id = ? AND node_id = ? AND version = ? AND status = 'in_progress'`,
+    ).bind(now, monthId, nodeId, v),
+  ]);
+  if ((res[1]!.meta.changes ?? 0) !== 1) throw stale();
+  return { status: 'in_progress', version: v + 1 };
+}
+
 // ---------- push forward ----------
 
 /**

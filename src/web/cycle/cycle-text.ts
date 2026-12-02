@@ -1078,6 +1078,9 @@ export const CY = {
   hzCovering: ["covering", "يغطي"],
   asgAddRow: ["Add another", "إضافة إسناد آخر"],
   asgRowDel: ["Remove this row", "حذف هذا السطر"],
+  wfReset: ["Reset", "إعادة ضبط"],
+  wfResetQ: ["Reset the target of {name}? Their saved changes are cleared and they start again from the target they received.", "إعادة ضبط هدف {name}؟ تُمسح التعديلات المحفوظة ويبدأ من جديد من الهدف الذي استلمه."],
+  wfResetDone: ["{name} starts again from the target they received.", "يبدأ {name} من جديد من الهدف الذي استلمه."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

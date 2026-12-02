@@ -5,7 +5,7 @@ import type { AppEnv } from '../auth';
 import {
   addFile, createMonth, listMonths, monthContext, refreshTree, requiredDept, resetDept, startDept, updateMonth, uploadBatch,
 } from '../services/months';
-import { monthBoard, pushNode, reopenNode } from '../services/flow';
+import { monthBoard, pushNode, reopenNode, resetNode } from '../services/flow';
 import { exportDept, exportMonth } from '../services/export';
 import { closeDept } from '../services/review';
 import { parseId } from '../services/masters';
@@ -46,6 +46,8 @@ months.post('/api/admin/months/:id/nodes/:nid/reopen', h(async (c, db, me, body)
   const b = await body().catch(() => ({} as Record<string, unknown>));
   return c.json(await reopenNode(db, c.env, me, parseId(p(c, 'id')), parseId(p(c, 'nid')), { team: b?.team === true }));
 }));
+months.post('/api/admin/months/:id/nodes/:nid/reset', h(async (c, db, me) =>
+  c.json(await resetNode(db, me, parseId(p(c, 'id')), parseId(p(c, 'nid'))))));
 months.post('/api/admin/months/:id/nodes/:nid/push', h(async (c, db, me) =>
   c.json(await pushNode(db, c.env, me, parseId(p(c, 'id')), parseId(p(c, 'nid'))))));
 months.post('/api/admin/months/:id/depts/:deptId/close', h(async (c, db, me) =>
