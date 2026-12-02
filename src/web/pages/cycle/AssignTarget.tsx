@@ -1,9 +1,9 @@
-// Assign Target: a Head of Department or Manager lets one or more members of
-// their team distribute the target for them. The people they pick see the
-// teams on their Home page and can open, save and submit them; the Head or
-// Manager keeps doing it too and can take it back at any time.
-import { useEffect, useState } from 'preact/hooks';
-import type { DelegationDto } from '../../../worker/services/delegation';
+// Assign Target: a Head, Manager or Supervisor picks a position of their team ("Assign target") and a
+// person ("Assign target to") and saves: that person receives the position's target on their Home page.
+// A position held by its own person: both can distribute it (the person keeps access). An empty position
+// (someone left): the person covers it until it is taken back. Assignments can be taken back at any time.
+import { useState } from 'preact/hooks';
+import type { AssignDto } from '../../../worker/services/delegation';
 import { api } from '../../api';
 import { errText, PageHead } from '../../components/AdminBits';
 import { TableWrap } from '../../components/TableWrap';
@@ -16,23 +16,21 @@ const POS: Record<string, string> = { head: 'asgHead', manager: 'asgManager', su
 
 export function AssignTarget() {
   const [lang] = useLang();
-  const data = useAsync(() => api<DelegationDto>('GET', '/api/my/delegation'), []);
-  const [pick, setPick] = useState<Set<number>>(new Set());
+  const data = useAsync(() => api<AssignDto>('GET', '/api/my/assign'), []);
+  const [nodeId, setNodeId] = useState('');
+  const [toId, setToId] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [q, setQ] = useState('');
   const d = data.data;
-  useEffect(() => { if (d) setPick(new Set(d.assigned.map((a) => a.id))); }, [d]);
-  const since = new Map((d?.assigned ?? []).map((a) => [a.id, a.since]));
-  const changed = !!d && (pick.size !== d.assigned.length || d.assigned.some((a) => !pick.has(a.id)));
-  const toggle = (id: number) => setPick((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
-  async function save() {
+  async function call(path: string, body: unknown, ok: string) {
     setBusy(true);
     setMsg(null);
     try {
-      await api<DelegationDto>('PUT', '/api/my/delegation', { userIds: [...pick] });
-      setMsg({ ok: true, text: tc('asgSaved') });
+      await api<AssignDto>('POST', path, body);
+      setMsg({ ok: true, text: ok });
+      setNodeId('');
+      setToId('');
       data.reload();
     } catch (e) {
       setMsg({ ok: false, text: errText(e) });
@@ -41,10 +39,11 @@ export function AssignTarget() {
     }
   }
 
-  const team = (d?.team ?? []).filter((m) => !q || `${m.name} ${m.username} ${m.dept}`.toLowerCase().includes(q.toLowerCase()));
+  const label = (p: AssignDto['positions'][number]) =>
+    `${p.name}${p.person && p.covered ? ` (${tc('asgCoveredBy')} ${p.person})` : !p.person ? ` (${tc('asgVacant')})` : ''} · ${tc(POS[p.level] as never)} · ${p.dept}`;
   return (
     <div data-testid="assign-page">
-      <PageHead title={tc('asgTitle')} intro={tc('asgIntro')} />
+      <PageHead title={tc('asgTitle')} intro={tc('asgIntro2')} />
       {data.error && <p class="error" role="alert">{data.error}</p>}
       {d && d.actingFor.length > 0 && (
         <div class="card" data-testid="asg-acting">
@@ -57,31 +56,45 @@ export function AssignTarget() {
       )}
       {d && d.canAssign && (
         <div class="card">
-          <h2>{tc('asgTeamTitle')}</h2>
-          <p class="muted">{tc('asgTeamHelp')}</p>
-          <div class="row" style="gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.5rem">
-            <input type="search" placeholder={tc('asgSearch')} value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} data-testid="asg-search" />
-            <span class="muted" data-testid="asg-count">{tc('asgChosen')}: {pick.size}</span>
-            <span class="spacer" />
-            <button class="btn" type="button" disabled={busy || pick.size === 0} onClick={() => setPick(new Set())} data-testid="asg-clear">{tc('asgClear')}</button>
-            <button class="btn primary" type="button" disabled={busy || !changed} onClick={save} data-testid="asg-save">{tc('asgSave')}</button>
-          </div>
+          <TableWrap>
+            <table class="cy-table" data-testid="asg-form">
+              <thead><tr><th>{tc('asgFrom')}</th><th>{tc('asgTo')}</th><th /></tr></thead>
+              <tbody><tr>
+                <td>
+                  <select value={nodeId} onChange={(e) => setNodeId(e.currentTarget.value)} aria-label={tc('asgFrom')} data-testid="asg-from" style={{ minWidth: '260px' }}>
+                    <option value="">{tc('asgPick')}</option>
+                    {d.positions.map((p) => <option key={p.nodeId} value={String(p.nodeId)}>{label(p)}</option>)}
+                  </select>
+                </td>
+                <td>
+                  <select value={toId} onChange={(e) => setToId(e.currentTarget.value)} aria-label={tc('asgTo')} data-testid="asg-to" style={{ minWidth: '220px' }}>
+                    <option value="">{tc('asgPick')}</option>
+                    {d.people.map((p) => <option key={p.id} value={String(p.id)}>{p.name}</option>)}
+                  </select>
+                </td>
+                <td>
+                  <button class="btn primary" type="button" disabled={busy || !nodeId || !toId} data-testid="asg-save"
+                    onClick={() => void call('/api/my/assign', { nodeId: Number(nodeId), toUserId: Number(toId) }, tc('asgSaved2'))}>{tc('asgSave')}</button>
+                </td>
+              </tr></tbody>
+            </table>
+          </TableWrap>
+          <p class="muted small">{tc('asgFormHelp')}</p>
           {msg && <p class={msg.ok ? 'ok' : 'error'} role="status" data-testid="asg-msg">{msg.text}</p>}
-          {d.team.length === 0 ? <p class="muted" data-testid="asg-empty">{tc('asgNoTeam')}</p> : (
+          <h2>{tc('asgNowTitle')}</h2>
+          {d.assigned.length === 0 ? <p class="muted" data-testid="asg-empty">{tc('asgNone')}</p> : (
             <TableWrap>
               <table class="cy-table" data-testid="asg-table">
-                <thead><tr><th>{tc('asgAssign')}</th><th>{tc('asgName')}</th><th>{tc('asgPosition')}</th><th>{tc('asgDept')}</th><th>{tc('asgSince')}</th></tr></thead>
-                <tbody>
-                  {team.map((m) => (
-                    <tr key={m.id} data-testid="asg-row">
-                      <td><input type="checkbox" checked={pick.has(m.id)} onChange={() => toggle(m.id)} aria-label={m.name} data-testid={`asg-pick-${m.username}`} /></td>
-                      <td><b>{m.name}</b> <span class="muted">{m.username}</span></td>
-                      <td>{tc(POS[m.position] as never)}</td>
-                      <td><bdi>{m.dept}</bdi></td>
-                      <td>{since.has(m.id) ? fmtDateTime(since.get(m.id)!, lang) : '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
+                <thead><tr><th>{tc('asgFrom')}</th><th>{tc('asgTo')}</th><th>{tc('asgSince')}</th><th /></tr></thead>
+                <tbody>{d.assigned.map((a) => (
+                  <tr key={`${a.kind}${a.fromUserId ?? a.nodeId}-${a.toUserId}`} data-testid="asg-row">
+                    <td><b>{a.from}</b>{a.kind === 'position' && <span class="muted small"> ({tc('asgPositionWord')})</span>}</td>
+                    <td>{a.to}</td>
+                    <td>{a.since ? fmtDateTime(a.since, lang) : '—'}</td>
+                    <td><button class="btn" type="button" disabled={busy} data-testid="asg-remove"
+                      onClick={() => void call('/api/my/assign/remove', a.kind === 'position' ? { nodeId: a.nodeId } : { fromUserId: a.fromUserId, toUserId: a.toUserId }, tc('asgRemoved'))}>{tc('asgTakeBack')}</button></td>
+                  </tr>
+                ))}</tbody>
               </table>
             </TableWrap>
           )}

@@ -887,6 +887,38 @@ describe('Assign Target (delegation)', () => {
     expect(a.team.map((m: Json) => m.username).sort()).toEqual(['supa', 'supb']);
     expect((await putDel(areaS, [supBU])).status).toBe(200);
   });
+
+  it('by position: a held position is assigned (both act); an empty one is covered by the person, then taken back', async () => {
+    const getA = async (cookie: string) => json(await api('GET', '/my/assign', cookie));
+    const setA = (cookie: string, nodeId: number, toUserId: number) => api('POST', '/my/assign', cookie, { nodeId, toUserId });
+    const a0 = await getA(headS);
+    expect(a0.canAssign).toBe(true);
+    expect(a0.positions.map((p: Json) => p.nodeId)).toEqual(expect.arrayContaining([area, supA, supB]));
+    expect((await setA(supAS, supB, supAU)).status).toBe(400); // a supervisor has no team
+
+    // Held: Sup A's target goes to Sup B; both can open it.
+    expect((await setA(headS, supA, supBU)).status).toBe(200);
+    const a1 = await getA(headS);
+    expect(a1.assigned).toEqual([expect.objectContaining({ kind: 'person', fromUserId: supAU, toUserId: supBU })]);
+    expect((await getWs(supBS, month, supA)).status).toBe(200); // Sup B can open Sup A's node
+    expect((await api('POST', '/my/assign/remove', headS, { fromUserId: supAU, toUserId: supBU })).status).toBe(200);
+    expect((await getA(headS)).assigned).toEqual([]);
+
+    // Empty (Sup B left): the manager covers it; the running month follows.
+    await env.DB.prepare(`UPDATE nodes SET manager_user_id = NULL WHERE id = ?`).bind(supB).run();
+    await env.DB.prepare(`UPDATE month_nodes SET manager_user_id = NULL WHERE node_id = ?`).bind(supB).run();
+    expect((await getA(headS)).positions.find((p: Json) => p.nodeId === supB).userId).toBeNull();
+    expect((await setA(headS, supB, areaU)).status).toBe(200);
+    const a2 = await getA(headS);
+    expect(a2.positions.find((p: Json) => p.nodeId === supB)).toEqual(expect.objectContaining({ userId: areaU, covered: true }));
+    expect(a2.assigned).toEqual([expect.objectContaining({ kind: 'position', nodeId: supB, toUserId: areaU })]);
+    expect((await one<{ m: number }>(env.DB, `SELECT manager_user_id AS m FROM month_nodes WHERE node_id = ?`, supB))!.m).toBe(areaU);
+    const tasks = await json(await api('GET', '/my/tasks', areaS));
+    expect((tasks as unknown as Json[]).some((x) => x.nodeId === supB)).toBe(true);
+    // Take it back: empty again.
+    expect((await api('POST', '/my/assign/remove', headS, { nodeId: supB })).status).toBe(200);
+    expect((await getA(headS)).positions.find((p: Json) => p.nodeId === supB)).toEqual(expect.objectContaining({ userId: null, covered: false }));
+  });
 });
 
 describe('approval chain (Manager -> Head -> Admin)', () => {

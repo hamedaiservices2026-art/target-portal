@@ -4,7 +4,7 @@
 // Above it, the whole hierarchy can be uploaded in one file (HierarchyUpload).
 // Every Channel Head is the top of one department; moves stay inside it.
 import { useMemo, useState } from 'preact/hooks';
-import type { DepartmentDto } from '../../../worker/services/masters';
+import type { DepartmentDto, UserDto } from '../../../worker/services/masters';
 import type { LeafDto, NodeDto } from '../../../worker/services/hierarchy';
 import { api } from '../../api';
 import { ConfirmButton, errText, LoadError, PageHead, TreeChangeBanner, useResource, type TreeChange } from '../../components/AdminBits';
@@ -29,6 +29,7 @@ export function Hierarchy() {
   const depts = useResource<{ departments: DepartmentDto[] }>('/api/admin/departments');
   const nodesRes = useResource<{ nodes: NodeDto[] }>('/api/admin/nodes');
   const leavesRes = useResource<{ leaves: LeafDto[] }>('/api/admin/leaves');
+  const usersRes = useResource<{ users: UserDto[] }>('/api/admin/users');
   const [change, setChange] = useState<TreeChange | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [arm, setArm] = useState<string | null>(null);
@@ -131,6 +132,27 @@ export function Hierarchy() {
   }
 
   const rename = (n: Node, v: string) => { if (v.trim() && v.trim() !== n.name) void run(() => api('PATCH', `/api/admin/nodes/${n.id}`, { name: v.trim() }), t('adSaved')); };
+  // The account of a position: its own person, or someone covering it (an empty position, someone who left).
+  const people = (usersRes.data?.users ?? []).filter((u) => u.active && u.role !== 'admin').sort((a, b) => a.name.localeCompare(b.name));
+  const coverCell = (n: Node) => {
+    const u = people.find((x) => x.id === n.manager_user_id);
+    const covering = !!u && u.name.trim().toLowerCase() !== n.name.trim().toLowerCase();
+    return (
+      <td>
+        <select aria-label={`${tc('hzCoveredBy')} ${n.name}`} data-testid={`hz-cover-${n.id}`} value={n.manager_user_id != null ? String(n.manager_user_id) : ''}
+          onChange={(e) => {
+            const v = e.currentTarget.value;
+            const p = people.find((x) => String(x.id) === v);
+            const acting = !!p && p.name.trim().toLowerCase() !== n.name.trim().toLowerCase();
+            void run(() => api('PATCH', `/api/admin/nodes/${n.id}`, { managerUserId: v ? Number(v) : null, acting }), t('adSaved'));
+          }}>
+          <option value="">{tc('hzNoAccount')}</option>
+          {people.map((p) => <option key={p.id} value={String(p.id)}>{p.name}</option>)}
+        </select>
+        {covering && <span class="pill small" style={{ marginInlineStart: '6px' }}>{tc('hzCovering')}</span>}
+      </td>
+    );
+  };
   const move = (n: Node, parentId: number) => { if (parentId !== n.parent_id) void run(() => api('PATCH', `/api/admin/nodes/${n.id}`, { parentId }), t('adNodeMoved')); };
   const del = (key: string, fn: () => Promise<unknown>) => (arm === key ? void run(fn, t('adNodeDeleted')) : setArm(key));
   const delBtn = (key: string, blocked: string | null, fn: () => Promise<unknown>) => (
@@ -233,12 +255,13 @@ export function Hierarchy() {
       <div class="card ad-card">
         <h2>{L.mgrs} <span class="muted">({fmtNum(managers.length)})</span></h2>
         <TableWrap><table class="ad-table" data-testid="hz-managers">
-          <thead><tr><th>{tc('ppName')}</th><th>{L.head}</th><th class="num">{L.sups}</th><th class="num">{L.routes}</th><th /></tr></thead>
+          <thead><tr><th>{tc('ppName')}</th><th>{tc('hzCoveredBy')}</th><th>{L.head}</th><th class="num">{L.sups}</th><th class="num">{L.routes}</th><th /></tr></thead>
           <tbody>{managers.map((m) => {
             const c = kids.get(m.id) ?? 0;
             return (
               <tr key={m.id} data-testid="hz-manager">
                 <td>{nameInput(m)}</td>
+                {coverCell(m)}
                 <td>{m.head?.name ?? '—'}</td>
                 <td class="num">{fmtNum(c)}</td>
                 <td class="num">{fmtNum(rolled.get(m.id) ?? 0)}</td>
@@ -252,13 +275,14 @@ export function Hierarchy() {
       <div class="card ad-card">
         <h2>{L.sups} <span class="muted">({fmtNum(supervisors.length)})</span></h2>
         <TableWrap style={{ maxHeight: '440px' }}><table class="ad-table" data-testid="hz-supervisors">
-          <thead><tr><th>{tc('ppName')}</th><th>{L.mgr}</th><th class="num">{L.routes}</th><th /></tr></thead>
+          <thead><tr><th>{tc('ppName')}</th><th>{tc('hzCoveredBy')}</th><th>{L.mgr}</th><th class="num">{L.routes}</th><th /></tr></thead>
           <tbody>{supervisors.map((s) => {
             const c = kids.get(s.id) ?? 0;
             const options = all.filter((n) => n.dept_id === s.dept_id && n.depth === s.depth - 1);
             return (
               <tr key={s.id} data-testid="hz-supervisor">
                 <td>{nameInput(s)}</td>
+                {coverCell(s)}
                 <td>
                   <select aria-label={`${L.mgr} ${s.name}`} value={s.parent_id ?? ''} onChange={(e) => move(s, Number(e.currentTarget.value))}>
                     {options.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}

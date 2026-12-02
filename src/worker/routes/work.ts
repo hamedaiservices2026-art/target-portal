@@ -6,7 +6,7 @@ import { requireUser, type AppEnv } from '../auth';
 import { getBranch, getWorkspace, myTasks, saveDraft, setTeamMode, submitNode } from '../services/distribution';
 import { bad, int, parseId } from '../services/masters';
 import { approveOnRootSubmit } from '../services/cycle';
-import { getDelegation, setDelegation } from '../services/delegation';
+import { getAssign, getDelegation, removeAssign, setAssign, setDelegation } from '../services/delegation';
 import { approveTeam, branchRoutes, getReview, notifyIfReady, returnMember } from '../services/review';
 import { h, p, type Ctx } from './handler';
 
@@ -18,6 +18,9 @@ const ids = (c: Ctx) => [parseId(p(c, 'mid')), parseId(p(c, 'nid'))] as const;
 
 work.get('/api/my/delegation', h(async (c, db) => c.json(await getDelegation(db, c.var.user))));
 work.put('/api/my/delegation', h(async (c, db, _me, body) => c.json(await setDelegation(db, c.var.user, await body()))));
+work.get('/api/my/assign', h(async (c, db) => c.json(await getAssign(db, c.var.user))));
+work.post('/api/my/assign', h(async (c, db, _me, body) => c.json(await setAssign(db, c.var.user, await body()))));
+work.post('/api/my/assign/remove', h(async (c, db, _me, body) => c.json(await removeAssign(db, c.var.user, await body()))));
 work.get('/api/my/tasks', h(async (c, db, me) => c.json(await myTasks(db, me))));
 
 work.get('/api/months/:mid/nodes/:nid', h(async (c, db) =>

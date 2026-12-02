@@ -30,7 +30,7 @@ export function Layout({ children }: { children?: ComponentChildren }) {
     ...(isAdmin ? [{ path: '/admin/cycle', label: tc('navCycle') }, { path: '/admin/cycle-setup', label: tc('navSetup') }] : []),
     ...(isCd ? [{ path: '/cd', label: tc('navCd') }] : []),
     ...(!isAdmin ? [{ path: '/approve', label: tc('navApprove') }] : []),
-    ...(!isAdmin && (user?.lead || (user?.actFor?.length ?? 0) > 0) ? [{ path: '/assign', label: tc('navAssign') }] : []),
+    ...(!isAdmin && user ? [{ path: '/assign', label: tc('navAssign') }] : []),
     ...(isAdmin || isCd ? [{ path: '/reports', label: tc('navReports') }] : []),
   ];
   const tab = (p: string, label: string) => {

@@ -133,17 +133,18 @@ test('/m/:mid sends a manager home and an admin to the month page; in Arabic Hom
   await expect(page).toHaveURL(/\/admin\/months\/1$/);
 });
 
-test('Assign Target: the head assigns their distribution to a team member, who sees it on Home "on behalf of"; then takes it back', async ({ page }) => {
+test('Assign Target: the head picks a position and a person and saves; the person sees it on Home "on behalf of"; then takes it back', async ({ page }) => {
   await signIn(page, 'head1');
   await page.getByRole('link', { name: 'Assign Target' }).click();
   await expect(page).toHaveURL(/\/assign$/);
-  const pick = page.getByTestId('asg-pick-sup1');
-  await expect(pick).not.toBeChecked();
   await expect(page.getByTestId('asg-save')).toBeDisabled();
-  await pick.check();
+  // The head's own position (Head TT) goes to sup1.
+  const optVal = (id: string, re: RegExp) => page.getByTestId(id).locator('option').filter({ hasText: re }).first().getAttribute('value');
+  await page.getByTestId('asg-from').selectOption((await optVal('asg-from', /^Head\b/))!);
+  await page.getByTestId('asg-to').selectOption((await optVal('asg-to', /Supervisor S-01/))!);
   await page.getByTestId('asg-save').click();
   await expect(page.getByTestId('asg-msg')).toContainText('Saved');
-  await expect(page.getByTestId('asg-count')).toContainText('1');
+  await expect(page.getByTestId('asg-row')).toHaveCount(1);
 
   await page.context().clearCookies();
   await signIn(page, 'sup1');
@@ -154,9 +155,9 @@ test('Assign Target: the head assigns their distribution to a team member, who s
 
   await page.context().clearCookies();
   await signIn(page, 'head1', '/assign');
-  await page.getByTestId('asg-clear').click();
-  await page.getByTestId('asg-save').click();
-  await expect(page.getByTestId('asg-msg')).toContainText('Saved');
+  await page.getByTestId('asg-remove').click();
+  await expect(page.getByTestId('asg-msg')).toContainText('taken back', { ignoreCase: true });
+  await expect(page.getByTestId('asg-row')).toHaveCount(0);
 });
 
 test('approval chain: the head reviews the team by supervisor and by route, approves, and Admin completes the cycle', async ({ page }) => {
