@@ -265,7 +265,11 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await page.getByTestId('apply-upload').click();
   await expect(page.getByTestId('calc-applied')).toContainText(/Applied for \d+ Heads/);
   await page.getByTestId('src-system').check();
-  await page.getByRole('button', { name: 'Calculate target on route by pack' }).click();
+  // The calculator opens on the targets applied (here the uploaded file); Recalculate starts a new calculation.
+  await expect(page.getByTestId('calc-saved')).toBeVisible();
+  await expect(page.getByTestId('apply-calc')).toHaveCount(0);
+  await page.getByTestId('calc-run').click();
+  await expect(page.getByTestId('calc-saved')).toHaveCount(0);
   await expect(page.getByText('Matches').first()).toBeVisible();
   // The export is the MTFL file.
   const [dlM] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export target (MTFL)' }).click()]);

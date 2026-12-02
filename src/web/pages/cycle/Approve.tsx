@@ -119,7 +119,7 @@ function HeadSummary({ a, meta }: { a: Approval; meta: PackMeta }) {
   );
 }
 
-type Approval = {
+export type Approval = {
   ws: Workspace; period: string; deptId: number; deptName: string; status: HeadStatus; sentTotal: number | null;
   sentByCategory: Record<string, number> | null; sentAt: string | null; deadline: string | null; comment: string | null;
   monthId: number | null; rootNodeId: number | null; rootStatus: string | null;
@@ -128,7 +128,7 @@ type Approval = {
 };
 
 /** Key Account: the Head raises or lowers the target sent, never below the Operation target. */
-function KaHeadUplift({ a, onDone }: { a: Approval; onDone: () => void }) {
+export function KaHeadUplift({ a, onDone }: { a: Approval; onDone: () => void }) {
   useLang();
   const [pct, setPct] = useState(a.headPct != null ? String(a.headPct) : '0');
   const [busy, setBusy] = useState(false);
@@ -201,9 +201,9 @@ function Item({ a, onDone, meta, withKa = false }: { a: Approval; onDone: () => 
         {Object.entries(a.sentByCategory ?? {}).map(([c, n]) => <div key={c} class="card cy-card"><h3>{c}</h3><p class="big">{fmtNum(n)}</p></div>)}
       </div>
       {a.status !== 'draft' && <HeadSummary a={a} meta={meta} />}
+      {a.ws === 'ka' && (a.status === 'pending' || a.status === 'approved') && a.rootStatus === 'in_progress' && <KaHeadUplift a={a} onDone={onDone} />}
       {a.status === 'pending' && (
         <>
-          {a.ws === 'ka' && a.rootStatus === 'in_progress' && <KaHeadUplift a={a} onDone={onDone} />}
           {a.rootStatus === 'in_progress' && a.monthId && a.rootNodeId && (
             <div class="banner info" data-testid="review-first">
               {tc('reviewFirst')}
@@ -245,4 +245,11 @@ export function Approve() {
         withKa={a.ws === 'ops' && items.some((k) => k.ws === 'ka' && k.period === a.period && k.status === 'pending')} />)}
     </section>
   );
+}
+
+/** The Key Account Head's uplift box on their Distribute screen (before they send to the managers). */
+export function KaUpliftOnDistribute({ nodeId, onDone }: { nodeId: number; onDone: () => void }) {
+  const list = useAsync(() => api<{ approvals: Approval[] }>('GET', '/api/my/approvals'), []);
+  const a = list.data?.approvals.find((x) => x.ws === 'ka' && x.rootNodeId === nodeId && x.rootStatus === 'in_progress' && (x.status === 'pending' || x.status === 'approved'));
+  return a ? <KaHeadUplift a={a} onDone={() => { list.reload(); onDone(); }} /> : null;
 }

@@ -1017,7 +1017,7 @@ export async function headUplift(db: D1Database, user: SessionUser, periodRaw: s
     ).bind(JSON.stringify(rows), h.month_id),
     db.prepare(`UPDATE month_nodes SET baseline_json = NULL, draft_json = NULL, cats_json = NULL, split_json = NULL, version = version + 1
                 WHERE month_id = ? AND node_id = ? AND status = 'in_progress'`).bind(h.month_id, root.node_id),
-    db.prepare(`UPDATE head_approvals SET head_pct = ?, head_total = ? WHERE period = ? AND dept_id = ? AND status = 'pending'`)
+    db.prepare(`UPDATE head_approvals SET head_pct = ?, head_total = ? WHERE period = ? AND dept_id = ? AND status IN ('pending', 'approved')`)
       .bind(pct === 0 ? null : pct, pct === 0 ? null : tot, period, deptId),
     auditStatement(db, user.id, 'cycle.head_uplift', { monthId: h.month_id }, { period, deptId, pct, total: tot, floor }),
   ], 'conflict');

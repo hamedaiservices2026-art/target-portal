@@ -8,7 +8,7 @@ import { MethodSelect, methodNote, type SplitMethod } from './DistributeExtras';
 import { useMemo, useState } from 'preact/hooks';
 import { CATEGORIES, type Category } from '../../../shared/calc/packs';
 import { addMonths, pago as pagoOf } from '../../../shared/calc/periods';
-import type { CascadeNode } from '../../../shared/calc/cascade';
+import type { CascadeNode, CascadeResult } from '../../../shared/calc/cascade';
 import type { Workspace } from '../../../worker/auth';
 import type { CycleDto } from '../../../worker/services/cycle';
 import type { OrgDto } from '../../../worker/services/cycleData';
@@ -17,7 +17,7 @@ import { useSession } from '../../session';
 import { errText } from '../../components/AdminBits';
 import { fmtDateTime } from '../../format';
 import { fmtNum, useLang } from '../../i18n';
-import { calculate, channelFixed, catMap, inPackOrder, deptTree, routeAverages, subMap, sumCat, total, type Grid } from '../../cycle/compute';
+import { calculate, channelFixed, catMap, inPackOrder, deptTree, routeAverages, subMap, sumCat, total, type DeptCalc, type Grid } from '../../cycle/compute';
 import { tc } from '../../cycle/i18n';
 import { loadMonthData, loadRouteData, useAsync } from '../../cycle/load';
 import { Checks, fmtPct, MonthPicker, monthsLabel, NumCell, Section, Tabs, writeWorkbook } from '../../cycle/ui';
@@ -64,11 +64,14 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   const [msg, setMsg] = useState<string | null>(null);
   const pm = pagoOf(period);
   // The contribution formula, as on the team screens ("Split by Sales Contribution %").
-  const [method, setMethodState] = useState<SplitMethod>(() => { try { return (['avg', 'sum'] as const).find((x) => x === localStorage.getItem('split-method')) ?? 'mix'; } catch { return 'mix'; } });
+  const notes = (cycle.calcNotes ?? null) as { at?: string; edits?: Record<string, Grid>; method?: SplitMethod } | null;
+  const [method, setMethodState] = useState<SplitMethod>(() => { if (notes?.method && ['mix', 'avg', 'sum'].includes(notes.method)) return notes.method; try { return (['avg', 'sum'] as const).find((x) => x === localStorage.getItem('split-method')) ?? 'mix'; } catch { return 'mix'; } });
   const setMethod = (m: SplitMethod) => { setMethodState(m); try { localStorage.setItem('split-method', m); } catch { /* ignore */ } };
   const dept = cycle.dept;
   const deptT: Record<string, Grid> = dept ?? {};
 
+  // The targets applied (sent to the Heads): shown when the screen opens, until the Admin calculates again.
+  const saved = useAsync(cycle.calcDepts.length ? () => api<Record<string, Record<string, Grid>>>('GET', `/api/cycle/${ws}/${period}/calc`) : null, [ws, period, cycle.version]);
   const avail = useAsync(() => api<{ months: string[] }>('GET', `/api/data/${ws}/sales-months`), [ws]);
   const data = useAsync(dept ? async () => {
     const [sales, prev, nt] = await Promise.all([
@@ -121,6 +124,27 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   const live = useMemo(() => (dept && data.data && ran && months.length && Object.keys(fixed).length
     ? calculate({ org, dept, sales: data.data.sales, avgMonths: months, routeTargets: data.data.routeTargets, uploadedLeaf: useUploaded ? uploadedLeaf : null, fixed: withChan(fixed), period, method })
     : base), [base, fixed]);
+
+  const savedCalc = useMemo((): { depts: DeptCalc[]; problems: string[] } | null => {
+    const sv = saved.data;
+    if (!sv || !Object.keys(sv).length) return null;
+    const depts: DeptCalc[] = [];
+    for (const [d, routes] of Object.entries(sv)) {
+      const root = deptTree(org, Number(d));
+      const result: CascadeResult = { routes: {}, nodes: {}, basisCount: {} as CascadeResult['basisCount'], fallbackPacks: {} as CascadeResult['fallbackPacks'], issues: [] };
+      for (const [r, g] of Object.entries(routes)) result.routes[`r:${r}`] = g;
+      const sum = (n: CascadeNode): Grid => {
+        if (n.id.startsWith('r:')) return result.routes[n.id] ?? {};
+        const g: Grid = {};
+        for (const c of n.children) for (const [p, v] of Object.entries(sum(c))) g[p] = (g[p] ?? 0) + v;
+        result.nodes[n.id] = g;
+        return g;
+      };
+      if (root) sum(root);
+      depts.push({ deptId: Number(d), result, routes });
+    }
+    return { depts, problems: [] };
+  }, [saved.data, org]);
 
   if (!dept) return <p class="card muted">{cycle.settings.cdStep ? tc('calcWaitCd') : tc('calcWaitDept')}</p>;
 
@@ -176,8 +200,8 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
         </div>
       )}
       <div class="actions">
-        <button type="button" class="btn primary" disabled={!data.data || !months.length} onClick={() => { setRan(true); setFixed({}); setMsg(null); }}>
-          {tc('calcByPack')}
+        <button type="button" class="btn primary" disabled={!data.data || !months.length} data-testid="calc-run" onClick={() => { if (!ran && savedCalc) setFixed(notes?.edits ?? {}); else setFixed({}); setRan(true); setMsg(null); }}>
+          {savedCalc && !ran ? tc('calcRecalc') : tc('calcByPack')}
         </button>
         {!months.length && <span class="small bad-text">{tc('pickMonths')}</span>}
       </div>
@@ -203,14 +227,16 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
       {avgTable}
     </>
   );
-  if (!live || !base) return <>{head}{cycle.calcDepts.length > 0 && <p class="small muted">{tc('calcStored', { n: cycle.calcDepts.length })} {cycle.updatedAt && fmtDateTime(cycle.updatedAt, lang)}</p>}</>;
+  const cur = ran ? live : savedCalc;
+  const curBase = ran ? base : savedCalc;
+  if (!cur || !curBase) return <>{head}{cycle.calcDepts.length > 0 && <p class="small muted">{tc('calcStored', { n: cycle.calcDepts.length })} {cycle.updatedAt && fmtDateTime(cycle.updatedAt, lang)}</p>}</>;
 
   // ---------- 3. contribution, cascaded ----------
   const names = new Map<string, string>();
   for (const n of org.nodes) names.set(`n:${n.id}`, n.name);
   for (const x of org.leaves) names.set(`r:${x.routeCode}`, `${ws === 'ka' ? 'KAE' : tc('route')} ${x.routeCode}`);
-  const calcOf = (d: string) => live.depts.find((x) => String(x.deptId) === d) ?? null;
-  const baseOf = (d: string) => base.depts.find((x) => String(x.deptId) === d) ?? null;
+  const calcOf = (d: string) => cur.depts.find((x) => String(x.deptId) === d) ?? null;
+  const baseOf = (d: string) => curBase.depts.find((x) => String(x.deptId) === d) ?? null;
   const tree = deptSel ? deptTree(org, Number(deptSel)) : null;
   const rows = tree ? flatten(tree, names) : [];
   const levelName = (r: TreeRow) => (r.level === 0 ? tc('lvHead') : r.leaf ? (ws === 'ka' ? 'KAE' : tc('lvRoute')) : r.level === 1 ? (ws === 'ka' ? 'KAM' : tc('lvManager')) : tc('lvSupervisor'));
@@ -307,7 +333,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
               return (
                 <tr key={p} class={isFixed ? 'edited' : ''}>
                   <td><bdi>{p}</bdi></td><td class="num">{fmtNum(Math.round(a))}</td><td class="num">{fmtPct(share, 2)}</td>
-                  <td class="num">{shown.level === 0 ? <b>{fmtNum(t)}</b> : <NumCell value={t} label={`${tc('newTarget')} ${shown.name} ${p}`} onChange={(n) => edit(shown.id, p, n)} />}</td>
+                  <td class="num">{shown.level === 0 || !ran ? <b>{fmtNum(t)}</b> : <NumCell value={t} label={`${tc('newTarget')} ${shown.name} ${p}`} onChange={(n) => edit(shown.id, p, n)} />}</td>
                   <td class="num">{fmtNum(ref)}</td>
                   <td class="num">{t - ref === 0 ? '±0' : fmtNum(t - ref)}</td>
                   <td>{isFixed && <button type="button" class="btn link small" onClick={() => unedit(shown.id, p)}>{tc('undo')}</button>}</td>
@@ -322,7 +348,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   );
 
   // ---------- 4. checks ----------
-  const issues = live.depts.flatMap((d) => d.result.issues.map((i) => ({ ...i, dept: String(d.deptId) })));
+  const issues = cur.depts.flatMap((d) => d.result.issues.map((i) => ({ ...i, dept: String(d.deptId) })));
   const over = issues.filter((i) => i.kind === 'over');
   const short = issues.filter((i) => i.kind === 'short');
   const issueChecks = [
@@ -425,7 +451,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
     try {
       const calc = Object.fromEntries(live!.depts.map((d) => [String(d.deptId), d.routes]));
       const notes = {
-        at: new Date().toISOString(), months, basis: useUploaded ? 'uploaded' : 'sales', edits: fixed, problems: live!.problems,
+        at: new Date().toISOString(), method, months, basis: useUploaded ? 'uploaded' : 'sales', edits: fixed, problems: live!.problems,
         depts: live!.depts.map((d) => ({ deptId: d.deptId, basis: d.result.basisCount, fallback: d.result.fallbackPacks })),
       };
       const out = await api<{ applied: string[]; kept: string[] }>('PUT', `/api/admin/cycle/${ws}/${period}/calc`, { calc, notes });
@@ -442,7 +468,12 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   return (
     <>
       {head}
-      {live.problems.length > 0 && <Checks checks={live.problems.map((text) => ({ level: 'warning', text }))} />}
+      {!ran && (
+        <div class="banner info" data-testid="calc-saved">
+          {tc('calcSavedView', { at: notes?.at ? fmtDateTime(notes.at, lang) : fmtDateTime(cycle.updatedAt, lang) })}
+        </div>
+      )}
+      {cur.problems.length > 0 && <Checks checks={cur.problems.map((text) => ({ level: 'warning', text }))} />}
       <Section title={tc('contribTitle')} right={<Tabs<'cat' | 'pack'> value={view} onChange={setView} items={[{ id: 'cat', label: tc('byCategory') }, { id: 'pack', label: tc('byPack') }]} />}>
         <div class="toolbar">
           <label class="small">{tc('head')}{' '}
@@ -466,7 +497,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
       <div class="actions cy-end">
         <button type="button" class="btn" onClick={exportCalc}>{tc('exportCalc')}</button>
         <button type="button" class="btn" onClick={exportRoutes}>{tc('exportMtfl')}</button>
-        <button type="button" class="btn primary" disabled={busy || anyOver || overAbc} data-testid="apply-calc" onClick={() => void apply()}>{tc('applyN', { n: live.depts.length })}</button>
+        {ran && <button type="button" class="btn primary" disabled={busy || anyOver || overAbc} data-testid="apply-calc" onClick={() => void apply()}>{tc('applyN', { n: cur.depts.length })}</button>}
       </div>
       <p class="small muted">{tc('periodsNote', { pago: pm, yago: addMonths(period, -12), from: addMonths(period, -3) })}</p>
     </>
