@@ -45,8 +45,9 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
   const [max, setMax] = useState(cycle.settings.uplift?.max ?? 3);
   const [override, setOverride] = useState<Record<string, number>>({});
   /** Ratio % typed by the Admin per Key Account department (instead of KA sales ÷ Operation sales). */
-  const [ratioOv, setRatioOv] = useState<Record<string, number>>({});
-  const [method, setMethodState] = useState<SplitMethod>(() => { try { return (['avg', 'sum'] as const).find((x) => x === localStorage.getItem('split-method')) ?? 'mix'; } catch { return 'mix'; } });
+  const [ratioOv, setRatioOv] = useState<Record<string, number>>(cycle.settings.kaRatio ?? {});
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [method, setMethodState] = useState<SplitMethod>(() => { if (cycle.settings.kaMethod) return cycle.settings.kaMethod; try { return (['avg', 'sum'] as const).find((x) => x === localStorage.getItem('split-method')) ?? 'mix'; } catch { return 'mix'; } });
   const setMethod = (m: SplitMethod) => { setMethodState(m); try { localStorage.setItem('split-method', m); } catch { /* ignore */ } };
   const [view, setView] = useState<'kae' | 'pack'>('kae');
   const [sel, setSel] = useState('');
@@ -197,6 +198,26 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
   }
   const avgTot = (x: Line) => Math.round(total(x.avg));
 
+  /** Saves the calculator's choices (ratios typed, split basis, months, uplift range) with the cycle. */
+  async function saveCalc() {
+    setBusy(true);
+    setErr(null);
+    setSavedMsg(null);
+    try {
+      await api('PUT', `/api/admin/cycle/ka/${period}/settings`, { kaRatio: ratioOv, kaMethod: method, avgMonths: months, uplift: { min, max } });
+      setSavedMsg(tc('saved'));
+      reload();
+    } catch (x) {
+      setErr(errText(x));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const saveBtn = (id: string) => (
+    <div class="actions"><button type="button" class="btn" data-testid={`ka-save-${id}`} disabled={busy || min > max} onClick={() => void saveCalc()}>{tc('kaSaveCalc')}</button>
+      {savedMsg && <span class="ok small" role="status">{savedMsg}</span>}</div>
+  );
+
   async function apply() {
     if (!calc) return;
     setBusy(true);
@@ -270,6 +291,7 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
             ))}</tbody>
           </table></TableWrap>
           <p class="muted small">{tc('kaFromOpsHelp2', { months: monthsLabel(fromOps[0]?.months ?? months) })}</p>
+          {saveBtn('ratio')}
         </Section>
       )}
       {cycle.settings.note && <div class="banner info small" data-testid="ka-note-shown"><b>{tc('kaNote')}:</b> {cycle.settings.note}</div>}
@@ -281,6 +303,7 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
         </div>
         <p class="muted small">{tc('kaUpliftHelp', { months: monthsLabel(months) })}</p>
         {min > max && <div class="alert">{tc('kaMinMax')}</div>}
+        {saveBtn('uplift')}
       </Section>
       {data.error && <div class="alert" role="alert">{data.error}</div>}
       {!data.data && <p class="muted">{tc('loading')}</p>}

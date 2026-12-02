@@ -195,6 +195,39 @@ describe('target cycle (handover flow)', () => {
     expect(ap.approvals.length).toBe(2);
   });
 
+  it('the Head raises or lowers the Key Account target sent, never below the Operation target', async () => {
+    await api('PUT', `/admin/cycle/ops/${P}/settings`, admin, {});
+    await run(env.DB, `UPDATE cycles SET cd_status = 'submitted', dept_json = ? WHERE ws = 'ops' AND period = ?`, JSON.stringify({ [tt]: { CSD_CANS150: 10 } }), P);
+    expect((await api('PUT', `/admin/cycle/ops/${P}/calc`, admin, { calc: { [tt]: { R1: { CSD_CANS150: 10 } } } })).status).toBe(200);
+    const ka = (await run(env.DB, `INSERT INTO departments(code, name, workspace) VALUES ('KA_TT', 'KA TT', 'ka')`)).lastRowId;
+    const kroot = (await run(env.DB, `INSERT INTO nodes(dept_id, parent_id, name) VALUES (?, NULL, 'KA Head')`, ka)).lastRowId;
+    await run(env.DB, `INSERT INTO leaves(dept_id, delivery_system, route_code, node_id, label) VALUES (?, 'KA', 'K1', ?, 'K1')`, ka, kroot);
+    expect((await api('PUT', `/admin/ka-links/${ka}`, admin, { opsDeptId: tt })).status).toBe(200);
+    // The calculator's choices are saved with the cycle.
+    expect((await api('PUT', `/admin/cycle/ka/${P}/settings`, admin, { kaRatio: { [ka]: 107 }, kaMethod: 'sum' })).status).toBe(200);
+    const kc = await json(await api('GET', `/cycle/ka/${P}`, admin));
+    expect([kc.settings.kaRatio, kc.settings.kaMethod]).toEqual([{ [ka]: 107 }, 'sum']);
+    await run(env.DB, `UPDATE cycles SET dept_json = ? WHERE ws = 'ka' AND period = ?`, JSON.stringify({ [ka]: { CSD_CANS150: 20 } }), P);
+    expect((await api('PUT', `/admin/cycle/ka/${P}/calc`, admin, { calc: { [ka]: { K1: { CSD_CANS150: 20 } } } })).status).toBe(200);
+    expect((await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/send`, admin)).status).toBe(200);
+    const up = (pct: number, who = head) => api('POST', `/cycle/ka/${P}/heads/${ka}/uplift`, who, { pct });
+    const k1 = async () => JSON.parse((await one<{ v: string }>(env.DB, `SELECT values_json AS v FROM month_leaves WHERE dept_id = ?`, ka))!.v).CSD_CANS150;
+    // Below the Operation target (10): refused.
+    const low = await up(-60);
+    expect(low.status).toBe(400);
+    expect((await json(low)).detail).toMatch(/cannot be less than the Operation target/);
+    expect(await k1()).toBe(20);
+    expect((await up(10, other)).status).toBe(403);
+    expect(await json(await up(10))).toEqual({ pct: 10, total: 22, floor: 10 });
+    expect(await k1()).toBe(22);
+    // Always from the target as sent: -50 % is 10 (the floor itself), 0 % goes back to 20.
+    expect((await json(await up(-50))).total).toBe(10);
+    const ap = (await json(await api('GET', '/my/approvals', head))).approvals.find((x: Json) => x.ws === 'ka');
+    expect([ap.sentTotal, ap.headPct, ap.headTotal, ap.opsTotal]).toEqual([20, -50, 10, 10]);
+    await up(0);
+    expect(await k1()).toBe(20);
+  });
+
   it('a Key Account department made after the month opened is sent; approving Operation also approves it and the KAM gets the turn', async () => {
     await api('PUT', `/admin/cycle/ops/${P}/settings`, admin, {});
     await run(env.DB, `UPDATE cycles SET cd_status = 'submitted', dept_json = ? WHERE ws = 'ops' AND period = ?`, JSON.stringify({ [tt]: { CSD_CANS150: 10 }, [mt]: { CSD_CANS150: 5 } }), P);

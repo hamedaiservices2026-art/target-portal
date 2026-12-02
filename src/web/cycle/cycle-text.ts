@@ -1053,6 +1053,13 @@ export const CY = {
   kaNewTarget: ["Key Account target (before uplift)", "هدف الحسابات الرئيسية (قبل الزيادة)"],
   kaRatioReset: ["Back to the calculated ratio", "العودة إلى النسبة المحسوبة"],
   kaFromOpsHelp2: ["Ratio = Key Account sales ÷ Operation sales (Total MT for MT) of {months}. Each pack of the Operation target × the ratio is the Key Account target; you can type another ratio. The uplift below is added on top for each KAE.", "النسبة = مبيعات الحسابات الرئيسية ÷ مبيعات العمليات (إجمالي MT لقسم MT) للأشهر {months}. كل عبوة من هدف العمليات × النسبة = هدف الحسابات الرئيسية؛ يمكنك كتابة نسبة أخرى. تُضاف الزيادة أدناه لكل KAE."],
+  kaHeadUpliftTitle: ["Uplift on the Key Account target", "زيادة على هدف الحسابات الرئيسية"],
+  kaHeadUpliftPct: ["Increase or decrease by", "زيادة أو تخفيض بنسبة"],
+  kaHeadSent: ["Sent by Admin", "المرسل من المسؤول"],
+  kaHeadNew: ["After your uplift", "بعد الزيادة"],
+  kaHeadBelow: ["Not accepted: the Key Account target cannot be less than the Operation target.", "غير مقبول: لا يمكن أن يكون هدف الحسابات الرئيسية أقل من هدف العمليات."],
+  kaHeadUpliftHelp: ["The % applies to every pack and every KAE of the target the Admin sent (0 % goes back to it). Save it before you distribute; then distribute and approve as usual.", "تُطبق النسبة على كل عبوة وكل KAE من الهدف المرسل من المسؤول (0% يعيده كما هو). احفظها قبل التوزيع، ثم وزّع واعتمد كالمعتاد."],
+  kaSaveCalc: ["Save", "حفظ"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

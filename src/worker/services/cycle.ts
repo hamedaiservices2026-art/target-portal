@@ -56,6 +56,9 @@ export type CycleSettings = {
   capPct: number | null;
   /** PAGO forecast closing set by the Admin before the send to the CD: days with sales and days left. */
   pagoFc?: { on: boolean; done: number; left: number } | null;
+  /** Key Accounts calculator: the ratio % typed per department (instead of KA sales ÷ Operation sales), and the split basis. */
+  kaRatio?: Record<string, number>;
+  kaMethod?: 'mix' | 'avg' | 'sum';
   /** The Head may distribute for the whole team (Managers then Supervisors; KAMs then KAEs), not only to the Managers. */
   headTeam?: boolean;
 };
@@ -289,6 +292,21 @@ function parseSettings(body: Obj, period: string): CycleSettings {
       return v;
     };
     s.pagoFc = f === null ? null : { on: f?.on === true, done: day(f?.done, 'done'), left: day(f?.left, 'left') };
+  }
+  if (body.kaRatio !== undefined && body.kaRatio !== null) {
+    const r = body.kaRatio as Obj;
+    if (typeof r !== 'object' || Array.isArray(r)) throw bad('kaRatio must be an object of department to %');
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(r)) {
+      if (!/^\d+$/.test(k)) throw bad('kaRatio: unknown department');
+      if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 1000) throw bad('kaRatio values must be a % above 0 and up to 1000');
+      out[k] = v;
+    }
+    s.kaRatio = out;
+  }
+  if (body.kaMethod !== undefined && body.kaMethod !== null) {
+    if (body.kaMethod !== 'mix' && body.kaMethod !== 'avg' && body.kaMethod !== 'sum') throw bad('kaMethod must be mix, avg or sum');
+    s.kaMethod = body.kaMethod;
   }
   if (body.headTeam !== undefined) {
     if (typeof body.headTeam !== 'boolean') throw bad('headTeam must be true or false');
@@ -951,6 +969,61 @@ export async function approveOnRootSubmit(db: D1Database, user: SessionUser, mon
   if (r?.status === 'pending') await markHeadApproved(db, user, r.ws, r.period, r.dept_id, monthId);
 }
 
+/** Key Account: the linked Operation department's target total for the month (the floor of the Head's uplift), or null. */
+async function kaOpsFloor(db: D1Database, period: string, kaDeptId: number): Promise<number | null> {
+  const r = await one<{ j: string | null }>(db,
+    `SELECT json_extract(c.dept_json, '$."' || k.ops_dept_id || '"') AS j FROM departments k JOIN cycles c ON c.ws = 'ops' AND c.period = ?
+     WHERE k.id = ? AND k.ops_dept_id IS NOT NULL`, period, kaDeptId);
+  const g = parseJson<Record<string, number>>(r?.j ?? null);
+  return g ? Object.values(g).reduce((a, n) => a + (Number(n) || 0), 0) : null;
+}
+
+/**
+ * Key Account: the Head raises (or lowers) the target the Admin sent by a % on every pack and KAE, before
+ * approving. Never below the linked Operation department's target. Recomputed from the target as sent,
+ * so 0 % goes back to it. The Head's split starts again from the new numbers.
+ */
+export async function headUplift(db: D1Database, user: SessionUser, periodRaw: string, deptId: number, body: Obj): Promise<{ pct: number; total: number; floor: number | null }> {
+  const period = parseMonth(periodRaw, 'period');
+  const pct = body.pct;
+  if (typeof pct !== 'number' || !Number.isFinite(pct) || pct < -100 || pct > 1000) throw bad('pct must be a % from -100 to 1000');
+  const h = await headContext(db, user, 'ka', period, deptId);
+  if (!h.month_id) throw conflict('the month is not open');
+  const root = await one<{ node_id: number; status: string }>(db,
+    `SELECT node_id, status FROM month_nodes WHERE month_id = ? AND dept_id = ? AND parent_id IS NULL`, h.month_id, deptId);
+  if (!root || root.status !== 'in_progress') throw conflict('the target can be changed only before you distribute it');
+  const calcRow = await one<{ j: string | null }>(db,
+    `SELECT json_extract(calc_json, '$."' || ? || '"') AS j FROM cycles WHERE ws = 'ka' AND period = ?`, String(deptId), period);
+  const calc = parseJson<Record<string, Record<string, number>>>(calcRow?.j ?? null) ?? {};
+  const leaves = await all<{ leaf_id: number; route_code: string; values_json: string }>(db,
+    `SELECT leaf_id, route_code, values_json FROM month_leaves WHERE month_id = ? AND dept_id = ?`, h.month_id, deptId);
+  const f = 1 + pct / 100;
+  let tot = 0;
+  const rows = leaves.map((l) => {
+    const now = parseJson<Record<string, number>>(l.values_json) ?? {};
+    const sent = calc[l.route_code] ?? {};
+    const v: Record<string, number> = {};
+    for (const p of Object.keys(now)) { v[p] = Math.max(0, Math.round((sent[p] ?? 0) * f)); tot += v[p]!; }
+    return { id: l.leaf_id, v: JSON.stringify(v) };
+  });
+  const floor = await kaOpsFloor(db, period, deptId);
+  if (floor !== null && tot < floor) {
+    throw new ApiError(400, { error: 'invalid_request', detail: `The Key Account target (${tot.toLocaleString('en-US')}) cannot be less than the Operation target (${floor.toLocaleString('en-US')}).` });
+  }
+  await writeBatch(db, [
+    db.prepare(
+      `WITH j(id, v) AS MATERIALIZED (SELECT json_extract(value, '$.id'), json_extract(value, '$.v') FROM json_each(?))
+       UPDATE month_leaves SET values_json = j.v FROM j WHERE month_leaves.month_id = ? AND month_leaves.leaf_id = j.id`,
+    ).bind(JSON.stringify(rows), h.month_id),
+    db.prepare(`UPDATE month_nodes SET baseline_json = NULL, draft_json = NULL, cats_json = NULL, split_json = NULL, version = version + 1
+                WHERE month_id = ? AND node_id = ? AND status = 'in_progress'`).bind(h.month_id, root.node_id),
+    db.prepare(`UPDATE head_approvals SET head_pct = ?, head_total = ? WHERE period = ? AND dept_id = ? AND status = 'pending'`)
+      .bind(pct === 0 ? null : pct, pct === 0 ? null : tot, period, deptId),
+    auditStatement(db, user.id, 'cycle.head_uplift', { monthId: h.month_id }, { period, deptId, pct, total: tot, floor }),
+  ], 'conflict');
+  return { pct, total: tot, floor };
+}
+
 /** Head returns the target to Admin with a comment. */
 export async function returnHead(db: D1Database, user: SessionUser, ws: Workspace, periodRaw: string, deptId: number, body: Obj): Promise<void> {
   const period = parseMonth(periodRaw, 'period');
@@ -983,9 +1056,9 @@ export async function restartHead(db: D1Database, actorId: number, ws: Workspace
 }
 
 /** Targets waiting for the signed-in Head's approval (any workspace). */
-export async function myApprovals(db: D1Database, userId: number): Promise<{ ws: Workspace; period: string; deptId: number; deptName: string; status: HeadStatus; sentTotal: number | null; sentByCategory: Record<string, number> | null; sentAt: string | null; deadline: string | null; comment: string | null; monthId: number | null; rootNodeId: number | null; rootStatus: string | null }[]> {
-  const rows = await all<{ ws: Workspace; period: string; dept_id: number; dept_name: string; status: HeadStatus; sent_total: number | null; sent_json: string | null; sent_at: string | null; settings_json: string | null; comment: string | null; month_id: number | null; root_status: string | null }>(db,
-    `SELECT d.workspace AS ws, h.period, h.dept_id, d.name AS dept_name, h.status, h.sent_total, h.sent_json, h.sent_at, h.comment,
+export async function myApprovals(db: D1Database, userId: number): Promise<{ ws: Workspace; period: string; deptId: number; deptName: string; status: HeadStatus; sentTotal: number | null; sentByCategory: Record<string, number> | null; sentAt: string | null; deadline: string | null; comment: string | null; monthId: number | null; rootNodeId: number | null; rootStatus: string | null; headPct?: number | null; headTotal?: number | null; opsTotal?: number | null }[]> {
+  const rows = await all<{ ws: Workspace; period: string; dept_id: number; dept_name: string; status: HeadStatus; sent_total: number | null; sent_json: string | null; sent_at: string | null; settings_json: string | null; comment: string | null; month_id: number | null; root_status: string | null; head_pct: number | null; head_total: number | null }>(db,
+    `SELECT d.workspace AS ws, h.period, h.dept_id, d.name AS dept_name, h.status, h.sent_total, h.sent_json, h.sent_at, h.comment, h.head_pct, h.head_total,
             (SELECT settings_json FROM cycles c WHERE c.ws = d.workspace AND c.period = h.period) AS settings_json,
             (SELECT id FROM months m WHERE m.period = h.period) AS month_id,
             (SELECT mn.status FROM month_nodes mn JOIN months m ON m.id = mn.month_id WHERE m.period = h.period AND mn.node_id = r.id) AS root_status, r.id AS root_id
@@ -993,7 +1066,10 @@ export async function myApprovals(db: D1Database, userId: number): Promise<{ ws:
      JOIN nodes r ON r.dept_id = d.id AND r.parent_id IS NULL
      WHERE r.manager_user_id = ? AND h.status <> 'draft'
      ORDER BY h.period DESC, d.sort, d.code`, userId);
+  const floors = new Map<string, number | null>();
+  for (const r of rows) if (r.ws === 'ka') floors.set(`${r.period}:${r.dept_id}`, await kaOpsFloor(db, r.period, r.dept_id));
   return rows.map((r) => ({
+    ...(r.ws === 'ka' ? { headPct: r.head_pct, headTotal: r.head_total, opsTotal: floors.get(`${r.period}:${r.dept_id}`) ?? null } : {}),
     ws: r.ws, period: r.period, deptId: r.dept_id, deptName: r.dept_name, status: r.status, sentTotal: r.sent_total,
     sentByCategory: parseJson<Record<string, number>>(r.sent_json), sentAt: r.sent_at,
     deadline: parseJson<CycleSettings>(r.settings_json)?.deadlines.head ?? null, comment: r.comment,

@@ -31,7 +31,7 @@ function HeadSummary({ a, meta }: { a: Approval; meta: PackMeta }) {
   useLang();
   const [view, setView] = useState<'mgr' | 'pack'>('mgr');
   const [open, setOpen] = useState<Set<number>>(new Set());
-  const data = useAsync(() => api<Summary>('GET', `/api/cycle/${a.ws}/${a.period}/heads/${a.deptId}/summary`), [a.ws, a.period, a.deptId, a.sentAt]);
+  const data = useAsync(() => api<Summary>('GET', `/api/cycle/${a.ws}/${a.period}/heads/${a.deptId}/summary`), [a.ws, a.period, a.deptId, a.sentAt, a.headTotal]);
   const catOf = (p: string): Category => (meta[p]?.grp as Category) ?? 'LRB-Others';
   const subOf = (p: string) => meta[p]?.sub || subCategoryByName(p, catOf(p));
   const agg = useMemo(() => {
@@ -123,7 +123,52 @@ type Approval = {
   ws: Workspace; period: string; deptId: number; deptName: string; status: HeadStatus; sentTotal: number | null;
   sentByCategory: Record<string, number> | null; sentAt: string | null; deadline: string | null; comment: string | null;
   monthId: number | null; rootNodeId: number | null; rootStatus: string | null;
+  /** Key Account: the Head's uplift % and the total after it, and the linked Operation target (the floor). */
+  headPct?: number | null; headTotal?: number | null; opsTotal?: number | null;
 };
+
+/** Key Account: the Head raises or lowers the target sent, never below the Operation target. */
+function KaHeadUplift({ a, onDone }: { a: Approval; onDone: () => void }) {
+  useLang();
+  const [pct, setPct] = useState(a.headPct != null ? String(a.headPct) : '0');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [ok, setOk] = useState(false);
+  const n = Number(pct.replace(',', '.'));
+  const valid = pct.trim() !== '' && Number.isFinite(n) && n >= -100;
+  const preview = valid && a.sentTotal != null ? Math.round(a.sentTotal * (1 + n / 100)) : null;
+  const below = preview !== null && a.opsTotal != null && preview < a.opsTotal;
+  async function save() {
+    setBusy(true);
+    setErr(null);
+    setOk(false);
+    try {
+      await api('POST', `/api/cycle/ka/${a.period}/heads/${a.deptId}/uplift`, { pct: n });
+      setOk(true);
+      onDone();
+    } catch (x) {
+      setErr(errText(x));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div class="card" data-testid="ka-head-uplift" style={{ margin: '8px 0' }}>
+      <b>{tc('kaHeadUpliftTitle')}</b>
+      <div class="toolbar">
+        <label class="small">{tc('kaHeadUpliftPct')} <input type="number" step="0.1" value={pct} style={{ width: '6em' }} data-testid="ka-head-pct" onInput={(e) => setPct(e.currentTarget.value)} /> %</label>
+        <span class="small">{tc('kaHeadSent')}: <b>{fmtNum(a.sentTotal ?? 0)}</b></span>
+        {a.opsTotal != null && <span class="small">{tc('kaOpsApproved')}: <b>{fmtNum(a.opsTotal)}</b></span>}
+        {preview !== null && <span class="small">{tc('kaHeadNew')}: <b class={below ? 'bad' : ''} data-testid="ka-head-new">{fmtNum(preview)}</b></span>}
+        <button type="button" class="btn primary" disabled={busy || !valid || below} data-testid="ka-head-save" onClick={() => void save()}>{tc('save')}</button>
+      </div>
+      {below && <div class="banner warn small" data-testid="ka-head-below">{tc('kaHeadBelow')}</div>}
+      <p class="muted small">{tc('kaHeadUpliftHelp')}</p>
+      {ok && <p class="ok small" role="status">{tc('saved')}</p>}
+      {err && <div class="alert" role="alert">{err}</div>}
+    </div>
+  );
+}
 
 function Item({ a, onDone, meta, withKa = false }: { a: Approval; onDone: () => void; meta: PackMeta; withKa?: boolean }) {
   const [lang] = useLang();
@@ -152,11 +197,13 @@ function Item({ a, onDone, meta, withKa = false }: { a: Approval; onDone: () => 
       <p class="small muted">{tc('sentAt')}: {fmtDateTime(a.sentAt, lang)}{a.deadline && <> · {tc('deadline')}: {a.deadline}</>}</p>
       <div class="cy-cards">
         <div class="card cy-card"><h3>{tc('total')}</h3><p class="big">{fmtCases(a.sentTotal)}</p></div>
+        {a.headTotal != null && <div class="card cy-card"><h3>{tc('kaHeadNew')} ({a.headPct! > 0 ? '+' : ''}{a.headPct}%)</h3><p class="big" data-testid="ka-head-total">{fmtCases(a.headTotal)}</p></div>}
         {Object.entries(a.sentByCategory ?? {}).map(([c, n]) => <div key={c} class="card cy-card"><h3>{c}</h3><p class="big">{fmtNum(n)}</p></div>)}
       </div>
       {a.status !== 'draft' && <HeadSummary a={a} meta={meta} />}
       {a.status === 'pending' && (
         <>
+          {a.ws === 'ka' && a.rootStatus === 'in_progress' && <KaHeadUplift a={a} onDone={onDone} />}
           {a.rootStatus === 'in_progress' && a.monthId && a.rootNodeId && (
             <div class="banner info" data-testid="review-first">
               {tc('reviewFirst')}
