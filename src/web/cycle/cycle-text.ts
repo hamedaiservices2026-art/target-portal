@@ -1076,6 +1076,8 @@ export const CY = {
   hzCoveredBy: ["Account / covered by", "الحساب / يغطيه"],
   hzNoAccount: ["— no account —", "— بدون حساب —"],
   hzCovering: ["covering", "يغطي"],
+  asgAddRow: ["Add another", "إضافة إسناد آخر"],
+  asgRowDel: ["Remove this row", "حذف هذا السطر"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

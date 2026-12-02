@@ -142,6 +142,11 @@ test('Assign Target: the head picks a position and a person and saves; the perso
   const optVal = (id: string, re: RegExp) => page.getByTestId(id).locator('option').filter({ hasText: re }).first().getAttribute('value');
   await page.getByTestId('asg-from').selectOption((await optVal('asg-from', /^Head\b/))!);
   await page.getByTestId('asg-to').selectOption((await optVal('asg-to', /Supervisor S-01/))!);
+  // A second row can be added (and removed again).
+  await page.getByTestId('asg-add').click();
+  await expect(page.getByTestId('asg-form-row')).toHaveCount(2);
+  await page.getByTestId('asg-row-del').last().click();
+  await expect(page.getByTestId('asg-form-row')).toHaveCount(1);
   await page.getByTestId('asg-save').click();
   await expect(page.getByTestId('asg-msg')).toContainText('Saved');
   await expect(page.getByTestId('asg-row')).toHaveCount(1);

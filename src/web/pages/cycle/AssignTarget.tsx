@@ -17,22 +17,28 @@ const POS: Record<string, string> = { head: 'asgHead', manager: 'asgManager', su
 export function AssignTarget() {
   const [lang] = useLang();
   const data = useAsync(() => api<AssignDto>('GET', '/api/my/assign'), []);
-  const [nodeId, setNodeId] = useState('');
-  const [toId, setToId] = useState('');
+  const [rows, setRows] = useState<{ nodeId: string; toId: string }[]>([{ nodeId: '', toId: '' }]);
+  const setRow = (i: number, p: Partial<{ nodeId: string; toId: string }>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...p } : r)));
+  const ready = rows.filter((r) => r.nodeId && r.toId);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const d = data.data;
 
-  async function call(path: string, body: unknown, ok: string) {
+  async function call(path: string, bodies: unknown[], ok: string) {
     setBusy(true);
     setMsg(null);
+    let done = 0;
     try {
-      await api<AssignDto>('POST', path, body);
+      for (const body of bodies) {
+        await api<AssignDto>('POST', path, body);
+        done++;
+      }
       setMsg({ ok: true, text: ok });
-      setNodeId('');
-      setToId('');
+      setRows([{ nodeId: '', toId: '' }]);
       data.reload();
     } catch (e) {
+      // Keep only the rows not saved yet, so the person can fix the failing one.
+      if (done > 0) { setRows((rs) => rs.filter((r) => !(r.nodeId && r.toId)).concat(ready.slice(done))); data.reload(); }
       setMsg({ ok: false, text: errText(e) });
     } finally {
       setBusy(false);
@@ -59,26 +65,31 @@ export function AssignTarget() {
           <TableWrap>
             <table class="cy-table" data-testid="asg-form">
               <thead><tr><th>{tc('asgFrom')}</th><th>{tc('asgTo')}</th><th /></tr></thead>
-              <tbody><tr>
+              <tbody>{rows.map((r, i) => (<tr key={i} data-testid="asg-form-row">
                 <td>
-                  <select value={nodeId} onChange={(e) => setNodeId(e.currentTarget.value)} aria-label={tc('asgFrom')} data-testid="asg-from" style={{ minWidth: '260px' }}>
+                  <select value={r.nodeId} onChange={(e) => setRow(i, { nodeId: e.currentTarget.value })} aria-label={tc('asgFrom')} data-testid="asg-from" style={{ minWidth: '260px' }}>
                     <option value="">{tc('asgPick')}</option>
                     {d.positions.map((p) => <option key={p.nodeId} value={String(p.nodeId)}>{label(p)}</option>)}
                   </select>
                 </td>
                 <td>
-                  <select value={toId} onChange={(e) => setToId(e.currentTarget.value)} aria-label={tc('asgTo')} data-testid="asg-to" style={{ minWidth: '220px' }}>
+                  <select value={r.toId} onChange={(e) => setRow(i, { toId: e.currentTarget.value })} aria-label={tc('asgTo')} data-testid="asg-to" style={{ minWidth: '220px' }}>
                     <option value="">{tc('asgPick')}</option>
                     {d.people.map((p) => <option key={p.id} value={String(p.id)}>{p.name}</option>)}
                   </select>
                 </td>
                 <td>
-                  <button class="btn primary" type="button" disabled={busy || !nodeId || !toId} data-testid="asg-save"
-                    onClick={() => void call('/api/my/assign', { nodeId: Number(nodeId), toUserId: Number(toId) }, tc('asgSaved2'))}>{tc('asgSave')}</button>
+                  {rows.length > 1 && <button class="btn" type="button" disabled={busy} data-testid="asg-row-del" aria-label={tc('asgRowDel')}
+                    onClick={() => setRows(rows.filter((_, j) => j !== i))}>✕</button>}
                 </td>
-              </tr></tbody>
+              </tr>))}</tbody>
             </table>
           </TableWrap>
+          <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
+            <button class="btn" type="button" disabled={busy} data-testid="asg-add" onClick={() => setRows([...rows, { nodeId: '', toId: '' }])}>+ {tc('asgAddRow')}</button>
+            <button class="btn primary" type="button" disabled={busy || ready.length === 0} data-testid="asg-save"
+              onClick={() => void call('/api/my/assign', ready.map((r) => ({ nodeId: Number(r.nodeId), toUserId: Number(r.toId) })), tc('asgSaved2'))}>{tc('asgSave')}{ready.length > 1 ? ` (${ready.length})` : ''}</button>
+          </div>
           <p class="muted small">{tc('asgFormHelp')}</p>
           {msg && <p class={msg.ok ? 'ok' : 'error'} role="status" data-testid="asg-msg">{msg.text}</p>}
           <h2>{tc('asgNowTitle')}</h2>
@@ -92,7 +103,7 @@ export function AssignTarget() {
                     <td>{a.to}</td>
                     <td>{a.since ? fmtDateTime(a.since, lang) : '—'}</td>
                     <td><button class="btn" type="button" disabled={busy} data-testid="asg-remove"
-                      onClick={() => void call('/api/my/assign/remove', a.kind === 'position' ? { nodeId: a.nodeId } : { fromUserId: a.fromUserId, toUserId: a.toUserId }, tc('asgRemoved'))}>{tc('asgTakeBack')}</button></td>
+                      onClick={() => void call('/api/my/assign/remove', [a.kind === 'position' ? { nodeId: a.nodeId } : { fromUserId: a.fromUserId, toUserId: a.toUserId }], tc('asgRemoved'))}>{tc('asgTakeBack')}</button></td>
                   </tr>
                 ))}</tbody>
               </table>
