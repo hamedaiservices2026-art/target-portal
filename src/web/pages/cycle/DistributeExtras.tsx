@@ -320,7 +320,7 @@ export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, ke
     <div class="toolbar cd-split-bar" data-testid={`split-bar-${id}`}>
       <b class="small">{tc(direct ? 'splitDirectTitle' : keep ? 'splitPacksTitle' : 'splitAllTitle')}</b>
       <button type="button" class="btn" disabled={!bench || !hasPrev} title={hasPrev ? undefined : tc('splitNoPrev')} data-testid={`split-prev-${id}`} onClick={() => run('prev')}>{tc('splitByPrev')}</button>
-      <button type="button" class="btn" disabled={!bench} data-testid={`split-avg-${id}`} onClick={() => run('mix')}>{tc('splitAll')}</button>
+      <button type="button" class="btn split-sales" disabled={!bench} data-testid={`split-avg-${id}`} onClick={() => run('mix')}>{tc('splitAll')}</button>
       {onMethod && <MethodSelect value={method} onChange={onMethod} id={id} />}
       <span class="muted small" data-testid="split-note">{tc(methodNote(method))}</span>
       {direct && onSaveSplit && <button type="button" class="btn primary" disabled={!bench || saving} data-testid="pack-save-split" title={tc('catSaveSplitHelp')} onClick={() => run('mix', true)}>{tc('catSaveSplit')}</button>}

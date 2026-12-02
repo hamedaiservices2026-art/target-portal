@@ -54,6 +54,9 @@ a { color: var(--brand); }
 }
 .lang { font-weight: 600; }
 .btn.primary { background: var(--brand); border-color: var(--brand); color: var(--on-brand); font-weight: 600; }
+.btn.split-sales { background: #1e8e3e; border-color: #1e8e3e; color: #fff; font-weight: 600; }
+.btn.split-sales:hover:not(:disabled) { background: #187a34; border-color: #187a34; }
+.btn.split-sales:disabled { opacity: .5; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .lang:focus-visible, .btn:focus-visible, .tab:focus-visible, input:focus-visible, a:focus-visible {
   outline: 2px solid var(--brand); outline-offset: 2px;
