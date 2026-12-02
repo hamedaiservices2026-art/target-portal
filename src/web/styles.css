@@ -151,6 +151,7 @@ a { color: var(--brand); }
 .f.on { border-color: var(--brand); outline: 1px solid var(--brand); }
 tr.grp td { background: var(--grp); font-weight: 650; cursor: pointer; }
 tr.grp td.s { font-size: 13px; }
+tr.grp.grand td { cursor: default; border-block-start: 2px solid var(--brand); }
 .grp-toggle { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; font-weight: 650; }
 .grp-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 tr.grp .caret { display: inline-block; inline-size: 14px; color: var(--muted); }

@@ -51,6 +51,8 @@ test('a manager sees one task on Home; after submit it shows Submitted and the b
   await page.goto('/');
   await seedMonth.getByRole('link', { name: 'Open' }).click();
   await expect(page).toHaveURL(/\/m\/1\/n\/2$/);
+  // The grand total of every group per team member.
+  await expect(page.getByTestId('group-total')).toContainText('Total LRB');
 });
 
 test('the head sees the whole branch, with manager, per-group totals and a read-only link into a node', async ({ page }) => {
