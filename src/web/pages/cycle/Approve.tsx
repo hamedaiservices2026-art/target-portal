@@ -128,7 +128,7 @@ export type Approval = {
 };
 
 /** Key Account: the Head raises or lowers the target sent, never below the Operation target. */
-export function KaHeadUplift({ a, onDone }: { a: Approval; onDone: () => void }) {
+export function KaHeadUplift({ a, onDone, inline = false }: { a: Approval; onDone: () => void; inline?: boolean }) {
   useLang();
   const [pct, setPct] = useState(a.headPct != null ? String(a.headPct) : '0');
   const [busy, setBusy] = useState(false);
@@ -151,6 +151,21 @@ export function KaHeadUplift({ a, onDone }: { a: Approval; onDone: () => void })
     } finally {
       setBusy(false);
     }
+  }
+  if (inline) {
+    return (
+      <div class="toolbar" data-testid="ka-head-uplift">
+        <b class="small">{tc('kaHeadUpliftTitle')}:</b>
+        <label class="small"><input type="number" step="0.1" value={pct} style={{ width: '6em' }} aria-label={tc('kaHeadUpliftPct')} data-testid="ka-head-pct" onInput={(e) => setPct(e.currentTarget.value)} /> %</label>
+        <span class="small">{tc('kaHeadSent')}: <b>{fmtNum(a.sentTotal ?? 0)}</b></span>
+        {a.opsTotal != null && <span class="small">{tc('kaOpsApproved')}: <b>{fmtNum(a.opsTotal)}</b></span>}
+        {preview !== null && <span class="small">{tc('kaHeadNew')}: <b class={below ? 'bad' : ''} data-testid="ka-head-new">{fmtNum(preview)}</b></span>}
+        <button type="button" class="btn primary" disabled={busy || !valid || below} data-testid="ka-head-save" onClick={() => void save()}>{tc('save')}</button>
+        {below && <span class="small bad-text" data-testid="ka-head-below">{tc('kaHeadBelow')}</span>}
+        {ok && <span class="small ok-text" role="status">{tc('saved')}</span>}
+        {err && <span class="small bad-text" role="alert">{err}</span>}
+      </div>
+    );
   }
   return (
     <div class="card" data-testid="ka-head-uplift" style={{ margin: '8px 0' }}>
@@ -201,7 +216,6 @@ function Item({ a, onDone, meta, withKa = false }: { a: Approval; onDone: () => 
         {Object.entries(a.sentByCategory ?? {}).map(([c, n]) => <div key={c} class="card cy-card"><h3>{c}</h3><p class="big">{fmtNum(n)}</p></div>)}
       </div>
       {a.status !== 'draft' && <HeadSummary a={a} meta={meta} />}
-      {a.ws === 'ka' && (a.status === 'pending' || a.status === 'approved') && a.rootStatus === 'in_progress' && <KaHeadUplift a={a} onDone={onDone} />}
       {a.status === 'pending' && (
         <>
           {a.rootStatus === 'in_progress' && a.monthId && a.rootNodeId && (
@@ -251,5 +265,5 @@ export function Approve() {
 export function KaUpliftOnDistribute({ nodeId, onDone }: { nodeId: number; onDone: () => void }) {
   const list = useAsync(() => api<{ approvals: Approval[] }>('GET', '/api/my/approvals'), []);
   const a = list.data?.approvals.find((x) => x.ws === 'ka' && x.rootNodeId === nodeId && x.rootStatus === 'in_progress' && (x.status === 'pending' || x.status === 'approved'));
-  return a ? <KaHeadUplift a={a} onDone={() => { list.reload(); onDone(); }} /> : null;
+  return a ? <KaHeadUplift a={a} inline onDone={() => { list.reload(); onDone(); }} /> : null;
 }

@@ -536,7 +536,6 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       </p>
 
       <TeamModeBar ws={ws} mid={mid} nid={nid} onChanged={() => void load()} />
-      {ws.node.workspace === 'ka' && ws.node.level === 'head' && ws.node.status === 'in_progress' && editable && <KaUpliftOnDistribute nodeId={Number(nid)} onDone={() => void load()} />}
       {ws.byHead && <div class="banner info" data-testid="by-head">{tc('teamByHead')}</div>}
       {readOnlyKey && <div class="banner info" data-testid="read-only">{t(readOnlyKey)}</div>}
       {stale && (
@@ -635,6 +634,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep={byCat} direct={!byCat} cats={cats} onCats={setCats} onSplit={onSplit}
         onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} method={method} onMethod={setMethod} />
       <ShiftBar ws={ws} codes={codes.filter((p) => (totals[p] ?? 0) > 0)} info={info} editable={editable} onApply={apply} />
+      {ws.node.workspace === 'ka' && ws.node.level === 'head' && ws.node.status === 'in_progress' && editable && <KaUpliftOnDistribute nodeId={Number(nid)} onDone={() => void load()} />}
 
       <DistributionTable
         groups={groups} members={members} vis={vis} totals={totals} starts={base} raw={raw} packIdx={packIdx}
