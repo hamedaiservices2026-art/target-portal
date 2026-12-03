@@ -8,6 +8,7 @@ import { CATEGORIES, packKey } from '../../../shared/calc/packs';
 import { PACK_GROUPS } from '../../../shared/imports';
 import { pago as pagoOf, yago as yagoOf } from '../../../shared/calc/periods';
 import { CalcTab } from './AdminCalc';
+import { TargetVariance } from './TargetVariance';
 import { downloadApprovalFor } from './CdPage';
 import { PagoForecast, usePagoFc } from './PagoForecast';
 import { WorkflowTab } from './AdminWorkflow';
@@ -1484,17 +1485,6 @@ function RoutesTab({ ws, period, l }: { ws: Workspace; period: string; l: Loaded
       rows: list,
     }]);
   }
-  const finalBy = new Map<string, number>();
-  for (const r of rows) finalBy.set(`${r[2]}|${r[4]}`, Number(r[5]));
-  const variance: { route: string; pack: string; sent: number; final: number }[] = [];
-  for (const routes of Object.values(calc)) for (const [r, g] of Object.entries(routes)) {
-    const packs = new Set([...Object.keys(g), ...rows.filter((x) => x[2] === r).map((x) => String(x[4]))]);
-    for (const p of packs) {
-      const sent = g[p] ?? 0;
-      const fin = finalBy.get(`${r}|${p}`);
-      if (fin !== undefined && fin !== sent) variance.push({ route: r, pack: p, sent, final: fin });
-    }
-  }
   return (
     <>
       <Section title={tc('routeTargets')} right={
@@ -1509,16 +1499,7 @@ function RoutesTab({ ws, period, l }: { ws: Workspace; period: string; l: Loaded
         <p class="small">{tc('routeTargetsHelp', { n: fmtNum(rows.length) })}</p>
       </Section>
       <FinalSummary ws={ws} period={period} org={org} calc={calc} rows={rows} />
-      <Section title={tc('varianceTitle')}>
-        {variance.length === 0 ? <p class="muted">{tc('noVariance')}</p> : (
-          <TableWrap><table class="ad-table cy-table">
-            <thead><tr><th>{ws === 'ka' ? 'KAE' : tc('route')}</th><th>{tc('pack')}</th><th class="num">{tc('sent')}</th><th class="num">{tc('finalCol')}</th><th class="num">{tc('diff')}</th></tr></thead>
-            <tbody>{variance.slice(0, 500).map((v, i) => (
-              <tr key={i}><td><bdi>{v.route}</bdi></td><td><bdi>{v.pack}</bdi></td><td class="num">{fmtNum(v.sent)}</td><td class="num">{fmtNum(v.final)}</td><td class="num">{fmtNum(v.final - v.sent)}</td></tr>
-            ))}</tbody>
-          </table></TableWrap>
-        )}
-      </Section>
+      <TargetVariance ws={ws} period={period} org={org} calc={calc} />
     </>
   );
 }

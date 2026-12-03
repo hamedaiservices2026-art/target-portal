@@ -1145,3 +1145,24 @@ export async function revertCycle(db: D1Database, actorId: number, ws: Workspace
     auditStatement(db, actorId, 'cycle.revert', { monthId: m?.id }, { ws, period }),
   ], 'conflict');
 }
+
+/**
+ * Admin and the CD: each route's final target of the month (as the Heads, managers and supervisors set it so far),
+ * route -> pack -> cases, with the threshold settings, to compare with what Admin sent (calc).
+ */
+export async function finalRoutes(db: D1Database, user: SessionUser, ws: Workspace, periodRaw: string): Promise<{ final: Record<string, Record<string, number>>; rules: Awaited<ReturnType<typeof getRules>> }> {
+  if (!isAdmin(user) && !isCd(user, ws)) throw forbidden();
+  const period = parseMonth(periodRaw, 'period');
+  const final: Record<string, Record<string, number>> = {};
+  const m = await one<{ id: number }>(db, `SELECT id FROM months WHERE period = ?`, period);
+  if (m) {
+    for (const r of await all<{ route_code: string; values_json: string }>(db, `SELECT route_code, values_json FROM month_leaves WHERE month_id = ?`, m.id)) {
+      try {
+        const g = JSON.parse(r.values_json) as Record<string, number>;
+        const t = (final[r.route_code] ??= {});
+        for (const [p, v] of Object.entries(g)) if (typeof v === 'number') t[p] = (t[p] ?? 0) + v;
+      } catch { /* a broken row is left out */ }
+    }
+  }
+  return { final, rules: await getRules(db) };
+}

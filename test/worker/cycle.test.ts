@@ -115,6 +115,12 @@ describe('target cycle (handover flow)', () => {
     ]);
     const approvals = await json(await api('GET', '/my/approvals', head));
     expect(approvals.approvals[0]).toMatchObject({ status: 'pending', sentTotal: 545 });
+    // Admin and the CD see each route's target after the split (here as sent), with the threshold settings; nobody else.
+    const fr = await json(await api('GET', `/cycle/ops/${P}/final-routes`, cd));
+    expect(fr.final).toEqual({ R1: { CSD_CANS150: 312, AquafinA_330: 25 }, R2: { CSD_CANS150: 208, AquafinA_330: 0 } });
+    expect(fr.rules.caps.head).toBeTypeOf('number');
+    expect((await api('GET', `/cycle/ops/${P}/final-routes`, admin)).status).toBe(200);
+    expect((await api('GET', `/cycle/ops/${P}/final-routes`, other)).status).toBe(403);
 
     // Only the Head approves; approval starts the department.
     expect((await api('POST', `/cycle/ops/${P}/heads/${tt}/approve`, other)).status).toBe(403);

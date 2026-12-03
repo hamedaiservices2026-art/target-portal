@@ -525,3 +525,6 @@ table thead tr:has(+ tr:not(.h2)) th:not([rowspan="2"]) :is(.sub, .muted, .small
 /* A row coloured as in the uploaded file (a Total row): every cell in the file's colours. */
 .ft-table tbody tr[style][style] td, .cy-table tbody tr.cd-file[style][style] td { background: var(--ft-bg); color: var(--ft-fg); font-weight: var(--ft-w); }
 .ft-table tbody tr.bad[style][style] td, .cy-table tbody tr.bad.cd-file[style][style] td { background: var(--err-bg); color: var(--err-ink); }
+/* The variance table: smaller than the other tables so more rows fit. */
+.cy-table.tv-table { font-size: 0.78rem; }
+.cy-table.tv-table th, .cy-table.tv-table td { padding: 3px 8px; }

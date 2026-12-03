@@ -31,6 +31,7 @@ import * as T from '../../cycle/templates';
 import { packKey } from '../../../shared/calc/packs';
 import { MethodSelect, methodNote } from './DistributeExtras';
 import { CdByCategory } from './CdByCategory';
+import { CdTargetVariance } from './TargetVariance';
 import { approvalLines } from '../../cycle/approval';
 import { hasLayout, orderPacks } from '../../../shared/calc/packOrder';
 import { defaultPeriod, rowColour, fmtGap, gapClass, MonthPicker, monthsLabel, NumCell, Section, Tabs, useMyWorkspaces, writeWorkbook, WsPeriod } from '../../cycle/ui';
@@ -967,7 +968,8 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
       <WsPeriod ws={ws} period={period} allowed={[]} onChange={(w, p) => { setDirty(false); route(`/cd/${w}/${p}`); }} />
       {loaded.error && <div class="alert" role="alert">{loaded.error}</div>}
       {!l && !loaded.error && <p class="muted">{tc('loading')}</p>}
-      {l && !work && <p class="card muted">{tc('cdNothingYet')}</p>}
+      {l && !work && !l.cycle.heads.some((h) => h.sentAt) && <p class="card muted">{tc('cdNothingYet')}</p>}
+      {l && !work && l.cycle.heads.some((h) => h.sentAt) && <CdTargetVariance ws={ws} period={period} org={l.org} direct />}
       {l && work && (
         <>
           <div class="cy-status-row">
@@ -1006,6 +1008,7 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
               <div class="actions"><button type="button" class="btn danger" disabled={busy || !comment.trim()} onClick={() => void giveBack()}>{tc('returnToAdmin')}</button></div>
             </Section>
           )}
+          {l.cycle.cdStatus === 'submitted' && <CdTargetVariance ws={ws} period={period} org={l.org} direct={false} />}
           <p class="small muted">{tc('periodsNote', { pago: pagoOf(period), yago: yagoOf(period), from: addMonths(period, -3) })}</p>
         </>
       )}

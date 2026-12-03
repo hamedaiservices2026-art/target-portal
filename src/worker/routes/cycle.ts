@@ -7,7 +7,7 @@ import { requireUser, type AppEnv } from '../auth';
 import { h, p, type Ctx } from './handler';
 import { benchmarks, salesMonths, setSalesman } from '../services/benchmarks';
 import {
-  applyCalc, approveHeadAll, getCalc, headUplift, getCycle, getProgress, headSummary, listCycles, myApprovals, recallFromCd, resendShifted, restartHead, shiftToCd, returnFromCd, revertCycle, returnHead,
+  applyCalc, approveHeadAll, finalRoutes, getCalc, headUplift, getCycle, getProgress, headSummary, listCycles, myApprovals, recallFromCd, resendShifted, restartHead, shiftToCd, returnFromCd, revertCycle, returnHead,
   saveCd, saveSettings, sendToCd, sendToHeadAll, setDeptTarget, submitCd,
 } from '../services/cycle';
 import {
@@ -134,6 +134,7 @@ cycle.get('/api/cycle/:ws/:period', h(async (c, db) => c.json(await getCycle(db,
 cycle.get('/api/cycle/:ws/:period/progress', h(async (c, db) => c.json(await getProgress(db, c.var.user, ws(c), per(c)))));
 cycle.get('/api/cycle/:ws/:period/heads/:deptId/summary', h(async (c, db) =>
   c.json(await headSummary(db, c.var.user, ws(c), per(c), parseId(p(c, 'deptId'))))));
+cycle.get('/api/cycle/:ws/:period/final-routes', h(async (c, db) => c.json(await finalRoutes(db, c.var.user, ws(c), per(c)))));
 cycle.get('/api/cycle/:ws/:period/calc', h(async (c, db) => raw(c, await getCalc(db, c.var.user, ws(c), per(c)))));
 cycle.put('/api/cycle/:ws/:period/cd', h(async (c, db, _me, body) => c.json(await saveCd(db, c.var.user, ws(c), per(c), await body()))));
 cycle.post('/api/cycle/:ws/:period/cd/submit', h(async (c, db) => c.json(await submitCd(db, c.var.user, ws(c), per(c)))));
