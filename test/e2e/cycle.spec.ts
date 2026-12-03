@@ -319,6 +319,12 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(tv.getByTestId('tv-row').filter({ hasText: 'CSD' }).first()).toBeVisible();
   await page.getByTestId('tv-by').selectOption('comm');
   await expect(tv.getByTestId('tv-row').first()).toBeVisible();
+  // Compared with what the manager handed down, with a total per team.
+  await page.getByTestId('tv-by').selectOption('total');
+  await page.locator('section.cy-section').filter({ has: tv }).getByRole('tab', { name: 'Manager', exact: true }).click();
+  await page.getByTestId('tv-cmp').selectOption('parent');
+  await expect(tv.locator('thead')).toContainText('From manager');
+  await expect(tv.getByTestId('tv-subtotal').first()).toBeVisible();
   // Shift: Admin sends the split back to the CD after the send to the Heads; the CD lands on the split by department.
   await page.goto(`/admin/cycle/ops/${P}`);
   await page.getByTestId('shift-to-cd').click();

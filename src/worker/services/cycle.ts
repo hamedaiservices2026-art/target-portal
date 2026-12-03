@@ -1150,12 +1150,21 @@ export async function revertCycle(db: D1Database, actorId: number, ws: Workspace
  * Admin and the CD: each route's final target of the month (as the Heads, managers and supervisors set it so far),
  * route -> pack -> cases, with the threshold settings, to compare with what Admin sent (calc).
  */
-export async function finalRoutes(db: D1Database, user: SessionUser, ws: Workspace, periodRaw: string): Promise<{ final: Record<string, Record<string, number>>; rules: Awaited<ReturnType<typeof getRules>> }> {
+export async function finalRoutes(db: D1Database, user: SessionUser, ws: Workspace, periodRaw: string): Promise<{
+  final: Record<string, Record<string, number>>;
+  /** Node -> each child's ('n:<node>' or 'l:<leaf>') target per pack when that node's turn opened: what its manager handed down. */
+  base: Record<string, Record<string, Record<string, number>>>;
+  rules: Awaited<ReturnType<typeof getRules>>;
+}> {
   if (!isAdmin(user) && !isCd(user, ws)) throw forbidden();
   const period = parseMonth(periodRaw, 'period');
   const final: Record<string, Record<string, number>> = {};
+  const base: Record<string, Record<string, Record<string, number>>> = {};
   const m = await one<{ id: number }>(db, `SELECT id FROM months WHERE period = ?`, period);
   if (m) {
+    for (const r of await all<{ node_id: number; baseline_json: string }>(db, `SELECT node_id, baseline_json FROM month_nodes WHERE month_id = ? AND baseline_json IS NOT NULL`, m.id)) {
+      try { base[String(r.node_id)] = JSON.parse(r.baseline_json) as Record<string, Record<string, number>>; } catch { /* left out */ }
+    }
     for (const r of await all<{ route_code: string; values_json: string }>(db, `SELECT route_code, values_json FROM month_leaves WHERE month_id = ?`, m.id)) {
       try {
         const g = JSON.parse(r.values_json) as Record<string, number>;
@@ -1164,5 +1173,5 @@ export async function finalRoutes(db: D1Database, user: SessionUser, ws: Workspa
       } catch { /* a broken row is left out */ }
     }
   }
-  return { final, rules: await getRules(db) };
+  return { final, base, rules: await getRules(db) };
 }

@@ -119,6 +119,7 @@ describe('target cycle (handover flow)', () => {
     const fr = await json(await api('GET', `/cycle/ops/${P}/final-routes`, cd));
     expect(fr.final).toEqual({ R1: { CSD_CANS150: 312, AquafinA_330: 25 }, R2: { CSD_CANS150: 208, AquafinA_330: 0 } });
     expect(fr.rules.caps.head).toBeTypeOf('number');
+    expect(typeof fr.base).toBe('object');
     expect((await api('GET', `/cycle/ops/${P}/final-routes`, admin)).status).toBe(200);
     expect((await api('GET', `/cycle/ops/${P}/final-routes`, other)).status).toBe(403);
 
