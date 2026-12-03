@@ -24,3 +24,18 @@ describe('CSD_SSPET500 and the combined row are merged into CSD_SSPET400', () =>
     expect(JSON.parse(c!.v).nt).toEqual({ CSD_SSPET400: 4 });
   });
 });
+
+describe('LIT_CANS310 is named LIT_CANS320 (cases kept)', () => {
+  it('renames LIT_CANS310 in the stored month files, cycles and grids once', async () => {
+    await run(env.DB, `DELETE FROM settings WHERE key = 'merge_lit320_v1'`);
+    await run(env.DB, `INSERT INTO data_months(ws, kind, month, values_json, uploaded_at) VALUES ('ops', 'new_target', '2041-01', ?, 'x')`,
+      JSON.stringify({ mode: 'pack', byPack: { LIT_CANS310: 10, CSD_CANS150: 1 } }));
+    await run(env.DB, `INSERT INTO cycles(ws, period, settings_json, cd_status, calc_json, version, updated_at) VALUES ('ops', '2041-01', '{}', 'submitted', ?, 1, 'x')`,
+      JSON.stringify({ 5: { R1: { LIT_CANS310: 4, LIT_CANS320: 1 } } }));
+    await mergePacksOnce(env.DB);
+    const d = await one<{ v: string }>(env.DB, `SELECT values_json AS v FROM data_months WHERE month = '2041-01'`);
+    expect(JSON.parse(d!.v).byPack).toEqual({ LIT_CANS320: 10, CSD_CANS150: 1 });
+    const c = await one<{ v: string }>(env.DB, `SELECT calc_json AS v FROM cycles WHERE period = '2041-01'`);
+    expect(JSON.parse(c!.v)['5'].R1).toEqual({ LIT_CANS320: 5 });
+  });
+});
