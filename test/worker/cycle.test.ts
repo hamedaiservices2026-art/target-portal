@@ -139,6 +139,10 @@ describe('target cycle (handover flow)', () => {
     expect((await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/add-cases`, head, { add: { CSD_CANS150: 10 } })).status).toBe(403);
     expect((await api('POST', `/admin/cycle/ops/${P}/heads/${mt}/add-cases`, admin, { add: { CSD_CANS150: 10 } })).status).toBe(409);
     expect((await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/add-cases`, admin, { add: { CSD_CANS150: -1 } })).status).toBe(400);
+    await run(env.DB, `INSERT OR IGNORE INTO dept_channels(dept_id, channel, grp, sort) VALUES (?, 'TT DMM', 'TT', 1), (?, 'TT Outer', 'TT', 2)`, tt, tt);
+    const ntBefore = await one<{ values_json: string }>(env.DB, `SELECT values_json FROM data_months WHERE ws = 'ops' AND kind = 'new_target' AND month = ?`, P);
+    await run(env.DB, `INSERT OR REPLACE INTO data_months(ws, kind, month, values_json, uploaded_at) VALUES ('ops', 'new_target', ?, ?, 'x')`, P,
+      JSON.stringify({ mode: 'dept', byPack: { CSD_CANS150: 400 }, byChannel: { 'TT DMM': { CSD_CANS150: 300 }, 'TT Outer': { CSD_CANS150: 100 } } }));
     const ac = await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/add-cases`, admin, { add: { CSD_CANS150: 10, AquafinA_330: 3 } });
     expect(ac.status).toBe(200);
     expect(await json(ac)).toEqual({ added: 13, routes: 2 });
@@ -156,6 +160,12 @@ describe('target cycle (handover flow)', () => {
     const sj = JSON.parse(ha!.sent_json) as Record<string, number>;
     expect(sj.CSD).toBe(530);
     expect(sj.Water).toBe(28);
+    // The uploaded file table grows by the same cases, over the department's channels.
+    const ntAfter = JSON.parse((await one<{ values_json: string }>(env.DB, `SELECT values_json FROM data_months WHERE ws = 'ops' AND kind = 'new_target' AND month = ?`, P))!.values_json);
+    expect(ntAfter.byChannel).toEqual({ 'TT DMM': { CSD_CANS150: 308, AquafinA_330: 2 }, 'TT Outer': { CSD_CANS150: 102, AquafinA_330: 1 } });
+    expect(ntAfter.byPack).toEqual({ CSD_CANS150: 410, AquafinA_330: 3 });
+    if (ntBefore) await run(env.DB, `UPDATE data_months SET values_json = ? WHERE ws = 'ops' AND kind = 'new_target' AND month = ?`, ntBefore.values_json, P);
+    else await run(env.DB, `DELETE FROM data_months WHERE ws = 'ops' AND kind = 'new_target' AND month = ?`, P);
 
     // Restart sends the channel back to draft.
     expect((await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/restart`, admin)).status).toBe(200);

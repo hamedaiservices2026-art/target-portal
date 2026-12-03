@@ -1128,7 +1128,7 @@ export const CY = {
   tvDirect: ["Routes directly under {name}", "خطوط تحت {name} مباشرة"],
   acOpen: ["Add cases", "إضافة كراتين"],
   acTitle: ["Add cases to {name}", "إضافة كراتين إلى {name}"],
-  acHelp: ["Type the cases to add per pack. They are shared over this department's routes by each route's current target of the pack, and added to the target the Head and every manager and supervisor started from: everyone keeps their work, the added cases are not counted as moves in the threshold, and the team is notified.", "أدخل الكراتين المراد إضافتها لكل عبوة. تُوزع على خطوط هذا القسم حسب الهدف الحالي لكل خط في العبوة، وتُضاف إلى الهدف الذي بدأ منه الرئيس وكل مدير ومشرف: يحتفظ الجميع بعملهم، ولا تُحسب الكراتين المضافة كنقل ضمن الحد، ويتم إشعار الفريق."],
+  acHelp: ["Type the cases to add per pack. They are shared over this department's routes by each route's current target of the pack, and added to the target the Head and every manager and supervisor started from: everyone keeps their work, the added cases are not counted as moves in the threshold, and the team is notified. The department target and the uploaded file table (by pack and department, shared over the department's channels) grow by the same cases.", "أدخل الكراتين المراد إضافتها لكل عبوة. تُوزع على خطوط هذا القسم حسب الهدف الحالي لكل خط في العبوة، وتُضاف إلى الهدف الذي بدأ منه الرئيس وكل مدير ومشرف: يحتفظ الجميع بعملهم، ولا تُحسب الكراتين المضافة كنقل ضمن الحد، ويتم إشعار الفريق. يزيد هدف القسم وجدول الملف المرفوع (حسب العبوة والقسم، موزعاً على قنوات القسم) بنفس الكراتين."],
   acCases: ["Cases to add", "الكراتين المضافة"],
   acTotal: ["Total to add: {n}", "الإجمالي المضاف: {n}"],
   acAdd: ["Add", "إضافة"],

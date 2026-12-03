@@ -8,6 +8,7 @@
 // it stores anything, and computes the CD final fit itself (it is small:
 // packs x departments per category).
 import { cdFinal, cdReconcile, cdSubmitProblems, type CdWork, type PackCat } from '../../shared/calc/cd';
+import { packKey } from '../../shared/calc/packs';
 import type { SessionUser, Workspace } from '../auth';
 import { all, one } from '../db';
 import type { Env } from '../index';
@@ -1285,6 +1286,27 @@ export async function addCases(db: D1Database, actorId: number, ws: Workspace, p
   const byCat: Record<string, number> = {};
   for (const [p, v] of Object.entries(add)) { const k = grpOf.get(p) ?? 'LRB-Others'; byCat[k] = (byCat[k] ?? 0) + v; }
 
+  // The uploaded New Target by pack and department (Admin's file table) grows too: each pack's cases over the
+  // department's channels by each channel's target of the pack (else its total, else the first channel).
+  let ntStmt: D1PreparedStatement | null = null;
+  const ntRow = await one<{ values_json: string }>(db, `SELECT values_json FROM data_months WHERE ws = ? AND kind = 'new_target' AND month = ?`, ws, period);
+  const nt = parseJson<{ byPack?: Record<string, number>; byChannel?: Record<string, Record<string, number>> }>(ntRow?.values_json ?? null);
+  const chans = (await all<{ channel: string }>(db, `SELECT channel FROM dept_channels WHERE dept_id = ? ORDER BY sort, channel`, deptId)).map((r) => r.channel);
+  if (nt?.byChannel && chans.length) {
+    const keyIn = (g: Record<string, number>, p: string) => Object.keys(g).find((k) => packKey(k) === packKey(p)) ?? p;
+    const chanKey = (ch: string) => Object.keys(nt.byChannel!).find((k) => k.trim().toLowerCase() === ch.trim().toLowerCase()) ?? ch;
+    const keys = chans.map(chanKey);
+    for (const [p, n] of Object.entries(add)) {
+      const grids = keys.map((k) => (nt.byChannel![k] ??= {}));
+      const byPack = grids.map((g) => g[keyIn(g, p)] ?? 0);
+      const tots = grids.map((g) => Object.values(g).reduce((a, b) => a + (b || 0), 0));
+      const share = shareCases(n, byPack.some((x) => x > 0) ? byPack : tots.some((x) => x > 0) ? tots : grids.map((_g, i) => (i === 0 ? 1 : 0)));
+      grids.forEach((g, i) => { if (share[i]) { const k = keyIn(g, p); g[k] = (g[k] ?? 0) + share[i]!; } });
+      if (nt.byPack) { const k = keyIn(nt.byPack, p); nt.byPack[k] = (nt.byPack[k] ?? 0) + n; }
+    }
+    ntStmt = db.prepare(`UPDATE data_months SET values_json = ? WHERE ws = ? AND kind = 'new_target' AND month = ?`).bind(JSON.stringify(nt), ws, period);
+  }
+
   // One transaction: it stops (integer overflow) unless the cycle and every node are as read.
   const fingerprint = nodes.map((n) => `${n.node_id}:${n.version}`).join(',');
   const stmts: D1PreparedStatement[] = [
@@ -1310,6 +1332,7 @@ export async function addCases(db: D1Database, actorId: number, ws: Workspace, p
                 UNION ALL SELECT key, value FROM json_each(?) a WHERE a.key NOT IN (SELECT key FROM json_each(coalesce(head_approvals.sent_json, '{}')))))
        WHERE period = ? AND dept_id = ?`,
     ).bind(total, JSON.stringify(byCat), JSON.stringify(byCat), period, deptId),
+    ...(ntStmt ? [ntStmt] : []),
     auditStatement(db, actorId, 'cycle.add_cases', {}, { ws, period, deptId, add }),
     notifySql(db, `SELECT manager_user_id FROM month_nodes WHERE month_id = ? AND dept_id = ? AND manager_user_id IS NOT NULL`, [m.id, deptId], 'head_sent',
       txt(`Admin added ${total} cases to the ${period} target of your team: they are in your table now.`, `أضاف المسؤول ${total} كرتونة إلى هدف ${period} لفريقك: هي في جدولك الآن.`), '/'),
