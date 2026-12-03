@@ -123,6 +123,7 @@ describe('target cycle (handover flow)', () => {
     expect((await api('GET', `/cycle/ops/${P}/final-routes`, admin)).status).toBe(200);
     expect((await api('GET', `/cycle/ops/${P}/final-routes`, other)).status).toBe(403);
 
+
     // Only the Head approves; approval starts the department.
     expect((await api('POST', `/cycle/ops/${P}/heads/${tt}/approve`, other)).status).toBe(403);
     // Sending opens the Head's distribution turn at once (review and distribute before approving).
@@ -133,6 +134,28 @@ describe('target cycle (handover flow)', () => {
     expect(['running', 'complete']).toContain(st!.state);
     cyc = await json(await api('GET', `/cycle/ops/${P}`, admin));
     expect(cyc.heads.find((x: Json) => x.deptId === tt).status).toBe('approved');
+    // Admin adds cases to the department already sent: shared over the routes by their target of the pack,
+    // added to the Head's starting split, Admin's calculation, the department target and what was sent.
+    expect((await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/add-cases`, head, { add: { CSD_CANS150: 10 } })).status).toBe(403);
+    expect((await api('POST', `/admin/cycle/ops/${P}/heads/${mt}/add-cases`, admin, { add: { CSD_CANS150: 10 } })).status).toBe(409);
+    expect((await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/add-cases`, admin, { add: { CSD_CANS150: -1 } })).status).toBe(400);
+    const ac = await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/add-cases`, admin, { add: { CSD_CANS150: 10, AquafinA_330: 3 } });
+    expect(ac.status).toBe(200);
+    expect(await json(ac)).toEqual({ added: 13, routes: 2 });
+    const after = await all<{ route_code: string; values_json: string }>(env.DB, `SELECT route_code, values_json FROM month_leaves WHERE month_id = ? AND dept_id = ? ORDER BY route_code`, monthId, tt);
+    expect(after.map((l) => [l.route_code, JSON.parse(l.values_json)])).toEqual([
+      ['R1', { CSD_CANS150: 318, AquafinA_330: 28 }], ['R2', { CSD_CANS150: 212, AquafinA_330: 0 }],
+    ]);
+    const rootRow = await one<{ baseline_json: string }>(env.DB, `SELECT baseline_json FROM month_nodes WHERE month_id = ? AND parent_id IS NULL AND dept_id = ?`, monthId, tt);
+    const bl = JSON.parse(rootRow!.baseline_json) as Record<string, Record<string, number>>;
+    expect(Object.values(bl).reduce((a, g) => a + (g.CSD_CANS150 ?? 0), 0)).toBe(530);
+    const calcAfter = JSON.parse((await one<{ calc_json: string }>(env.DB, `SELECT calc_json FROM cycles WHERE ws = 'ops' AND period = ?`, P))!.calc_json);
+    expect(calcAfter[tt]).toEqual({ R1: { CSD_CANS150: 318, AquafinA_330: 28 }, R2: { CSD_CANS150: 212 } });
+    const ha = await one<{ sent_total: number; sent_json: string }>(env.DB, `SELECT sent_total, sent_json FROM head_approvals WHERE period = ? AND dept_id = ?`, P, tt);
+    expect(ha!.sent_total).toBe(558);
+    const sj = JSON.parse(ha!.sent_json) as Record<string, number>;
+    expect(sj.CSD).toBe(530);
+    expect(sj.Water).toBe(28);
 
     // Restart sends the channel back to draft.
     expect((await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/restart`, admin)).status).toBe(200);
@@ -320,6 +343,18 @@ describe('target cycle (handover flow)', () => {
     expect((await json(await api('GET', '/me', other))).user.mustChangePw).toBe(true);
     expect((await api('POST', '/me/password', other, { password: 'a-new-password' })).status).toBe(200);
     expect((await api('GET', '/my/tasks', other)).status).toBe(200);
+  });
+});
+
+describe('add cases: the stale guard', () => {
+  it('a guard that does not hold stops the whole batch', async () => {
+    await run(env.DB, `DELETE FROM audit`);
+    const err = await env.DB.batch([
+      env.DB.prepare(`INSERT INTO audit(at, user_id, action, detail_json) VALUES ('x', NULL, 'probe', '{}')`),
+      env.DB.prepare(`SELECT CASE WHEN 1 = 0 THEN 1 ELSE abs(-9223372036854775807 - 1) END`),
+    ]).then(() => null, (e: Error) => e);
+    expect(String(err?.message)).toContain('overflow');
+    expect((await all(env.DB, `SELECT 1 FROM audit WHERE action = 'probe'`)).length).toBe(0);
   });
 });
 

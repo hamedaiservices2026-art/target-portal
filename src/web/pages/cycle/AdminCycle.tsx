@@ -9,6 +9,7 @@ import { PACK_GROUPS } from '../../../shared/imports';
 import { pago as pagoOf, yago as yagoOf } from '../../../shared/calc/periods';
 import { CalcTab } from './AdminCalc';
 import { TargetVariance } from './TargetVariance';
+import { AddCases } from './AddCases';
 import { downloadApprovalFor } from './CdPage';
 import { PagoForecast, usePagoFc } from './PagoForecast';
 import { WorkflowTab } from './AdminWorkflow';
@@ -1346,6 +1347,8 @@ function ControlTab({ ws, period, l, reload }: { ws: Workspace; period: string; 
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [kaNote, setKaNote] = useState<string | null>(null);
+  const [adding, setAdding] = useState<number | null>(null);
+  const [addMsg, setAddMsg] = useState<string | null>(null);
   const isKa = ws === 'ka';
 
   async function send(deptId: number) {
@@ -1403,6 +1406,7 @@ function ControlTab({ ws, period, l, reload }: { ws: Workspace; period: string; 
       {!isKa && <p class="muted small" data-testid="ops-sends-ka">{tc('opsSendsKa')}</p>}
       {!ready && <p class="muted">{tc('controlNotReady')}</p>}
       {kaNote && <div class="banner" role="status" data-testid="ka-send-note">{kaNote}</div>}
+      {addMsg && <div class="banner ok" role="status" data-testid="ac-done">{addMsg}</div>}
       {err && <div class="alert" role="alert">{err}</div>}
       <TableWrap><table class="ad-table cy-table">
         <thead><tr>
@@ -1412,7 +1416,7 @@ function ControlTab({ ws, period, l, reload }: { ws: Workspace; period: string; 
         <tbody>{cycle.heads.map((h) => {
           const pr = cycle.progress[String(h.deptId)];
           const canSend = ready && cycle.calcDepts.includes(String(h.deptId)) && (h.status === 'draft' || h.status === 'returned');
-          return (
+          return [
             <tr key={h.deptId} data-testid="head-row">
               <td>{canSend && !isKa && <input type="checkbox" aria-label={`${tc('select')} ${h.name}`} checked={picked.has(h.deptId)}
                 onChange={(e) => { const next = new Set(picked); if (e.currentTarget.checked) next.add(h.deptId); else next.delete(h.deptId); setPicked(next); }} />}</td>
@@ -1426,9 +1430,16 @@ function ControlTab({ ws, period, l, reload }: { ws: Workspace; period: string; 
                 {canSend && <button type="button" class={isKa ? 'btn' : 'btn primary'} disabled={busy === h.deptId} onClick={() => void send(h.deptId)}>{tc(isKa ? 'sendKaLate' : 'sendToHead')}</button>}
                 {h.status === 'pending' && <ConfirmButton label={tc('recall')} question={tc('recallHeadQ')} yesLabel={tc('recall')} onConfirm={() => restart(h.deptId)} />}
                 {(h.status === 'approved' || h.status === 'returned') && <ConfirmButton label={tc('restart')} question={tc('restartQ')} yesLabel={tc('restart')} onConfirm={() => restart(h.deptId)} />}
+                {(h.status === 'pending' || h.status === 'approved') && <button type="button" class="btn" data-testid="ac-open" onClick={() => { setAddMsg(null); setAdding(adding === h.deptId ? null : h.deptId); }}>{tc('acOpen')}</button>}
               </td>
-            </tr>
-          );
+            </tr>,
+            adding === h.deptId && (
+              <tr key={`add${h.deptId}`}><td colSpan={8}>
+                <AddCases ws={ws} period={period} deptId={h.deptId} name={h.name} org={l.org} onClose={() => setAdding(null)}
+                  onDone={(m) => { setAddMsg(m); setAdding(null); reload(); }} />
+              </td></tr>
+            ),
+          ];
         })}</tbody>
       </table></TableWrap>
       <p class="muted small">{tc('controlHelp')}</p>

@@ -309,6 +309,15 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(item).toContainText('Approved');
   await cd.getByTestId('bell').click();
   await expect(cd.getByRole('dialog', { name: 'Notifications' })).toContainText(P);
+  // Admin adds cases to the department already with its team.
+  await page.goto(`/admin/cycle/ops/${P}`);
+  await page.getByRole('tab', { name: 'Send to Heads' }).click();
+  const hr = page.getByTestId('head-row').filter({ hasText: 'Head TT' });
+  await hr.getByTestId('ac-open').click();
+  await page.getByTestId('add-cases').getByTestId('ac-input').first().fill('7');
+  await page.getByTestId('ac-add').click();
+  await page.getByTestId('ac-confirm').click();
+  await expect(page.getByTestId('ac-done')).toContainText('Added 7 cases');
   // The variance table: sent vs after the split, by level and by category, pack or commission category.
   await page.goto(`/admin/cycle/ops/${P}?tab=routes`);
   const tv = page.getByTestId('tv-table');
