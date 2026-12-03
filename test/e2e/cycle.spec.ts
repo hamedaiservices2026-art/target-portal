@@ -31,6 +31,10 @@ test('admin opens a cycle, saves the rules, and reads the reports', async ({ pag
   await page.getByRole('button', { name: 'Save' }).first().click();
   await expect(page.getByRole('status').first()).toContainText('Saved');
   await expect(page.getByTestId('dept-setup').first()).toBeVisible();
+  // Threshold exceptions: Heads, managers and supervisors can be picked.
+  await page.getByRole('button', { name: 'Add exception' }).click();
+  await expect(page.getByTestId('exc-name').last().locator('optgroup[label="Supervisors"]')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Remove' }).last().click();
   // Target emails: on by default, can be turned off and on.
   const mail = page.getByTestId('mail-form');
   await expect(mail.getByTestId('mail-on')).toBeChecked();
@@ -52,6 +56,10 @@ test('admin opens a cycle, saves the rules, and reads the reports', async ({ pag
   await expect(page.getByText('Cycle opened')).toBeVisible();
   await page.getByRole('tab', { name: 'Summary' }).click();
   await expect(page.getByText('There is no department target for this month yet.')).toBeVisible();
+  // The CD dashboard filters by category, pack or commission category.
+  await page.getByRole('tab', { name: 'CD dashboard' }).click();
+  await page.getByTestId('cdd-by').selectOption('comm');
+  await expect(page.getByTestId('cdd-cat').locator('option').filter({ hasText: 'Not mapped' })).toHaveCount(1);
 });
 
 test('a Head sees the approvals page and the bell', async ({ page }) => {

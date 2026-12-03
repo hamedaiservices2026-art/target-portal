@@ -271,7 +271,7 @@ export const CY = {
   rule2On: ['Rule 2: one person\'s change stays within their threshold', 'القاعدة 2: تغيير الشخص الواحد ضمن حده'],
   rule3On: ['Rule 3: the total moved stays within the threshold', 'القاعدة 3: إجمالي المنقول ضمن الحد'],
   exceptions: ['Per-person exceptions', 'استثناءات لأشخاص'],
-  exceptionsHelp: ['Pick a Head or manager who gets their own threshold %: it applies when they split their target to their team.', 'اختر رئيس قسم أو مدير له حد خاص %: يُطبّق عند توزيعه الهدف على فريقه.'],
+  exceptionsHelp: ['Pick a Head, manager or supervisor who gets their own threshold %: it applies when they split their target to their team.', 'اختر رئيس قسم أو مدير أو مشرف له حد خاص %: يُطبّق عند توزيعه الهدف على فريقه.'],
   excName: ['Head or manager', 'رئيس القسم أو المدير'],
   excPct: ['Threshold %', 'الحد %'],
   addException: ['Add exception', 'إضافة استثناء'],
@@ -1119,6 +1119,7 @@ export const CY = {
   cdSentDirect: ["Admin sent this month's target to the Heads directly. Below is the target by department, and how it changed after the split.", "أرسل المسؤول هدف هذا الشهر إلى الرؤساء مباشرة. أدناه الهدف حسب القسم وكيف تغيّر بعد التوزيع."],
   tvAfter: ["After split", "بعد التوزيع"],
   tvDownloadAll: ["Download all rows", "تحميل كل الصفوف"],
+  excSupervisors: ["Supervisors", "المشرفون"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

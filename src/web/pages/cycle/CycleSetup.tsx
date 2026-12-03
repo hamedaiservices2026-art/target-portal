@@ -29,17 +29,17 @@ function Saver({ busy, err, msg }: { busy: boolean; err: string | null; msg: str
 function RulesForm() {
   useLang();
   const res = useResource<RulesSettings>('/api/admin/rules');
-  // Heads and managers (both workspaces) to pick a cap exception from.
+  // Heads, managers and supervisors (both workspaces) to pick a cap exception from.
   const people = useAsync(async () => {
     const orgs = await Promise.all([api<OrgDto>('GET', '/api/data/ops/org'), api<OrgDto>('GET', '/api/data/ka/org')]);
-    const out: { name: string; role: 'head' | 'manager'; dept: string }[] = [];
+    const out: { name: string; role: 'head' | 'manager' | 'supervisor'; dept: string }[] = [];
     for (const o of orgs) {
       const dept = new Map(o.depts.map((d) => [d.id, d.name]));
       const byId = new Map(o.nodes.map((n) => [n.id, n]));
       for (const n of o.nodes) {
         const parent = n.parentId === null ? undefined : byId.get(n.parentId);
-        const role = n.parentId === null ? 'head' : parent && parent.parentId === null ? 'manager' : null;
-        if (role) out.push({ name: n.name, role, dept: dept.get(n.deptId) ?? '' });
+        const role = n.parentId === null ? 'head' : parent && parent.parentId === null ? 'manager' : 'supervisor';
+        if (!out.some((x) => x.role === role && x.name.toLowerCase() === n.name.toLowerCase() && x.dept === (dept.get(n.deptId) ?? ''))) out.push({ name: n.name, role, dept: dept.get(n.deptId) ?? '' });
       }
     }
     return out;
@@ -98,8 +98,9 @@ function RulesForm() {
                 {e.name && !(people.data ?? []).some((p) => p.name.toLowerCase() === e.name.toLowerCase()) && <option value={e.name}>{e.name}</option>}
                 <optgroup label={tc('excHeads')}>{(people.data ?? []).filter((p) => p.role === 'head').map((p) => <option key={`h${p.name}`} value={p.name}>{p.name}</option>)}</optgroup>
                 <optgroup label={tc('excManagers')}>{(people.data ?? []).filter((p) => p.role === 'manager').map((p) => <option key={`m${p.name}${p.dept}`} value={p.name}>{p.name} · {p.dept}</option>)}</optgroup>
+                <optgroup label={tc('excSupervisors')}>{(people.data ?? []).filter((p) => p.role === 'supervisor').map((p) => <option key={`s${p.name}${p.dept}`} value={p.name}>{p.name} · {p.dept}</option>)}</optgroup>
               </select></td>
-              <td class="small muted">{(() => { const p = (people.data ?? []).find((x) => x.name.toLowerCase() === e.name.toLowerCase()); return p ? `${p.role === 'head' ? tc('lvHead') : tc('lvManager')} · ${p.dept}` : ''; })()}</td>
+              <td class="small muted">{(() => { const p = (people.data ?? []).find((x) => x.name.toLowerCase() === e.name.toLowerCase()); return p ? `${p.role === 'head' ? tc('lvHead') : p.role === 'manager' ? tc('lvManager') : tc('lvSupervisor')} · ${p.dept}` : ''; })()}</td>
               <td class="num"><input type="number" min={0} max={100} value={e.pct} aria-label={tc('excPct')} onInput={(ev) => setR({ ...r, exceptions: r.exceptions.map((x, j) => (j === i ? { ...x, pct: Number(ev.currentTarget.value) } : x)) })} /></td>
               <td><button type="button" class="btn link" onClick={() => setR({ ...r, exceptions: r.exceptions.filter((_x, j) => j !== i) })}>{tc('remove')}</button></td>
             </tr>

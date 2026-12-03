@@ -103,7 +103,7 @@ export function CdDashboard({ ws, cycle, org }: { ws: Workspace; cycle: CycleDto
   const period = cycle.period;
   const [lvl, setLvl] = useState<Lvl>('head');
   const [cat, setCat] = useState<string>('all');
-  const [by, setBy] = useState<'cat' | 'pack'>('cat');
+  const [by, setBy] = useState<'cat' | 'pack' | 'comm'>('cat');
   const [under, setUnder] = useState('');
   const [shape, setShape] = useState<Shape>('table');
   const [months, setMonths] = useState<string[]>(() => [addMonths(period, -3), addMonths(period, -2), addMonths(period, -1)]);
@@ -112,9 +112,12 @@ export function CdDashboard({ ws, cycle, org }: { ws: Workspace; cycle: CycleDto
   const sales = useAsync(months.length ? () => loadRouteData(ws, 'sales', months) : null, [ws, months.join(',')]);
   const aopDept = useAsync(() => loadMonthData<Record<string, Grid> | { byChannel: Record<string, Grid> }>(ws, 'aop_dept'), [ws]);
   const aopPack = useAsync(() => loadMonthData<Record<string, { cases: number }>>(ws, 'aop'), [ws]);
+  const subs = useAsync(() => api<Record<string, { comm: string | null }>>('GET', '/api/data/packs-sub'), []);
+  const commOf = (p: string) => subs.data?.[p]?.comm || tc('commNone');
+  const commCats = [...new Set(org.packs.filter((p) => p.active).map((p) => commOf(p.code)))].sort((a, b) => (a === tc('commNone') ? 1 : b === tc('commNone') ? -1 : a.localeCompare(b)));
 
   const cats = catMap(org);
-  const inCat = (p: string) => cat === 'all' || (by === 'pack' ? p === cat : (cats.get(p) ?? 'LRB-Others') === cat);
+  const inCat = (p: string) => cat === 'all' || (by === 'pack' ? p === cat : by === 'comm' ? commOf(p) === cat : (cats.get(p) ?? 'LRB-Others') === cat);
   const sum = (g: Grid | undefined) => Object.entries(g ?? {}).reduce((s, [p, n]) => s + (inCat(p) ? n : 0), 0);
 
   const data = useMemo(() => {
@@ -215,7 +218,7 @@ export function CdDashboard({ ws, cycle, org }: { ws: Workspace; cycle: CycleDto
     for (const k of Object.keys(out) as Lvl[]) out[k].sort((a, b) => a.under.localeCompare(b.under) || a.name.localeCompare(b.name));
     const total: Row = { key: 'total', name: tc('total'), under: '', target: out.head.reduce((s, r) => s + r.target, 0), sales: noSales ? null : out.head.reduce((s, r) => s + (r.sales ?? 0), 0), aop: aopTotal };
     return { out, total, hasRoutes };
-  }, [org, cycle, calc.data, sales.data, aopDept.data, aopPack.data, cat, by, months.join(',')]);
+  }, [org, cycle, calc.data, sales.data, aopDept.data, aopPack.data, subs.data, cat, by, months.join(',')]);
 
   const loading = calc.loading || (months.length > 0 && sales.loading);
   const all = data.out[lvl];
@@ -244,15 +247,16 @@ export function CdDashboard({ ws, cycle, org }: { ws: Workspace; cycle: CycleDto
       <div class="toolbar cdd-filters">
         <Tabs<Lvl> value={lvl} onChange={(v) => { setLvl(v); setUnder(''); }} items={levels.map((x) => ({ id: x, label: labels[x] }))} />
         <label class="small">{tc('dashBy')}{' '}
-          <select value={by} data-testid="cdd-by" onChange={(e) => { setBy(e.currentTarget.value as 'cat' | 'pack'); setCat('all'); }}>
+          <select value={by} data-testid="cdd-by" onChange={(e) => { setBy(e.currentTarget.value as 'cat' | 'pack' | 'comm'); setCat('all'); }}>
             <option value="cat">{tc('category')}</option>
             <option value="pack">{tc('packWord')}</option>
+            <option value="comm">{tc('pkComm')}</option>
           </select>
         </label>
-        <label class="small">{by === 'pack' ? tc('packWord') : tc('category')}{' '}
+        <label class="small">{by === 'pack' ? tc('packWord') : by === 'comm' ? tc('pkComm') : tc('category')}{' '}
           <select value={cat} data-testid="cdd-cat" onChange={(e) => setCat(e.currentTarget.value)}>
             <option value="all">{tc('allWord')}</option>
-            {(by === 'pack' ? org.packs.filter((p) => p.active).map((p) => p.code) : [...CATEGORIES]).map((c) => <option key={c} value={c}>{c}</option>)}
+            {(by === 'pack' ? org.packs.filter((p) => p.active).map((p) => p.code) : by === 'comm' ? commCats : [...CATEGORIES]).map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </label>
         {unders.length > 1 && (
