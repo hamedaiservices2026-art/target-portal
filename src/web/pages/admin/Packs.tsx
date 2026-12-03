@@ -34,8 +34,8 @@ function useTotals(): string[] {
   return out;
 }
 
-function PackRow({ p, added, totals, under, onUnder, onChanged, onError }: {
-  p: PackDto; added: boolean; totals: string[]; under: string; onUnder: (v: string) => void; onChanged: () => void; onError: (m: string) => void;
+function PackRow({ p, added, totals, under, onUnder, onChanged, onError, meta }: {
+  meta?: { sub: string | null; comm: string | null }; p: PackDto; added: boolean; totals: string[]; under: string; onUnder: (v: string) => void; onChanged: () => void; onError: (m: string) => void;
 }) {
   useLang();
   const [busy, setBusy] = useState(false);
@@ -79,6 +79,8 @@ function PackRow({ p, added, totals, under, onUnder, onChanged, onError }: {
           {[...new Set([...totals, ...(under ? [under] : [])])].map((x) => <option key={x} value={x}>{x}</option>)}
         </select>
       </td>
+      <td class="s" data-testid="pack-sub">{meta?.sub ?? <span class="muted">—</span>}</td>
+      <td class="s" data-testid="pack-comm">{meta?.comm ?? <span class="muted">—</span>}</td>
       <td class="s">
         <label class="check">
           <input type="checkbox" checked={p.active} disabled={busy} onChange={(e) => patch({ active: e.currentTarget.checked })} />
@@ -109,6 +111,7 @@ export function Packs() {
   const addedRes = useResource<{ packs: string[] }>('/api/admin/packs-added');
   const totals = useTotals();
   const placeRes = useResource<{ place: Record<string, string> }>('/api/data/ops/pack-place');
+  const metaRes = useResource<Record<string, { sub: string | null; comm: string | null }>>('/api/data/packs-sub');
   async function setUnder(code: string, under: string) {
     setErr(null);
     try {
@@ -155,7 +158,7 @@ export function Packs() {
         </button>
       </PageHead>
       {importing && <ImportPanel kind="packs" onApplied={res.reload} />}
-      <PackMappingCard onSaved={res.reload} />
+      <PackMappingCard onSaved={() => { res.reload(); metaRes.reload(); }} />
       <form class="card ad-form" onSubmit={add} noValidate>
         <h2>{t('adPackAdd')}</h2>
         <div class="grid">
@@ -181,12 +184,12 @@ export function Packs() {
           <TableWrap>
             <table class="ad-table">
               <thead>
-                <tr><th class="s">{t('adPackCode')}</th><th class="s">{t('adGroup')}</th><th class="s" title={tc('pkUnderHelp')}>{tc('pkUnder')}</th><th class="s">{t('adStatus')}</th><th class="s" /></tr>
+                <tr><th class="s">{t('adPackCode')}</th><th class="s">{t('adGroup')}</th><th class="s" title={tc('pkUnderHelp')}>{tc('pkUnder')}</th><th class="s">{tc('subCategory')}</th><th class="s">{tc('pkComm')}</th><th class="s">{t('adStatus')}</th><th class="s" /></tr>
               </thead>
               <tbody>
-                {res.data.packs.length === 0 && <tr><td class="empty" colSpan={5}>{t('adPackEmpty')}</td></tr>}
+                {res.data.packs.length === 0 && <tr><td class="empty" colSpan={7}>{t('adPackEmpty')}</td></tr>}
                 {res.data.packs.map((p) => (
-                  <PackRow key={`${p.code}-${p.grp}-${p.active}`} p={p} added={(addedRes.data?.packs ?? []).includes(p.code)} totals={totals} under={placeRes.data?.place[p.code] ?? ''} onUnder={(v) => void setUnder(p.code, v)} onChanged={() => { res.reload(); addedRes.reload(); }} onError={setErr} />
+                  <PackRow key={`${p.code}-${p.grp}-${p.active}`} p={p} added={(addedRes.data?.packs ?? []).includes(p.code)} totals={totals} under={placeRes.data?.place[p.code] ?? ''} onUnder={(v) => void setUnder(p.code, v)} meta={metaRes.data?.[p.code]} onChanged={() => { res.reload(); addedRes.reload(); }} onError={setErr} />
                 ))}
               </tbody>
             </table>

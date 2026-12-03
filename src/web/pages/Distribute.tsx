@@ -19,7 +19,7 @@ import { statusText } from '../components/StatusBadge';
 import { StatusPill } from '../components/StatusPill';
 import { fmtDeadline, fmtPeriod } from '../format';
 import { fmtNum, t, tf, useLang, type TextKey } from '../i18n';
-import { BenchControls, ByCategory, DownloadTables, type SplitMethod, SalesmanPanel, ShiftBar, SplitBar, useBench } from './cycle/DistributeExtras';
+import { BenchControls, ByCategory, CommissionView, DownloadTables, type SplitMethod, SalesmanPanel, ShiftBar, SplitBar, useBench } from './cycle/DistributeExtras';
 import { tc } from '../cycle/i18n';
 import { TeamModeBar } from './cycle/TeamMode';
 import { KaUpliftOnDistribute } from './cycle/Approve';
@@ -634,6 +634,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep={byCat} direct={!byCat} cats={cats} onCats={setCats} onSplit={onSplit}
         onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} method={method} onMethod={setMethod} />
       <ShiftBar ws={ws} codes={codes.filter((p) => (totals[p] ?? 0) > 0)} info={info} editable={editable} onApply={apply} />
+      <CommissionView ws={ws} codes={codes} info={info} totals={totals} />
       {ws.node.workspace === 'ka' && ws.node.level === 'head' && ws.node.status === 'in_progress' && editable && <KaUpliftOnDistribute nodeId={Number(nid)} onDone={() => void load()} />}
 
       <DistributionTable

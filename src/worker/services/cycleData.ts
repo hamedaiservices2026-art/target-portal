@@ -336,22 +336,44 @@ export async function listCdRoles(db: D1Database): Promise<{ userId: number; wor
 // ---------- pack sub categories (pack mapping file) ----------
 
 /** Pack -> {grp, sub} for every signed-in user (the distribution and summary screens group by them). */
-export async function packSubs(db: D1Database): Promise<Record<string, { grp: string; sub: string | null }>> {
-  const rows = await all<{ code: string; grp: string; sub: string | null }>(db, `SELECT code, grp, sub FROM packs ORDER BY sort, code`);
-  return Object.fromEntries(rows.map((r) => [r.code, { grp: r.grp, sub: r.sub }]));
+export async function packSubs(db: D1Database): Promise<Record<string, { grp: string; sub: string | null; comm: string | null }>> {
+  const rows = await all<{ code: string; grp: string; sub: string | null; comm: string | null }>(db, `SELECT code, grp, sub, comm FROM packs ORDER BY sort, code`);
+  return Object.fromEntries(rows.map((r) => [r.code, { grp: r.grp, sub: r.sub, comm: r.comm }]));
 }
 
-/** Sets the sub category of the packs listed (`{map: {code: sub}}`); packs not listed keep theirs. */
+/**
+ * Sets the sub category (`{map: {code: sub}}`) and/or the commission category (`{comm: {code: category}}`)
+ * of the packs listed; packs not listed keep theirs.
+ */
 export async function setPackSubs(db: D1Database, actorId: number, body: Obj): Promise<{ updated: number }> {
-  const raw = body.map;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw bad('map must be an object of pack to sub category');
+  const raw = body.map ?? {};
+  if (typeof raw !== 'object' || Array.isArray(raw) || raw === null) throw bad('map must be an object of pack to sub category');
+  const rawC = body.comm ?? {};
+  if (typeof rawC !== 'object' || Array.isArray(rawC) || rawC === null) throw bad('comm must be an object of pack to commission category');
+  const comm = Object.entries(rawC as Obj).map(([code, c]) => {
+    if (!code || code.length > 100) throw bad('bad pack code');
+    if (c !== null && (typeof c !== 'string' || c.trim().length > 60)) throw bad(`commission category of ${code} must be a text of at most 60 characters`);
+    return { code, comm: typeof c === 'string' && c.trim() ? c.trim() : null };
+  });
+  if (comm.length > 2000) throw bad('at most 2000 packs at once');
+  let commChanged = 0;
+  if (comm.length) {
+    const r = await writeBatch(db, [
+      db.prepare(
+        `UPDATE packs SET comm = (SELECT json_extract(value, '$.comm') FROM json_each(?1) WHERE json_extract(value, '$.code') = packs.code)
+         WHERE code IN (SELECT json_extract(value, '$.code') FROM json_each(?1))`,
+      ).bind(JSON.stringify(comm)),
+      auditStatement(db, actorId, 'packs.comm', {}, { count: comm.length }),
+    ], 'conflict');
+    commChanged = r[0]!.meta.changes ?? 0;
+  }
   const list = Object.entries(raw as Obj).map(([code, sub]) => {
     if (!code || code.length > 100) throw bad('bad pack code');
     if (sub !== null && (typeof sub !== 'string' || sub.trim().length > 40)) throw bad(`sub category of ${code} must be a text of at most 40 characters`);
     return { code, sub: typeof sub === 'string' && sub.trim() ? sub.trim() : null };
   });
   if (list.length > 2000) throw bad('at most 2000 packs at once');
-  if (!list.length) return { updated: 0 };
+  if (!list.length) return { updated: commChanged };
   const res = await writeBatch(db, [
     db.prepare(
       `UPDATE packs SET sub = (SELECT json_extract(value, '$.sub') FROM json_each(?1) WHERE json_extract(value, '$.code') = packs.code)
@@ -359,5 +381,5 @@ export async function setPackSubs(db: D1Database, actorId: number, body: Obj): P
     ).bind(JSON.stringify(list)),
     auditStatement(db, actorId, 'packs.sub', {}, { count: list.length }),
   ], 'conflict');
-  return { updated: res[0]!.meta.changes ?? 0 };
+  return { updated: Math.max(res[0]!.meta.changes ?? 0, commChanged) };
 }

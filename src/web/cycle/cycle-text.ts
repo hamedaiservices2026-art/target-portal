@@ -1090,6 +1090,12 @@ export const CY = {
   urAllPwConfirm: ["Yes, change every user's password", "نعم، غيّر كلمة مرور كل المستخدمين"],
   urAllPwHelp: ["Every active user (not the admins) gets this password, is signed out, and must change it at the next sign-in.", "يحصل كل مستخدم نشط (عدا المسؤولين) على كلمة المرور هذه، ويُسجَّل خروجه، ويجب أن يغيّرها عند الدخول التالي."],
   urAllPwDone: ["Password set for {n} users. Each one must change it at the next sign-in.", "تم تعيين كلمة المرور لـ {n} مستخدم. يجب على كل منهم تغييرها عند الدخول التالي."],
+  pkComm: ["Commission category", "فئة العمولة"],
+  commTitle: ["Target Based on Commission Category", "الهدف حسب فئة العمولة"],
+  commHelp: ["The target and each person's cases added up by the commission category of the packs (Settings › Packs). Read only.", "الهدف وحالات كل شخص مجمّعة حسب فئة العمولة للعبوات (الإعدادات › العبوات). للعرض فقط."],
+  commCol: ["Commission category", "فئة العمولة"],
+  commPacks: ["Packs", "العبوات"],
+  commNone: ["Not mapped", "غير مصنفة"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

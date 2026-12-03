@@ -330,6 +330,38 @@ export function parsePackMapping(rows: unknown[][], idx: PackIndex): { map: Reco
   return { map, checks };
 }
 
+/**
+ * The pack mapping file, every sheet: the sub category ("Pacage" / "Package" on a sheet without a
+ * "Package Size" column, there Package is the pack type: PET, CAN…) and the commission category
+ * ("OIC Target Based Category"). Either can be missing.
+ */
+export function parsePackMappingSheets(sheets: { sheet: string; data: unknown[][] }[], idx: PackIndex): { map: Record<string, string>; comm: Record<string, string>; checks: Check[] } {
+  const map: Record<string, string> = {};
+  const comm: Record<string, string> = {};
+  const unknown = new Set<string>();
+  for (const s of sheets) {
+    const h = findHeader(s.data, { pack: ['Sales Target Category', 'Pack', 'Pack Code'], sub: ['Pacage', 'Package', 'Sub Category', 'Subcategory', 'Sub'], size: ['Package Size'], comm: ['OIC Target Based Category', 'Target Based Category', 'Commission Category', 'OIC Category'] }, ['pack']);
+    if (!h) continue;
+    const useSub = h.col.sub !== undefined && h.col.size === undefined;
+    for (const r of s.data.slice(h.row + 1)) {
+      if (!Array.isArray(r)) continue;
+      const name = cellText(r[h.col.pack!]);
+      if (!name) continue;
+      const code = idx.get(packKey(name));
+      if (!code) { unknown.add(name); continue; }
+      const sub = useSub ? cellText(r[h.col.sub!]) : '';
+      if (sub) map[code] = sub.slice(0, 40);
+      const c = h.col.comm !== undefined ? cellText(r[h.col.comm]) : '';
+      if (c) comm[code] = c.slice(0, 60);
+    }
+  }
+  const checks: Check[] = [];
+  if (unknown.size) checks.push({ level: 'info', text: `${unknown.size} pack(s) are not in the pack master and were left out: ${[...unknown].slice(0, 15).join(', ')}` });
+  if (!Object.keys(map).length && !Object.keys(comm).length) checks.push({ level: 'error', text: 'Columns "Sales Target Category" with "Pacage" (sub category) or "OIC Target Based Category" were not found.' });
+  else checks.push({ level: 'info', text: `${Object.keys(map).length} pack(s) with a sub category, ${Object.keys(comm).length} with a commission category.` });
+  return { map, comm, checks };
+}
+
 /** Step 7: one sheet per month; the month is in the sheet name (like "Oct-26") or in the first row. */
 export function sheetMonth(sheet: { sheet: string; data: unknown[][] }): Month | null {
   const byName = parseMonth(sheet.sheet);
