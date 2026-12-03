@@ -16,7 +16,7 @@ import { tc } from '../../cycle/i18n';
 import { getCycle, getOrg, loadMonthData, loadRouteData, useAsync } from '../../cycle/load';
 import type { RouteMonthData } from '../../cycle/parsers';
 import { api } from '../../api';
-import { defaultPeriod, downloadCsv, fmtGap, gapClass, MonthPicker, monthsLabel, Section, Tabs, useMyWorkspaces, WsPeriod } from '../../cycle/ui';
+import { defaultPeriod, downloadCsv, fmtGap, gapClass, MonthPicker, monthsLabel, Section, Tabs, useMyWorkspaces, writeWorkbook, WsPeriod } from '../../cycle/ui';
 import { TableWrap } from '../../components/TableWrap';
 import { useSession } from '../../session';
 import type { TeamReportDto } from '../../../worker/services/teamReport';
@@ -308,6 +308,16 @@ async function downloadPptx(l: Loaded, data: { cat: string; rows: DashRow[] }[],
   await pptx.writeFile({ fileName: `dashboard_${l.cycle.ws}_${l.cycle.period}.pptx` });
 }
 
+/** The same comparison as an Excel file: one sheet with every group, and one sheet per group. */
+async function downloadXlsx(l: Loaded, data: { cat: string; rows: DashRow[] }[], label: string, byLabel: string) {
+  const gap = (r: DashRow) => (r.gap === null ? '' : `${r.gap >= 0 ? '+' : ''}${(r.gap * 100).toFixed(1)}%`);
+  const all = data.flatMap((g) => g.rows.map((r) => [g.cat, r.dept, r.target, r.sales, gap(r)] as (string | number)[]));
+  await writeWorkbook(`dashboard_${l.cycle.ws}_${l.cycle.period}.xlsx`, [
+    { name: 'All', columns: [byLabel, 'Name', 'Target', label, 'Gap %'], rows: all },
+    ...data.map((g, i) => ({ name: `${i + 1} ${g.cat.replace(/[\\/?*[\]:]/g, ' ')}`.slice(0, 31), columns: ['Name', 'Target', label, 'Gap %'], rows: g.rows.map((r) => [r.dept, r.target, r.sales, gap(r)]) })),
+  ]);
+}
+
 type DashShape = 'cards' | 'chart' | 'table';
 
 /** How the column charts look: colours, labels, titles and a note (saved in this browser). */
@@ -436,6 +446,7 @@ function DashComparison({ l, n, lvl, calc, initial, onRemove, src }: {
             </select>
           </label>
           <button type="button" class="btn" disabled={busy || !data} onClick={() => { if (!data) return; setBusy(true); void downloadPptx(l, data, label, st).finally(() => setBusy(false)); }}>{tc('downloadPptx')}</button>
+          <button type="button" class="btn" data-testid={`dash-xlsx-${n}`} disabled={busy || !data} onClick={() => { if (!data) return; setBusy(true); void downloadXlsx(l, data, label, by === 'pack' ? tc('pack') : by === 'comm' ? tc('pkComm') : tc('category')).finally(() => setBusy(false)); }}>{tc('downloadExcel')}</button>
           {onRemove && <button type="button" class="btn link" onClick={onRemove}>{tc('tsCmpRemove')}</button>}
         </div>
       </div>

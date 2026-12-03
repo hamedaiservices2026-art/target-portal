@@ -198,4 +198,8 @@ test('Reports: a Supervisor sees their own team, by category, pack or commission
   await page.getByTestId('dash-by-1').selectOption('comm');
   await page.getByTestId('dash-shape-1').selectOption('table');
   await expect(page.getByTestId('dash-table-1')).toBeVisible();
+  // Excel beside the PowerPoint.
+  const dl = page.waitForEvent('download');
+  await page.getByTestId('dash-xlsx-1').click();
+  expect((await dl).suggestedFilename()).toBe('dashboard_ops_2026-10.xlsx');
 });
