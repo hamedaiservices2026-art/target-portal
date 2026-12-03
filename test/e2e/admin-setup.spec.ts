@@ -75,6 +75,20 @@ test('admin sets up a manager, a department, a two-level tree, a route mapping, 
   expect(options).toEqual(['CSD', 'Water', 'LRB-Others']);
   const addOptions = await page.getByTestId('new-pack-group').locator('option').allTextContents();
   expect(addOptions).toEqual(['CSD', 'Water', 'LRB-Others']);
+
+  // --- Packs: the sub and commission category of any row can be typed or picked, and stay after a reload.
+  const row = page.getByTestId('pack-row').first();
+  await row.getByTestId('pack-comm').fill('Test Comm Cat');
+  await row.getByTestId('pack-comm').press('Enter');
+  await expect(page.getByText(/Saved the category of/)).toBeVisible();
+  await row.getByTestId('pack-sub').fill('Test Sub');
+  await row.getByTestId('pack-sub').press('Enter');
+  await page.reload();
+  await expect(page.getByTestId('pack-row').first().getByTestId('pack-comm')).toHaveValue('Test Comm Cat');
+  await expect(page.getByTestId('pack-row').first().getByTestId('pack-sub')).toHaveValue('Test Sub');
+  await page.getByTestId('pack-row').first().getByTestId('pack-comm').fill('');
+  await page.getByTestId('pack-row').first().getByTestId('pack-comm').press('Enter');
+  await expect(page.getByText(/Saved the category of/)).toBeVisible();
 });
 
 test('hierarchy: rename in place, move with the lists, banners show, routes edited and deleted', async ({ page }) => {

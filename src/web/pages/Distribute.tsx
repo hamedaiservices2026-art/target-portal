@@ -574,17 +574,12 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
           <input type="checkbox" checked={hideZero} onChange={(e) => setHideZero((e.target as HTMLInputElement).checked)} />
           {' '}{t('dsHideZero')}
         </label>
-        <button type="button" class="btn link" onClick={() => setCollapsed(new Set())}>{t('dsExpandAll')}</button>
-        <button type="button" class="btn link" onClick={() => setCollapsed(new Set(GROUPS))}>{t('dsCollapseAll')}</button>
         <button type="button" class="btn link" onClick={() => { setFilters(emptyFilters(ws.children.length)); setQ(''); }}>
           {t('dsClearFilters')}
         </button>
         <span class="spacer" />
         {editable && (
           <>
-            <button type="button" class="btn" disabled={!canSave} onClick={() => void onSave()}>
-              {busy === 'save' ? t('dsSaving') : t('dsSave')}
-            </button>
             <button type="button" class="btn primary" disabled={!canSubmit} onClick={() => setConfirming(true)}>
               {busy === 'submit' ? t('dsSubmitting') : ws.node.level === 'head' ? tc('approveSendMgrs') : t('dsSubmit')}
             </button>
@@ -637,6 +632,16 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       <CommissionView ws={ws} codes={codes} info={info} totals={totals} />
       {ws.node.workspace === 'ka' && ws.node.level === 'head' && ws.node.status === 'in_progress' && editable && <KaUpliftOnDistribute nodeId={Number(nid)} onDone={() => void load()} />}
 
+      <div class="toolbar" data-testid="table-bar">
+        <button type="button" class="btn link" onClick={() => setCollapsed(new Set())}>{t('dsExpandAll')}</button>
+        <button type="button" class="btn link" onClick={() => setCollapsed(new Set(GROUPS))}>{t('dsCollapseAll')}</button>
+        <span class="spacer" />
+        {editable && (
+          <button type="button" class="btn" disabled={!canSave} data-testid="save-draft" onClick={() => void onSave()}>
+            {busy === 'save' ? t('dsSaving') : t('dsSave')}
+          </button>
+        )}
+      </div>
       <DistributionTable
         groups={groups} members={members} vis={vis} totals={totals} starts={base} raw={raw} packIdx={packIdx}
         info={info} collapsed={collapsed} onToggle={onToggle} editable={editable} lang={lang}

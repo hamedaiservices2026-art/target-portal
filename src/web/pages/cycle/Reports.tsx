@@ -18,6 +18,8 @@ import type { RouteMonthData } from '../../cycle/parsers';
 import { api } from '../../api';
 import { defaultPeriod, downloadCsv, fmtGap, gapClass, MonthPicker, monthsLabel, Section, Tabs, useMyWorkspaces, WsPeriod } from '../../cycle/ui';
 import { TableWrap } from '../../components/TableWrap';
+import { useSession } from '../../session';
+import type { TeamReportDto } from '../../../worker/services/teamReport';
 
 type TabId = 'flow' | 'avg' | 'summary' | 'dash' | 'cdd';
 type Loaded = { cycle: CycleDto; org: OrgDto };
@@ -205,6 +207,9 @@ function Summary({ l }: { l: Loaded }) {
 // ---------- dashboard ----------
 
 type DashRow = { dept: string; target: number; sales: number; gap: number | null };
+type DashBy = 'cat' | 'pack' | 'comm';
+/** Where a dashboard reads its sales: Admin and the CD read every route; a team member reads their team's. */
+type SalesSrc = { months: () => Promise<{ months: string[] }>; sales: (months: string[]) => Promise<RouteMonthData> };
 type DashLvl = 'head' | 'manager' | 'supervisor' | 'route';
 
 /**
@@ -212,7 +217,7 @@ type DashLvl = 'head' | 'manager' | 'supervisor' | 'route';
  * department target) or by manager, supervisor or route (the route target).
  */
 export function dashboardData(l: Loaded, sales: RouteMonthData, months: string[], lvl: DashLvl = 'head', calc: Record<string, Record<string, Grid>> = {},
-  aop?: { byChannel: Record<string, Grid> | null; byPack: Grid | null }, by: 'cat' | 'pack' = 'cat'): { cat: string; rows: DashRow[] }[] {
+  aop?: { byChannel: Record<string, Grid> | null; byPack: Grid | null }, by: DashBy = 'cat', comm: Record<string, string> = {}): { cat: string; rows: DashRow[] }[] {
   const { org, cycle } = l;
   const cats = catMap(org);
   const ms = months.filter((m) => sales[m]);
@@ -255,8 +260,13 @@ export function dashboardData(l: Loaded, sales: RouteMonthData, months: string[]
   const seen = new Set<string>();
   for (const e of list) for (const g of [e.t, e.s]) for (const [p, v] of Object.entries(g)) if (v) seen.add(p);
   const packs = inPackOrder(seen, org.packs.map((p) => p.code));
+  // By commission category (Admin › Packs): the packs of each category added up; packs with none together.
+  const commOf = (p: string) => comm[p] || tc('commNone');
+  const commCats = [...new Set(packs.map(commOf))].sort((a, b) => (a === tc('commNone') ? 1 : b === tc('commNone') ? -1 : 0));
   const groups = [
-    ...(by === 'pack' ? packs.map((p) => ({ cat: p, f: (g: Grid) => g[p] ?? 0 })) : CATEGORIES.map((c) => ({ cat: c as string, f: (g: Grid) => sumCat(g, cats, c) }))),
+    ...(by === 'pack' ? packs.map((p) => ({ cat: p, f: (g: Grid) => g[p] ?? 0 }))
+      : by === 'comm' ? commCats.map((c) => ({ cat: c, f: (g: Grid) => Object.entries(g).reduce((a, [p, v]) => a + (commOf(p) === c ? v : 0), 0) }))
+        : CATEGORIES.map((c) => ({ cat: c as string, f: (g: Grid) => sumCat(g, cats, c) }))),
     { cat: 'Total', f: (g: Grid) => total(g) },
   ];
   return groups.map(({ cat, f }) => {
@@ -370,8 +380,8 @@ function TargetSalesChart({ title, rows, salesLabel, st }: { title: string; rows
 }
 
 /** One comparison of the dashboard: its own sales months (ticked, averaged). */
-function DashComparison({ l, n, lvl, calc, initial, onRemove }: {
-  l: Loaded; n: number; lvl: DashLvl; calc: Record<string, Record<string, Grid>>; initial: string[]; onRemove?: () => void;
+function DashComparison({ l, n, lvl, calc, initial, onRemove, src }: {
+  l: Loaded; n: number; lvl: DashLvl; calc: Record<string, Record<string, Grid>>; initial: string[]; onRemove?: () => void; src?: SalesSrc;
 }) {
   useLang();
   const ws = l.cycle.ws;
@@ -379,13 +389,15 @@ function DashComparison({ l, n, lvl, calc, initial, onRemove }: {
   const [busy, setBusy] = useState(false);
   const [shape, setShape] = useState<DashShape>('cards');
   const [vs, setVs] = useState<'sales' | 'aop'>('sales');
-  const [by, setBy] = useState<'cat' | 'pack'>('cat');
+  const [by, setBy] = useState<DashBy>('cat');
+  const meta = useAsync(() => api<Record<string, { comm?: string | null }>>('GET', '/api/data/packs-sub'), []);
+  const comm = useMemo(() => Object.fromEntries(Object.entries(meta.data ?? {}).filter(([, v]) => v.comm).map(([p, v]) => [p, v.comm!])), [meta.data]);
   const aopDept = useAsync(vs === 'aop' ? () => loadMonthData<Record<string, Grid> | { byChannel: Record<string, Grid> }>(ws, 'aop_dept') : null, [ws, vs]);
   const aopPack = useAsync(vs === 'aop' ? () => loadMonthData<Record<string, { cases: number }>>(ws, 'aop') : null, [ws, vs]);
   const [st, setSt] = useState<ChartStyle>(loadStyle);
   const setStyle = (x: ChartStyle) => { setSt(x); saveStyle(x); };
-  const avail = useAsync(() => api<{ months: string[] }>('GET', `/api/data/${ws}/sales-months`), [ws]);
-  const sales = useAsync(months.length ? () => loadRouteData(ws, 'sales', months).then((r) => r.data) : null, [ws, months.join(',')]);
+  const avail = useAsync(() => (src ? src.months() : api<{ months: string[] }>('GET', `/api/data/${ws}/sales-months`)), [ws]);
+  const sales = useAsync(months.length ? () => (src ? src.sales(months) : loadRouteData(ws, 'sales', months).then((r) => r.data)) : null, [ws, months.join(',')]);
   const period = l.cycle.period;
   const aop = useMemo(() => {
     if (vs !== 'aop' || !aopDept.data || !aopPack.data) return null;
@@ -394,8 +406,8 @@ function DashComparison({ l, n, lvl, calc, initial, onRemove }: {
     const pk = aopPack.data[period];
     return { byChannel, byPack: pk ? Object.fromEntries(Object.entries(pk).map(([p, v]) => [p, v.cases])) : null };
   }, [vs, aopDept.data, aopPack.data, period]);
-  const data = useMemo(() => (vs === 'aop' ? (aop ? dashboardData(l, {}, [], lvl, calc, aop, by) : null) : sales.data ? dashboardData(l, sales.data, months, lvl, calc, undefined, by) : null),
-    [l, sales.data, lvl, calc, months.join(','), vs, aop, by]);
+  const data = useMemo(() => (vs === 'aop' ? (aop ? dashboardData(l, {}, [], lvl, calc, aop, by, comm) : null) : sales.data ? dashboardData(l, sales.data, months, lvl, calc, undefined, by, comm) : null),
+    [l, sales.data, lvl, calc, months.join(','), vs, aop, by, comm]);
   const label = vs === 'aop' ? `AOP ${period}` : `${tc('salesWord')} ${monthsLabel(months.slice().sort())}`;
   const noAop = vs === 'aop' && aop && (lvl !== 'head' ? true : !aop.byChannel);
   return (
@@ -403,16 +415,17 @@ function DashComparison({ l, n, lvl, calc, initial, onRemove }: {
       <div class="cy-section-head">
         <h2>{vs === 'aop' ? tc('dashCmpTitleAop', { n }) : tc('dashCmpTitle', { n })}</h2>
         <div class="toolbar">
-          <label class="small">{tc('dashVs')}{' '}
+          {!src && <label class="small">{tc('dashVs')}{' '}
             <select value={vs} data-testid={`dash-vs-${n}`} onChange={(e) => setVs(e.currentTarget.value as 'sales' | 'aop')}>
               <option value="sales">{tc('dashVsSales')}</option>
               <option value="aop">{tc('dashVsAop')}</option>
             </select>
-          </label>
+          </label>}
           <label class="small">{tc('dashBy')}{' '}
-            <select value={by} data-testid={`dash-by-${n}`} onChange={(e) => setBy(e.currentTarget.value as 'cat' | 'pack')}>
+            <select value={by} data-testid={`dash-by-${n}`} onChange={(e) => setBy(e.currentTarget.value as DashBy)}>
               <option value="cat">{tc('category')}</option>
               <option value="pack">{tc('packWord')}</option>
+              <option value="comm">{tc('commCol')}</option>
             </select>
           </label>
           <label class="small">{tc('cddShape')}{' '}
@@ -479,16 +492,22 @@ function DashComparison({ l, n, lvl, calc, initial, onRemove }: {
   );
 }
 
-function Dashboard({ l }: { l: Loaded }) {
+/** A team member's report: their own team only (the target of the month, their routes' sales). */
+type TeamData = { calc: Record<string, Record<string, Grid>>; src: SalesSrc; top: number };
+
+function Dashboard({ l, team }: { l: Loaded; team?: TeamData }) {
   useLang();
   const { cycle } = l;
   const ka = cycle.ws === 'ka';
   const [lvl, setLvl] = useState<DashLvl>('head');
   const [cmps, setCmps] = useState<{ id: number; months: string[] }[]>(() => [{ id: 1, months: [pagoOf(cycle.period)] }]);
-  const calc = useAsync(lvl !== 'head' ? () => api<Record<string, Record<string, Grid>>>('GET', `/api/cycle/${cycle.ws}/${cycle.period}/calc`) : null, [cycle.ws, cycle.period, lvl !== 'head']);
+  const fetched = useAsync(!team && lvl !== 'head' ? () => api<Record<string, Record<string, Grid>>>('GET', `/api/cycle/${cycle.ws}/${cycle.period}/calc`) : null, [cycle.ws, cycle.period, lvl !== 'head']);
+  const calc = team ? { data: team.calc } : fetched;
   if (!cycle.dept) return <p class="card muted">{tc('noDeptTarget')}</p>;
-  const levels: DashLvl[] = ka ? ['head', 'manager', 'route'] : ['head', 'manager', 'supervisor', 'route'];
-  const label: Record<DashLvl, string> = { head: tc('lvHead'), manager: ka ? 'KAM' : tc('lvManager'), supervisor: tc('lvSupervisor'), route: ka ? 'KAE' : tc('route') };
+  const all: DashLvl[] = ka ? ['head', 'manager', 'route'] : ['head', 'manager', 'supervisor', 'route'];
+  // A team member sees their team in total and the levels under them.
+  const levels: DashLvl[] = team ? all.filter((x) => x === 'head' || (x === 'manager' && team.top < 1) || (x === 'supervisor' && team.top < 2) || x === 'route') : all;
+  const label: Record<DashLvl, string> = { head: team ? tc('myTeamTotal') : tc('lvHead'), manager: ka ? 'KAM' : tc('lvManager'), supervisor: tc('lvSupervisor'), route: ka ? 'KAE' : tc('route') };
   const noCalc = lvl !== 'head' && calc.data && Object.keys(calc.data).length === 0;
   return (
     <>
@@ -498,7 +517,7 @@ function Dashboard({ l }: { l: Loaded }) {
       </div>
       {noCalc && <p class="banner warn small">{tc('cddNoRoutes')}</p>}
       {(lvl === 'head' || calc.data) && cmps.map((c, k) => (
-        <DashComparison key={c.id} l={l} n={k + 1} lvl={lvl} calc={calc.data ?? {}} initial={c.months}
+        <DashComparison key={c.id} l={l} n={k + 1} lvl={lvl} calc={calc.data ?? {}} initial={c.months} src={team?.src}
           onRemove={cmps.length > 1 ? () => setCmps(cmps.filter((x) => x.id !== c.id)) : undefined} />
       ))}
       {lvl !== 'head' && !calc.data && <p class="muted">{tc('loading')}</p>}
@@ -509,7 +528,40 @@ function Dashboard({ l }: { l: Loaded }) {
 
 // ---------- page ----------
 
+/** Reports of a Head, Manager or Supervisor: the dashboard of their own team. */
+function TeamReports({ ws, period }: { ws: Workspace; period: string }) {
+  useLang();
+  const { route } = useLocation();
+  const rep = useAsync(() => api<TeamReportDto>('GET', `/api/my/report/${ws}/${period}`), [ws, period]);
+  const r = rep.data;
+  const l = useMemo<Loaded | null>(() => (r ? { org: r.org, cycle: { ws, period, dept: r.dept, settings: { avgMonths: [] } } as unknown as CycleDto } : null), [r, ws, period]);
+  const team = useMemo<TeamData | null>(() => (r && r.top !== null ? {
+    calc: r.routes, top: r.top,
+    src: { months: async () => ({ months: r.months }), sales: (m) => api<RouteMonthData>('GET', `/api/my/report/${ws}/sales?months=${m.join(',')}`) },
+  } : null), [r, ws]);
+  return (
+    <section class="cycle" data-testid="reports">
+      <PageHead title={tc('reportsTitle')} intro={tc('teamReportsIntro')} />
+      <WsPeriod ws={ws} period={period} allowed={['ops', 'ka']} onChange={(w, p) => route(`/reports/${w}/${p}`)} />
+      {rep.error && <div class="alert" role="alert">{rep.error}</div>}
+      {!r && !rep.error && <p class="muted">{tc('loading')}</p>}
+      {r && !team && <p class="card muted" data-testid="team-report-none">{tc('teamReportNone')}</p>}
+      {l && team && <Dashboard key={`${ws}${period}`} l={l} team={team} />}
+    </section>
+  );
+}
+
 export function Reports({ ws: wsParam, period: periodParam }: { ws?: string; period?: string }) {
+  useLang();
+  const me = useSession().user;
+  if (me && me.role !== 'admin' && !(me.cd?.length)) {
+    const p = periodParam && /^\d{4}-\d{2}$/.test(periodParam) ? periodParam : defaultPeriod();
+    return <TeamReports ws={wsParam === 'ka' ? 'ka' : 'ops'} period={p} />;
+  }
+  return <AdminReports ws={wsParam} period={periodParam} />;
+}
+
+function AdminReports({ ws: wsParam, period: periodParam }: { ws?: string; period?: string }) {
   useLang();
   const { route } = useLocation();
   const allowed = useMyWorkspaces();

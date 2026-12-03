@@ -32,7 +32,7 @@ export function Layout({ children }: { children?: ComponentChildren }) {
     ...(isCd ? [{ path: '/cd', label: tc('navCd') }] : []),
     ...(!isAdmin ? [{ path: '/approve', label: tc('navApprove') }] : []),
     ...(!isAdmin && user ? [{ path: '/assign', label: tc('navAssign') }] : []),
-    ...(isAdmin || isCd ? [{ path: '/reports', label: tc('navReports') }] : []),
+    ...(user ? [{ path: '/reports', label: tc('navReports') }] : []),
   ];
   const tab = (p: string, label: string) => {
     const on = path === p || path.startsWith(`${p}/`);

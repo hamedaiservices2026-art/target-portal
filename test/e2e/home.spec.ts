@@ -186,3 +186,16 @@ test('approval chain: the head reviews the team by supervisor and by route, appr
   await expect(page.getByTestId('review-msg')).toContainText('Approved');
   await expect(page.getByTestId('review-state')).toContainText('Approved');
 });
+
+test('Reports: a Supervisor sees their own team, by category, pack or commission category', async ({ page }) => {
+  // sup1 (head1 may be made the CD by the cycle spec, and the CD sees the full reports).
+  await signIn(page, 'sup1');
+  await page.getByRole('link', { name: 'Reports' }).click();
+  await page.goto('/reports/ops/2026-10');
+  await expect(page.getByTestId('reports')).toBeVisible();
+  await expect(page.getByTestId('dash-cmp-1')).toBeVisible();
+  await expect(page.getByTestId('dash-vs-1')).toHaveCount(0);
+  await page.getByTestId('dash-by-1').selectOption('comm');
+  await page.getByTestId('dash-shape-1').selectOption('table');
+  await expect(page.getByTestId('dash-table-1')).toBeVisible();
+});

@@ -834,6 +834,24 @@ describe('salesman IDs before a supervisor submits', () => {
   });
 });
 
+describe('team reports', () => {
+  it('a manager sees only their own team: routes, target of the month, and their routes\' sales', async () => {
+    const all = await json(await api('GET', '/my/report/ops/2026-10', headS));
+    expect(all.top).toBe(0);
+    expect(all.org.leaves.map((l: Json) => l.routeCode).sort()).toEqual(['R1', 'R2', 'R3', 'R4']);
+    const a = await json(await api('GET', '/my/report/ops/2026-10', supAS));
+    expect(a.top).toBe(2);
+    expect(a.org.leaves.map((l: Json) => l.routeCode).sort()).toEqual(['R1', 'R2']);
+    expect(Object.keys(a.routes[String(tt)]).sort()).toEqual(['R1', 'R2']);
+    expect(a.dept[String(tt)][PET]).toBe(VALUES.r1![PET]! + VALUES.r2![PET]!);
+    for (const r of ['R1', 'R3']) {
+      await env.DB.prepare(`INSERT INTO data_routes(ws, kind, month, route_code, values_json) VALUES ('ops', 'sales', '2026-09', ?, ?)`).bind(r, JSON.stringify({ [PET]: 5 })).run();
+    }
+    const sales = await json(await api('GET', '/my/report/ops/sales?months=2026-09', supAS));
+    expect(Object.keys(sales['2026-09'])).toEqual(['R1']);
+  });
+});
+
 describe('Assign Target (delegation)', () => {
   const getDel = (cookie: string) => api('GET', '/my/delegation', cookie);
   const putDel = (cookie: string, userIds: number[]) => api('PUT', '/my/delegation', cookie, { userIds });

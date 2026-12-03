@@ -9,6 +9,7 @@ import { approveOnRootSubmit } from '../services/cycle';
 import { getAssign, getDelegation, removeAssign, setAssign, setDelegation } from '../services/delegation';
 import { approveTeam, branchRoutes, getReview, notifyIfReady, returnMember } from '../services/review';
 import { h, p, type Ctx } from './handler';
+import { teamReport, teamSales } from '../services/teamReport';
 
 const work = new Hono<AppEnv>();
 work.use('/api/months/*', requireUser);
@@ -21,6 +22,8 @@ work.put('/api/my/delegation', h(async (c, db, _me, body) => c.json(await setDel
 work.get('/api/my/assign', h(async (c, db) => c.json(await getAssign(db, c.var.user))));
 work.post('/api/my/assign', h(async (c, db, _me, body) => c.json(await setAssign(db, c.var.user, await body()))));
 work.post('/api/my/assign/remove', h(async (c, db, _me, body) => c.json(await removeAssign(db, c.var.user, await body()))));
+work.get('/api/my/report/:ws/sales', h(async (c, db) => c.json(await teamSales(db, c.var.user, p(c, 'ws') === 'ka' ? 'ka' : 'ops', c.req.query('months')))));
+work.get('/api/my/report/:ws/:period', h(async (c, db) => c.json(await teamReport(db, c.var.user, p(c, 'ws') === 'ka' ? 'ka' : 'ops', p(c, 'period')))));
 work.get('/api/my/tasks', h(async (c, db, me) => c.json(await myTasks(db, me))));
 
 work.get('/api/months/:mid/nodes/:nid', h(async (c, db) =>

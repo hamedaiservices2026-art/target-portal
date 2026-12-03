@@ -55,7 +55,8 @@ function adminOrCd<P extends object>(Page: (props: P) => preact.JSX.Element): (p
   };
 }
 const CdScreen = adminOrCd(CdPage);
-const ReportsScreen = adminOrCd(Reports);
+// Reports: Admin and the CD see everything; a Head, Manager or Supervisor sees their own team.
+const ReportsScreen = Reports;
 
 function Routes() {
   useLang();

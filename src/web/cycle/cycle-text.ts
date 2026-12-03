@@ -1096,6 +1096,11 @@ export const CY = {
   commCol: ["Commission category", "فئة العمولة"],
   commPacks: ["Packs", "العبوات"],
   commNone: ["Not mapped", "غير مصنفة"],
+  myTeamTotal: ["My team", "فريقي"],
+  teamReportsIntro: ["Your team's target against its sales: in total and by each level under you, by category, by pack or by commission category.", "هدف فريقك مقارنة بمبيعاته: إجمالاً ولكل مستوى تحتك، حسب الفئة أو العبوة أو فئة العمولة."],
+  teamReportNone: ["You have no team in this workspace.", "لا يوجد لديك فريق في هذا القسم."],
+  pkCatSaved: ["Saved the category of {code}.", "تم حفظ فئة {code}."],
+  pkCatHelp: ["Sub category and Commission category: click a cell to pick a category from the list or type a new one; it saves when you leave the cell. Clear it to remove. Values from the Excel upload can be changed here too.", "الفئة الفرعية وفئة العمولة: اضغط على الخانة لاختيار فئة من القائمة أو اكتب فئة جديدة، ويتم الحفظ عند الخروج من الخانة. امسحها للإزالة. يمكن تعديل القيم المرفوعة من الإكسل هنا أيضاً."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

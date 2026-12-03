@@ -323,7 +323,6 @@ export function SplitBar({ ws, codes, info, totals, editable, onApply, bench, ke
       <button type="button" class="btn split-sales" disabled={!bench} data-testid={`split-avg-${id}`} onClick={() => run('mix')}>{tc('splitAll')}</button>
       {onMethod && <MethodSelect value={method} onChange={onMethod} id={id} />}
       <span class="muted small" data-testid="split-note">{tc(methodNote(method))}</span>
-      {direct && onSaveSplit && <button type="button" class="btn primary" disabled={!bench || saving} data-testid="pack-save-split" title={tc('catSaveSplitHelp')} onClick={() => run('mix', true)}>{tc('catSaveSplit')}</button>}
       {!bench && <span class="muted small">{tc('splitNeedsBench')}</span>}
       {msg && <span class={`small ${msg.bad ? 'bad-text' : 'ok-text'}`} role="status" data-testid={`split-msg-${id}`}>{msg.text}</span>}
     </div>

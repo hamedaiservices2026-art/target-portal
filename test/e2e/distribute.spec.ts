@@ -174,7 +174,8 @@ test('Distribute: by category first, or directly by pack (as on the CD), and eac
   await expect(page.getByTestId('dist-pack')).toBeChecked();
   await expect(page.getByTestId('by-category')).toHaveCount(0);
   await expect(page.getByTestId('split-bar-cat')).toHaveCount(0);
-  await expect(page.getByTestId('pack-save-split')).toBeVisible();
+  // Directly by pack is the default, so no separate "Save and split by pack".
+  await expect(page.getByTestId('pack-save-split')).toHaveCount(0);
   await page.getByTestId('split-avg-direct').click();
   await expect(page.getByTestId('split-msg-direct')).toBeVisible();
   await page.getByTestId('dist-cat').check();
