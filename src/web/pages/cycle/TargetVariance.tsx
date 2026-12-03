@@ -92,6 +92,13 @@ export function TargetVariance({ ws, period, org, calc, start = 'head' }: { ws: 
         const name = leaf.label && leaf.label !== leaf.routeCode ? `${leaf.routeCode} · ${leaf.label}` : leaf.routeCode;
         add(`r${leaf.id}`, { name, under: path.map((x) => x.name).join(' › '), cap: capFor0(leaf.routeCode, path.length ? depthOf(leaf.nodeId) : null), parentId: leaf.nodeId, child: `l:${leaf.id}` }, g, s, f);
       } else {
+        // Routes with no one at this level (e.g. a team with no supervisors) count in one row under the person they sit under,
+        // so every level adds up to the same total.
+        const want = lvl === 'head' ? 0 : lvl === 'manager' ? 1 : 2;
+        if (path.length && path.length <= want) {
+          const last = path[path.length - 1]!;
+          add(`x${last.id}`, { name: tc('tvDirect', { name: last.name }), under: path.map((x) => x.name).join(' › '), cap: capFor0(last.name, path.length - 1) }, g, s, f);
+        }
         path.forEach((n, i) => {
           const at: Lvl = i === 0 ? 'head' : i === 1 ? 'manager' : 'supervisor';
           if (at !== lvl) return;

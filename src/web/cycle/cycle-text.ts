@@ -1125,6 +1125,7 @@ export const CY = {
   tvCmpParent: ["What the manager handed down", "ما سلّمه المدير"],
   tvFromManager: ["From manager", "من المدير"],
   tvSubtotal: ["Team total", "إجمالي الفريق"],
+  tvDirect: ["Routes directly under {name}", "خطوط تحت {name} مباشرة"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

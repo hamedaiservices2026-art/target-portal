@@ -325,6 +325,12 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await page.getByTestId('tv-cmp').selectOption('parent');
   await expect(tv.locator('thead')).toContainText('From manager');
   await expect(tv.getByTestId('tv-subtotal').first()).toBeVisible();
+  // A team with no supervisors still counts at the Supervisor level, so every level has the same total.
+  const totalAt = async () => (await tv.locator('tfoot td').nth(2).innerText()).trim();
+  const managerTotal = await totalAt();
+  await page.locator('section.cy-section').filter({ has: tv }).getByRole('tab', { name: 'Supervisor', exact: true }).click();
+  await expect(tv.getByTestId('tv-row').filter({ hasText: 'Routes directly under' }).first()).toBeVisible();
+  expect(await totalAt()).toBe(managerTotal);
   // Shift: Admin sends the split back to the CD after the send to the Heads; the CD lands on the split by department.
   await page.goto(`/admin/cycle/ops/${P}`);
   await page.getByTestId('shift-to-cd').click();
