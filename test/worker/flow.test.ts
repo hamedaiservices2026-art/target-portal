@@ -413,6 +413,24 @@ describe('push forward', () => {
 
 // ---------- board ----------
 
+describe('reset', () => {
+  it('clears the saved work of a node still in progress; only in_progress nodes', async () => {
+    await headSubmits();
+    const ws = await json(await getWs(areaS, month, area));
+    const start0 = valuesOf(ws);
+    const v = valuesOf(ws);
+    v[`n:${supA}`]![PET] = 950;
+    v[`n:${supB}`]![PET] = 1050;
+    expect((await putDraft(areaS, month, area, v, ws.version)).status).toBe(200);
+    expect((await api('POST', `/admin/months/${month}/nodes/${area}/reset`, admin)).status).toBe(200);
+    const after = await json(await getWs(areaS, month, area));
+    expect(valuesOf(after)).toEqual(start0);
+    expect((await nodeRow(month, area)).status).toBe('in_progress');
+    expect((await api('POST', `/admin/months/${month}/nodes/${supA}/reset`, admin)).status).toBe(409);
+    expect((await api('POST', `/admin/months/${month}/nodes/${area}/reset`, areaS)).status).toBe(403);
+  });
+});
+
 describe('board', () => {
   it('lists every node of the department with manager, status, times and an absolute link', async () => {
     await headSubmits();

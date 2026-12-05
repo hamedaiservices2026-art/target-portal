@@ -8,9 +8,9 @@
 // not lose them; the mirror is restored when the same version is loaded again.
 import { useLocation } from 'preact-iso';
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
-import { checkPack, parseCaseInput, type PackCheck } from '../../shared/rules';
+import { categoryBaseline, checkCategories, checkPack, parseCaseInput, type PackCheck } from '../../shared/rules';
 import type { PackGroup } from '../../shared/types';
-import type { Workspace } from '../../worker/services/distribution';
+import type { CatTargets, Workspace } from '../../worker/services/distribution';
 import { api, ApiError } from '../api';
 import { DistributionTable, type Member, type PackInfo, type TableGroup } from '../components/DistributionTable';
 import { emptyFilters, parseNumFilter, type FilterLabels, type FilterState } from '../components/Filters';
@@ -19,8 +19,10 @@ import { statusText } from '../components/StatusBadge';
 import { StatusPill } from '../components/StatusPill';
 import { fmtDeadline, fmtPeriod } from '../format';
 import { fmtNum, t, tf, useLang, type TextKey } from '../i18n';
-import { BenchControls, ByCategory, SalesmanPanel, ShiftBar, SplitBar, useBench } from './cycle/DistributeExtras';
+import { BenchControls, ByCategory, CommissionView, DownloadTables, type SplitMethod, SalesmanPanel, ShiftBar, SplitBar, useBench } from './cycle/DistributeExtras';
 import { tc } from '../cycle/i18n';
+import { TeamModeBar } from './cycle/TeamMode';
+import { KaUpliftOnDistribute } from './cycle/Approve';
 
 const GROUPS: PackGroup[] = ['CSD', 'Water', 'LRB-Others'];
 
@@ -77,6 +79,15 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   const bench = useBench(ws, mid, nid);
   const [loadErr, setLoadErr] = useState<TextKey | null>(null);
   const [raw, setRaw] = useState<Raw>({});
+  // The category totals typed per person on the category table (kept while the packs change).
+  const [cats, setCatsState] = useState<CatTargets>({});
+  // Distribute: by category first, then by pack (the category table), or directly by pack (no category table).
+  const [byCat, setByCat] = useState(false);
+  // The Sales Contribution % method: (Avg + PAGO) ÷ 2, or the average sales only (remembered on this browser).
+  const [method, setMethodState] = useState<SplitMethod>(() => { try { return (['avg', 'sum'] as const).find((x) => x === localStorage.getItem('split-method')) ?? 'mix'; } catch { return 'mix'; } });
+  const setMethod = (m: SplitMethod) => { setMethodState(m); try { localStorage.setItem('split-method', m); } catch { /* ignore */ } };
+  // The split of the last "Save and split by pack" (per person, per pack): shifts after it are measured from it.
+  const [split, setSplitState] = useState<Record<string, Record<string, number>> | null>(null);
   const [version, setVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<'save' | 'submit' | null>(null);
@@ -116,6 +127,8 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       setWs(w);
       setVersion(w.version);
       setRaw(r);
+      setCatsState(w.cats ?? {});
+      setSplitState(w.split ?? null);
       setDirty(back);
       setRestored(back);
       setStale(false);
@@ -158,7 +171,8 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   const members = useMemo<Member[]>(() => (ws ? ws.children.map((c) => {
     const leaf = c.key.startsWith('l:');
     const title = leaf ? `${ws.node.workspace === 'ka' ? 'KAE' : t('dsRoute')} ${c.label}` : c.label;
-    const sub = leaf ? (c.sub ? `${t('dsSalesman')} ${c.sub}` : '') : c.sub;
+    // Key Account: a KAE ID with the KAE name (no salesman ID).
+    const sub = leaf ? (c.sub ? (ws.node.workspace === 'ka' ? c.sub : `${t('dsSalesman')} ${c.sub}`) : '') : c.sub;
     return { key: c.key, title, sub, aria: sub ? `${title} · ${sub}` : title };
   }) : []), [ws, lang]);
 
@@ -173,11 +187,35 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
 
   const ruleOpts = useMemo(() => (ws ? {
     rule2: ws.rules.rule2, rule3: ws.rules.rule3, personCapPct: ws.rules.personCapPct.map((x) => x ?? undefined), personBase: ws.rules.base,
+    minCases: ws.rules.minCases ?? 0,
   } : {}), [ws]);
 
-  // Per-pack checks, cached by the identity of the pack's raw array: an edit
-  // replaces one pack's array, so only that pack is re-checked.
-  const cache = useMemo(() => new WeakMap<string[], PackInfo>(), [ws]);
+  // Each person's start resized to their category totals (the ones typed on the category table, else the
+  // packs now): a category total set on purpose is not counted as cases moved; a shift of a pack between
+  // people is (the server checks the same on submit).
+  const base = useMemo<Record<string, number[]>>(() => {
+    if (!ws) return {};
+    const grp = new Map(ws.packs.map((p) => [p.code, p.grp]));
+    const people = ws.children.map((_c, i) => i);
+    const st = people.map((i) => Object.fromEntries(codes.map((p) => [p, starts[p]?.[i] ?? 0])));
+    const val = people.map((i) => Object.fromEntries(codes.map((p) => [p, parseCaseInput(raw[p]?.[i] ?? '') ?? 0])));
+    const b = split
+      ? ws.children.map((c) => split[c.key] ?? {})
+      : categoryBaseline(st, val, codes, (p) => grp.get(p) ?? 'LRB-Others', (i, c) => cats[ws.children[i]!.key]?.[c]);
+    return Object.fromEntries(codes.map((p) => [p, people.map((i) => b[i]![p] ?? 0)]));
+  }, [ws, codes, starts, raw, cats, split]);
+  // The threshold on the category table (categories with totals set), as the server checks it on submit.
+  const catChecks = useMemo(() => {
+    if (!ws) return { ok: true, byCat: {} as Record<string, PackCheck> };
+    const grp = new Map(ws.packs.map((p) => [p.code, p.grp]));
+    const people = ws.children.map((_c, i) => i);
+    const st = people.map((i) => Object.fromEntries(codes.map((p) => [p, starts[p]?.[i] ?? 0])));
+    const val = people.map((i) => Object.fromEntries(codes.map((p) => [p, parseCaseInput(raw[p]?.[i] ?? '') ?? 0])));
+    return checkCategories(ws.totals, st, val, codes, (p) => grp.get(p) ?? 'LRB-Others', (i, c) => cats[ws.children[i]!.key]?.[c], ws.capPct, ruleOpts);
+  }, [ws, codes, starts, raw, cats, ruleOpts]);
+  // Per-pack checks, cached by the identity of the pack's raw array (and the baseline): an edit
+  // replaces one pack's array, so only that pack is re-checked unless the baseline moved.
+  const cache = useMemo(() => new WeakMap<string[], PackInfo>(), [ws, base]);
   const info = useCallback((pack: string): PackInfo => {
     const r = raw[pack] ?? [];
     let hit = cache.get(r);
@@ -186,12 +224,12 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       const invalid = nums.map((n) => Number.isNaN(n));
       hit = {
         nums, invalid, anyInvalid: invalid.some(Boolean),
-        check: checkPack(totals[pack] ?? 0, starts[pack] ?? [], nums, ws?.capPct ?? 0, ruleOpts),
+        check: checkPack(totals[pack] ?? 0, base[pack] ?? [], nums, ws?.capPct ?? 0, ruleOpts),
       };
       cache.set(r, hit);
     }
     return hit;
-  }, [raw, cache, totals, starts, ws, ruleOpts]);
+  }, [raw, cache, totals, base, ws, ruleOpts]);
 
   // Mirror unsaved edits for this version.
   useEffect(() => {
@@ -229,6 +267,13 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
     touched();
   }, [ws]);
   const apply = useCallback((next: Record<string, string[]>) => { setRaw((prev) => ({ ...prev, ...next })); touched(); }, []);
+  // A change on the category table: the split by pack has to be made again (until then the packs are
+  // measured from the starts resized to the category totals).
+  const setCats = useCallback((next: CatTargets) => { setCatsState(next); setSplitState(null); touched(); }, []);
+  const onSplit = useCallback((values: Record<string, number[]>) => {
+    if (!ws) return;
+    setSplitState(Object.fromEntries(ws.children.map((c, i) => [c.key, Object.fromEntries(codes.map((p) => [p, values[p]?.[i] ?? 0]))])));
+  }, [ws, codes]);
   const onToggle = useCallback((g: string) => {
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -309,7 +354,29 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   const canSave = editable && !stale && busy === null && !anyInvalid;
   // A supervisor submits only once every route has a salesman ID.
   const noSalesman = ws.node.level === 'head' || ws.node.workspace === 'ka' ? [] : ws.children.filter((c) => c.key.startsWith('l:') && !c.sub?.trim()).map((c) => c.label);
-  const canSubmit = canSave && allOk && noSalesman.length === 0;
+  // The table by pack against the category totals typed: each person and category still off.
+  const grpOf = new Map(ws.packs.map((p) => [p.code, p.grp]));
+  const catGaps = ws.children.flatMap((c, i) => Object.entries(cats[c.key] ?? {}).flatMap(([g, n]) => {
+    const gap = n - codes.filter((p) => (grpOf.get(p) ?? 'LRB-Others') === g).reduce((a, p) => a + (Number.isFinite(info(p).nums[i]) ? info(p).nums[i]! : 0), 0);
+    return gap ? [`${c.label} ${g} ${gap > 0 ? '+' : ''}${fmtNum(gap)}`] : [];
+  }));
+  const canSubmit = canSave && allOk && catChecks.ok && noSalesman.length === 0;
+  // Why Submit waits, in words: each pack and category that does not pass, and what it needs.
+  const why: string[] = [];
+  if (editable && !canSubmit) {
+    if (stale) why.push(tc('whyStale'));
+    if (anyInvalid) why.push(tc('whyInvalid'));
+    const bad = codes.filter((p) => !info(p).check.ok);
+    for (const p of bad.slice(0, 12)) {
+      const ck = info(p).check;
+      why.push(ck.status === 'moved_too_much' ? tc('whyMoved', { p, m: fmtNum(ck.moved), c: fmtNum(ck.cap) })
+        : ck.status === 'person_over_cap' ? tc('whyPerson', { p, list: ws.children.map((c, i) => ({ c, d: Math.abs((info(p).nums[i] ?? 0) - (base[p]?.[i] ?? 0)), cap: ck.caps[i] ?? ck.cap })).filter((x) => x.d > x.cap).map((x) => `${x.c.label} ${fmtNum(x.d)} / ${fmtNum(x.cap)}`).join(', ') })
+        : `${p}: ${statusText(ck)}`);
+    }
+    if (bad.length > 12) why.push(tc('whyMore', { n: bad.length - 12 }));
+    for (const [c, ck] of Object.entries(catChecks.byCat)) if (!ck.ok) why.push(tc('whyCat', { c, m: fmtNum(ck.moved), cap: fmtNum(ck.cap) }));
+    if (noSalesman.length) why.push(tc('whySalesman', { n: noSalesman.length }));
+  }
 
   function handleError(e: unknown) {
     if (e instanceof ApiError) {
@@ -332,9 +399,11 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   }
 
   /** PUT the draft; returns the new version. */
-  async function putDraft(): Promise<number> {
-    const values = Object.fromEntries(ws!.children.map((c, i) => [c.key, Object.fromEntries(codes.map((p) => [p, info(p).nums[i]!]))]));
-    const res = await api<{ version: number }>('PUT', `/api/months/${mid}/nodes/${nid}/draft`, { values, version });
+  async function putDraft(over?: { values: Record<string, number[]>; split: Record<string, Record<string, number>>; cats?: CatTargets }): Promise<number> {
+    const values = Object.fromEntries(ws!.children.map((c, i) => [c.key, Object.fromEntries(codes.map((p) => [p, over?.values[p]?.[i] ?? info(p).nums[i]!]))]));
+    const res = await api<{ version: number }>('PUT', `/api/months/${mid}/nodes/${nid}/draft`, {
+      values, version, cats: (() => { const c = over?.cats ?? cats; return Object.keys(c).length ? c : null; })(), split: over ? over.split : split,
+    });
     clearMirrors(mid, nid);
     setDirty(false);
     setRestored(false);
@@ -355,6 +424,44 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
     } finally {
       setBusy(null);
     }
+  }
+
+  /** Save and split by pack: the packs split by average sales within the category totals (not counted in
+   *  the threshold), saved; the shifts made after it are measured from this split. */
+  async function onSaveSplit(next: Record<string, number[]> | null, newCats?: CatTargets) {
+    if (!canSave || !ws) return;
+    const vals = next ?? Object.fromEntries(codes.map((p) => [p, info(p).nums.map((n) => (Number.isFinite(n) ? n : 0))]));
+    const full = Object.fromEntries(codes.map((p) => [p, vals[p] ?? info(p).nums.map((n) => (Number.isFinite(n) ? n : 0))]));
+    const sp = Object.fromEntries(ws.children.map((c, i) => [c.key, Object.fromEntries(codes.map((p) => [p, full[p]![i] ?? 0]))]));
+    setRaw((prev) => ({ ...prev, ...Object.fromEntries(Object.entries(full).map(([p, v]) => [p, v.map(fmtNum)])) }));
+    setSplitState(sp);
+    if (newCats) setCatsState(newCats);
+    setBusy('save');
+    setNotice(null);
+    setError(null);
+    try {
+      await putDraft({ values: full, split: sp, cats: newCats });
+      setNotice('dsSaved');
+    } catch (e) {
+      handleError(e);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Reset: back to the numbers last saved, or to the target as it reached this person. */
+  function onResetAll(to: 'saved' | 'start') {
+    if (!ws) return;
+    if (to === 'saved') {
+      setRaw(rawFromServer(ws));
+      setCatsState(ws.cats ?? {});
+      setSplitState(ws.split ?? null);
+    } else {
+      setRaw(Object.fromEntries(ws.packs.map((p) => [p.code, ws.children.map((c) => fmtNum(c.starts[p.code] ?? 0))])));
+      setCatsState({});
+      setSplitState(null);
+    }
+    touched();
   }
 
   async function onSubmit() {
@@ -407,7 +514,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         </div>
         <div class="card">
           <div class="k">{t('dsTeam')}</div>
-          <div class="v">{fmtNum(ws.children.length)} <small>{t(leafTeam ? 'dsSalesmen' : 'dsMembers')}</small></div>
+          <div class="v">{fmtNum(ws.children.length)} <small>{leafTeam && ws.node.workspace === 'ka' ? 'KAE IDs' : t(leafTeam ? 'dsSalesmen' : 'dsMembers')}</small></div>
         </div>
         <div class="card">
           <div class="k">{t('dsCap')}</div>
@@ -429,6 +536,8 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         {ws.rules.rule3 && <span><b>{t('dsRule3h')}</b> {t('dsRule3')}</span>}
       </p>
 
+      <TeamModeBar ws={ws} mid={mid} nid={nid} onChanged={() => void load()} />
+      {ws.byHead && <div class="banner info" data-testid="by-head">{tc('teamByHead')}</div>}
       {readOnlyKey && <div class="banner info" data-testid="read-only">{t(readOnlyKey)}</div>}
       {stale && (
         <div class="banner bad" role="alert" data-testid="stale-banner">
@@ -466,23 +575,24 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
           <input type="checkbox" checked={hideZero} onChange={(e) => setHideZero((e.target as HTMLInputElement).checked)} />
           {' '}{t('dsHideZero')}
         </label>
-        <button type="button" class="btn link" onClick={() => setCollapsed(new Set())}>{t('dsExpandAll')}</button>
-        <button type="button" class="btn link" onClick={() => setCollapsed(new Set(GROUPS))}>{t('dsCollapseAll')}</button>
         <button type="button" class="btn link" onClick={() => { setFilters(emptyFilters(ws.children.length)); setQ(''); }}>
           {t('dsClearFilters')}
         </button>
         <span class="spacer" />
         {editable && (
           <>
-            <button type="button" class="btn" disabled={!canSave} onClick={() => void onSave()}>
-              {busy === 'save' ? t('dsSaving') : t('dsSave')}
-            </button>
             <button type="button" class="btn primary" disabled={!canSubmit} onClick={() => setConfirming(true)}>
               {busy === 'submit' ? t('dsSubmitting') : ws.node.level === 'head' ? tc('approveSendMgrs') : t('dsSubmit')}
             </button>
           </>
         )}
       </div>
+      {why.length > 0 && (
+        <div class="banner warn small" role="status" data-testid="submit-why">
+          <b>{tc('whyTitle')}</b>
+          <ul style={{ margin: '4px 0 0', paddingInlineStart: '18px' }}>{why.map((w) => <li key={w}>{w}</li>)}</ul>
+        </div>
+      )}
       {editable && noSalesman.length > 0 && (
         <div class="banner warn" role="status" data-testid="salesman-missing">
           {tc('salesmanMissing', { n: noSalesman.length, list: noSalesman.slice(0, 10).join(', ') + (noSalesman.length > 10 ? '…' : '') })}
@@ -496,17 +606,45 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         </div>
       )}
 
+      <div class="toolbar" style={{ justifyContent: 'flex-end' }}><DownloadTables ws={ws} codes={codes} info={info} totals={totals} bench={bench.fn} cats={cats} /></div>
       <BenchControls ws={ws} b={bench} />
-      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} />
-      <ByCategory ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn}
-        onApply={apply} onSave={canSave ? () => void onSave() : undefined} saving={busy !== null} />
-      {ws.children.some((c) => c.key.startsWith('l:')) && <SalesmanPanel ws={ws} mid={mid} onChanged={() => void load()} />}
-      <h2 class="cy-step-title"><span class="n">2</span> {tc('distByPack')}</h2>
-      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep />
+      {ws.children.length > 1 && (
+        <div class="toolbar cd-dist-how" role="radiogroup" aria-label={tc('cdDistHow')} data-testid="dist-how">
+          <b class="small">{tc('cdDistHow')}:</b>
+          <label class="small"><input type="radio" name="dist-how" checked={byCat} onChange={() => setByCat(true)} data-testid="dist-cat" /> {tc('cdDistCat')}</label>
+          <label class="small"><input type="radio" name="dist-how" checked={!byCat} data-testid="dist-pack"
+            onChange={() => { setByCat(false); if (Object.keys(cats).length) setCats({}); }} /> {tc('cdDistPack')}</label>
+        </div>
+      )}
+      {byCat && <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} cats={cats} onCats={setCats} onSplit={onSplit} method={method} onMethod={setMethod} />}
+      {byCat && <ByCategory ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn}
+        onApply={apply} onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} cats={cats} onCats={setCats}
+        catCheck={(c) => catChecks.byCat[c]} onReset={onResetAll} method={method} />}
+      {byCat && catGaps.length > 0 && <div class="banner warn small" data-testid="cat-gaps">{tc('catGapsBanner', { list: catGaps.join(' · ') })}</div>}
+      {ws.node.workspace !== 'ka' && ws.children.some((c) => c.key.startsWith('l:')) && <SalesmanPanel ws={ws} mid={mid} onChanged={() => void load()} />}
+      <h2 class="cy-step-title"><span class="n">{byCat ? 2 : 1}</span> {tc('distByPack')}</h2>
+      {!byCat && editable && <div class="toolbar">
+        <button type="button" class="btn" data-testid="reset-saved" disabled={busy !== null} title={tc('resetSavedHelp')} onClick={() => onResetAll('saved')}>{tc('resetSaved')}</button>
+        <button type="button" class="btn danger" data-testid="reset-start" disabled={busy !== null} title={tc('resetStartHelp')} onClick={() => onResetAll('start')}>{tc('resetStart')}</button>
+      </div>}
+      <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep={byCat} direct={!byCat} cats={cats} onCats={setCats} onSplit={onSplit}
+        onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} method={method} onMethod={setMethod} />
       <ShiftBar ws={ws} codes={codes.filter((p) => (totals[p] ?? 0) > 0)} info={info} editable={editable} onApply={apply} />
+      <CommissionView ws={ws} codes={codes} info={info} totals={totals} />
+      {ws.node.workspace === 'ka' && ws.node.level === 'head' && ws.node.status === 'in_progress' && editable && <KaUpliftOnDistribute nodeId={Number(nid)} onDone={() => void load()} />}
 
+      <div class="toolbar" data-testid="table-bar">
+        <button type="button" class="btn link" onClick={() => setCollapsed(new Set())}>{t('dsExpandAll')}</button>
+        <button type="button" class="btn link" onClick={() => setCollapsed(new Set(GROUPS))}>{t('dsCollapseAll')}</button>
+        <span class="spacer" />
+        {editable && (
+          <button type="button" class="btn" disabled={!canSave} data-testid="save-draft" onClick={() => void onSave()}>
+            {busy === 'save' ? t('dsSaving') : t('dsSave')}
+          </button>
+        )}
+      </div>
       <DistributionTable
-        groups={groups} members={members} vis={vis} totals={totals} starts={starts} raw={raw} packIdx={packIdx}
+        groups={groups} members={members} vis={vis} totals={totals} starts={base} raw={raw} packIdx={packIdx}
         info={info} collapsed={collapsed} onToggle={onToggle} editable={editable} lang={lang}
         filters={filters} onFilters={setFilters} filterLabels={filterLabels}
         onCell={onCell} onCommit={onCommit} onReset={onReset} bench={bench.fn}

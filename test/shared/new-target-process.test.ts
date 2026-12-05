@@ -84,18 +84,18 @@ describe('new upload layouts', () => {
     expect(r.checks.some((c) => c.level === 'error')).toBe(false);
   });
 
-  it('LIT_CANS320 and LIT_CANS310+320 are read as LIT_CANS310 (merged pack)', () => {
+  it('LIT_CANS310 and LIT_CANS310+320 are read as LIT_CANS320 (merged pack)', () => {
     const lit = packIndex(['LIT_CANS310', 'LIT_CANS320', 'CSD_CANS150']);
     const g = parseChannelGrid([
       ['Pack', 'TT DMM', 'MT'],
       ['LIT_CANS310+320', 100, 40],
-      ['LIT_CANS320', 5, 0],
+      ['LIT_CANS310', 5, 0],
     ], ['TT DMM', 'MT'], lit);
-    expect(g.byChannel['TT DMM']).toEqual({ LIT_CANS310: 105 });
-    expect(g.byChannel.MT).toEqual({ LIT_CANS310: 40 });
+    expect(g.byChannel['TT DMM']).toEqual({ LIT_CANS320: 105 });
+    expect(g.byChannel.MT).toEqual({ LIT_CANS320: 40 });
     expect(g.checks.some((c) => c.level === 'warning')).toBe(false);
     const nt = parseNewTargetByPack([['Sales Target Category', 'Cases'], ['LIT_CANS310', 7], ['LIT_CANS320', 3]], '2026-12', lit);
-    expect(nt.byPack).toEqual({ LIT_CANS310: 10 });
+    expect(nt.byPack).toEqual({ LIT_CANS320: 10 });
   });
 
   it('Key Accounts by pack, KAM and KAE', () => {

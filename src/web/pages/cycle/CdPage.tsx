@@ -19,7 +19,7 @@ import { errText, PageHead } from '../../components/AdminBits';
 import { fmtNum, useLang } from '../../i18n';
 import { useSession } from '../../session';
 import {
-  catMap, companyMonth, salesChannelKey, subMap, withSalesPacks, keepCategoryTotals, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, segmentAdjust, sumCat,
+  catMap, companyMonth, salesChannelKey, subMap, withSalesPacks, keepCategoryTotals, withCatTargets, categoryFirstSplit, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, segmentAdjust, sumCat,
   type CdRow, type ChannelHist, type Grid,
 } from '../../cycle/compute';
 import { deptColumns, orderedDeptCols } from '../../cycle/deptOrder';
@@ -29,10 +29,13 @@ import { packIndex, parseChannelGrid, type Check, type FileRow, type RouteMonthD
 import { readSheet } from '../../excel';
 import * as T from '../../cycle/templates';
 import { packKey } from '../../../shared/calc/packs';
+import { MethodSelect, methodNote } from './DistributeExtras';
 import { CdByCategory } from './CdByCategory';
+import { CdTargetVariance } from './TargetVariance';
 import { approvalLines } from '../../cycle/approval';
 import { hasLayout, orderPacks } from '../../../shared/calc/packOrder';
 import { defaultPeriod, rowColour, fmtGap, gapClass, MonthPicker, monthsLabel, NumCell, Section, Tabs, useMyWorkspaces, writeWorkbook, WsPeriod } from '../../cycle/ui';
+import { TableWrap } from '../../components/TableWrap';
 
 type TabId = 'gm' | 'dept';
 
@@ -180,7 +183,7 @@ function HeadSales({ work, l, cols, byChan, refMonth }: {
   return (
     <Section title={tc('hsalesTitle')}>
       <p class="small muted">{tc('hsalesHelp', { m: refMonth })}</p>
-      <div class="tablewrap"><table class="ad-table cy-table" data-testid="head-sales-month">
+      <TableWrap><table class="ad-table cy-table" data-testid="head-sales-month">
         <thead><tr><th>{tc('monthWord')}</th>{cols.map((d) => <th key={d.id} class="num">{d.name}</th>)}<th class="num">{tc('total')}</th></tr></thead>
         <tbody>{byMonth.map((r) => {
           const all = r.heads.reduce((a, b) => a + b, 0);
@@ -192,9 +195,9 @@ function HeadSales({ work, l, cols, byChan, refMonth }: {
             </tr>
           );
         })}</tbody>
-      </table></div>
+      </table></TableWrap>
       <h3>{tc('hsalesByCat', { m: refMonth })}</h3>
-      <div class="tablewrap"><table class="ad-table cy-table" data-testid="head-sales-cat">
+      <TableWrap><table class="ad-table cy-table" data-testid="head-sales-cat">
         <thead>
           <tr><th rowSpan={2}>{tc('head')}</th>{groups.map((g) => <th key={g.label} colSpan={4} class="grp">{g.label}</th>)}</tr>
           <tr>{groups.map((g) => [
@@ -224,7 +227,7 @@ function HeadSales({ work, l, cols, byChan, refMonth }: {
             ])}
           </tr>
         </tbody>
-      </table></div>
+      </table></TableWrap>
     </Section>
   );
 }
@@ -246,6 +249,7 @@ function splitFor(work: CdWork, l: Loaded, nt: Grid, how: How) {
     uploadedByChannel: how === 'uploaded' && l.bench.upload?.mode === 'dept' ? l.bench.upload.byChannel ?? null : null,
     byPrevTarget: how === 'prev',
     chanSales: pagoChanSales(l),
+    method: work.method,
   });
 }
 
@@ -331,7 +335,7 @@ function GmTab({ work, edit, l, setWork, onApproved }: { work: CdWork; edit: boo
       )}>
         <p class="muted small">{work.ntOk ? tc('ntApproved') : tc('ntHelp')}{cap !== null && <> {tc('capRule', { n: cap })}</>}</p>
         {over.size > 0 && <div class="banner bad" role="alert">{tc('overCapPacks', { n: over.size, cap: cap ?? 0, list: [...over].slice(0, 8).join(', ') })}</div>}
-        <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="gm-table">
+        <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="gm-table">
           <thead><tr>
             <th>{tc('pack')}</th><th class="num">{tc('newTarget')}</th>
             <th class="num bench">{tc('yagoSales')}<div class="small muted">{tc('salesOf', { m: yagoOf(l.cycle.period) })}</div></th><th class="num">{tc('targetVsYago')}</th>
@@ -367,7 +371,7 @@ function GmTab({ work, edit, l, setWork, onApproved }: { work: CdWork; edit: boo
               </tr>
             );
           })}</tbody>
-        </table></div>
+        </table></TableWrap>
       </Section>
     </>
   );
@@ -377,11 +381,13 @@ function GmTab({ work, edit, l, setWork, onApproved }: { work: CdWork; edit: boo
 
 type View = 'cases' | 'pago' | 'yago';
 
-function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWork; edit: boolean; l: Loaded; setWork: (w: CdWork) => void }) {
+function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; saved: CdWork; edit: boolean; l: Loaded; setWork: (w: CdWork) => void; onSave?: (w: CdWork) => Promise<boolean> }) {
   useLang();
   const [view, setView] = useState<View>('cases');
+  // vs PAGO / vs YAGO: the difference in % (default), or the PAGO / YAGO sales themselves.
+  const [asPct, setAsPct] = useState(true);
   const [hideZero, setHideZero] = useState(true);
-  const [byCat, setByCat] = useState(true);
+  const [byCat, setByCat] = useState(() => !!work.catT);
   const [upChecks, setUpChecks] = useState<Check[] | null>(null);
   const [sh, setSh] = useState<{ p: string; from: string; to: string; n: string }>({ p: '', from: '', to: '', n: '' });
   // A target sent already split by department: the CD may still choose to distribute it by sales.
@@ -434,6 +440,7 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
   const show = (v: number, d: string, c: string, list: string[]) => {
     if (view === 'cases') return fmtNum(v);
     const b = bench2(d, c, list);
+    if (!asPct) return <span title={`${tc('target')} ${fmtNum(v)}`}>{fmtNum(Math.round(b))}</span>;
     return <span title={`${fmtNum(v)} / ${fmtNum(Math.round(b))}`}><Gap v={gap(v, b)} /></span>;
   };
   const deptBench = (d: { id: string; chans: string[] }, list: string[]) => d.chans.reduce((s, c) => s + bench2(d.id, c, list), 0);
@@ -491,13 +498,28 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
   /** Above the category table: the whole target split again (the category table changes too). */
   function splitWhole(how: How) {
     const r = splitFor(work, l, work.nt, how);
-    setWork({ ...work, dm: r.dm, basis: r.basis, splitNt: { ...work.nt } });
+    // By category, then by pack: the Heads' category totals by (PAGO + average sales) ÷ 2 first.
+    if (how === 'sales' && byCat) categoryFirstSplit({ dm: r.dm, nt: work.nt, org: l.org, sales: l.bench.sales, period: l.cycle.period, avgMonths: cdMonths(work, l), method: work.method });
+    // The whole target again: the category totals typed are replaced by what the split gives.
+    setWork({ ...work, dm: r.dm, basis: r.basis, splitNt: { ...work.nt }, catT: undefined });
   }
-  function split(how: How) {
+  /** The packs split again, each Head & channel keeping its category totals (the ones typed on the category table as typed). */
+  function splitWork(how: How): CdWork {
     const r = splitFor(work, l, work.nt, how);
     // The category table stays: each Head & channel keeps its category (sub category) totals; only the packs move.
-    if (how !== 'uploaded') keepCategoryTotals(r.dm, work.dm, work.nt, cols.flatMap((d) => d.chans.map((c): [string, string] => [d.id, c])), (p) => cats.get(p) ?? 'LRB-Others', subOf);
-    setWork({ ...work, dm: r.dm, basis: r.basis, splitNt: { ...work.nt } });
+    const old = withCatTargets(work.dm, work.catT, (p) => cats.get(p) ?? 'LRB-Others', Object.keys(work.nt));
+    if (how !== 'uploaded' && byCat) keepCategoryTotals(r.dm, old, work.nt, cols.flatMap((d) => d.chans.map((c): [string, string] => [d.id, c])), (p) => cats.get(p) ?? 'LRB-Others', subOf);
+    return { ...work, dm: r.dm, basis: r.basis, splitNt: { ...work.nt }, ...(byCat ? {} : { catT: undefined }) };
+  }
+  function split(how: How) { setWork(splitWork(how)); }
+  /** Save and split by pack: the packs by sales contribution within the category totals, then saved. */
+  function saveSplit() {
+    // An uploaded split (Admin's target by pack & department, or the CD's own upload) with no category total
+    // typed is saved as uploaded: it is not split again by sales.
+    const uploaded = Object.keys(work.nt).length > 0 && Object.keys(work.nt).every((p) => (work.basis?.[p] ?? '').startsWith('uploaded'));
+    const next = uploaded && !work.catT ? work : splitWork('sales');
+    setWork(next);
+    void onSave?.(next);
   }
   /** Back to the starting split for one pack (by the average sales, or the uploaded split it came from). */
   function resetPack(p: string) {
@@ -568,21 +590,30 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
           {upChecks && <div class="small" data-testid="cd-upload-checks" style={{ flexBasis: '100%' }}>{upChecks.map((c, i) => <div key={i} class={c.level === 'error' ? 'bad-text' : c.level === 'warning' ? 'warn-text' : 'ok-text'}>{c.text}</div>)}</div>}
         </div>
       )}
-      {hasSplit && byCat && edit && calcOn && (
+      {hasSplit && byCat && <CdByCategory salesSplit={(nt) => splitFor(work, l, nt, 'sales').dm} saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} setWork={setWork} onSaveSplit={edit && calcOn && onSave ? saveSplit : undefined} splitBar={edit && calcOn ? (
         <div class="toolbar cd-split-bar" data-testid="split-bar-cat">
           <b class="small">{tc('splitAllTitle')}</b>
           {prevOk && <button type="button" class="btn" data-testid="split-prev-cat" onClick={() => splitWhole('prev')}>{tc('splitByPrev')}</button>}
-          <button type="button" class="btn" data-testid="split-avg-cat" onClick={() => splitWhole('sales')}>{tc('splitAll')}</button>
+          <button type="button" class="btn split-sales" data-testid="split-avg-cat" onClick={() => splitWhole('sales')}>{tc('splitAll')}</button>
+          <MethodSelect value={work.method ?? 'mix'} onChange={(m) => setWork({ ...work, method: m })} id="cat" />
+          <span class="muted small" data-testid="split-note">{tc(methodNote(work.method))}</span>
         </div>
-      )}
-      {hasSplit && byCat && <CdByCategory salesSplit={(nt) => splitFor(work, l, nt, 'sales').dm} saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} setWork={setWork} />}
+      ) : undefined} />}
       <Section title={tc('deptTitle', { period: cycle.period })} right={
         <div class="toolbar">
           {edit && calcOn && prevOk && <button type="button" class={`btn${fromPrev ? ' primary' : ''}`} aria-pressed={fromPrev} data-testid="split-prev" onClick={() => split('prev')}>{tc('splitByPrev')}</button>}
-          {edit && calcOn && <button type="button" class={`btn${fromPrev || fromUpload ? '' : ' primary'}`} aria-pressed={!fromPrev && !fromUpload} data-testid="split-all" onClick={() => split('sales')}>{tc('splitAll')}</button>}
+          {edit && calcOn && <button type="button" class="btn split-sales" aria-pressed={!fromPrev && !fromUpload} data-testid="split-all" onClick={() => split('sales')}>{tc('splitAll')}</button>}
+          {edit && calcOn && <MethodSelect value={work.method ?? 'mix'} onChange={(m) => setWork({ ...work, method: m })} id="dept" />}
+          {edit && calcOn && <span class="muted small" data-testid="split-note">{tc(methodNote(work.method))}</span>}
           {edit && uploadedSplit && !useCalc && <button type="button" class="btn" data-testid="split-uploaded" title={tc('backToUploadedHelp')} onClick={() => split('uploaded')}>{tc('backToUploaded')}</button>}
           <label class="small"><input type="checkbox" checked={hideZero} onChange={(e) => setHideZero(e.currentTarget.checked)} /> {tc('hideZero')}</label>
           <Tabs<View> value={view} onChange={setView} items={[{ id: 'cases', label: tc('viewSplit') }, { id: 'pago', label: tc('vsPagoSales') }, { id: 'yago', label: tc('vsYagoSales') }]} />
+          {view !== 'cases' && (
+            <span class="toolbar" role="radiogroup" aria-label={tc('showAs')} data-testid="cd-view-as" style={{ gap: '6px' }}>
+              <label class="small"><input type="radio" name="cd-view-as" checked={asPct} data-testid="cd-view-pct" onChange={() => setAsPct(true)} /> {tc('showAsPct')}</label>
+              <label class="small"><input type="radio" name="cd-view-as" checked={!asPct} data-testid="cd-view-abs" onChange={() => setAsPct(false)} /> {tc('showAsSales', { what: view === 'pago' ? 'PAGO' : 'YAGO' })}</label>
+            </span>
+          )}
         </div>
       }>
         {!hasSplit && <p class="muted">{tc('noSplitYet')}</p>}
@@ -610,7 +641,7 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
           </div>
         )}
         {hasSplit && (
-          <div class="tablewrap cy-tall"><table class="ad-table cy-table cy-grid-table" data-testid="dept-table">
+          <TableWrap class="cy-tall"><table class="ad-table cy-table cy-grid-table" data-testid="dept-table">
             <thead>
               <tr><th rowSpan={2}>{tc('pack')}</th>
                 {heads.map((h) => (h.kind === 'dept'
@@ -639,17 +670,18 @@ function DeptTab({ work, saved, edit, l, setWork }: { work: CdWork; saved: CdWor
                   ) : (
                     <td key={`t${x.label}`} class="num tot">{(() => {
                       const v = x.cells.reduce((s2, k) => s2 + cell(k.d, k.c, list), 0);
-                      return view === 'cases' ? fmtNum(v) : <Gap v={gap(v, x.cells.reduce((s2, k) => s2 + bench2(k.d, k.c, list), 0))} />;
+                      const b = x.cells.reduce((s2, k) => s2 + bench2(k.d, k.c, list), 0);
+                      return view === 'cases' ? fmtNum(v) : asPct ? <Gap v={gap(v, b)} /> : fmtNum(Math.round(b));
                     })()}</td>
                   )))}
-                  <td class="num tot">{view === 'cases' ? fmtNum(abc) : <Gap v={gap(abc, abcBench)} />}</td>
+                  <td class="num tot">{view === 'cases' ? fmtNum(abc) : asPct ? <Gap v={gap(abc, abcBench)} /> : fmtNum(Math.round(abcBench))}</td>
                   <td class="num">{fmtNum(nt)}</td>
                   <td class={`num cd-rem${nt - abc ? ' bad' : ''}`} data-testid={r.kind === 'pack' ? `pack-rem-${r.pack}` : undefined}><b>{nt - abc > 0 ? '+' : ''}{fmtNum(nt - abc)}</b></td>
                   {edit && <td>{r.kind === 'pack' && <button type="button" class="btn link" data-testid={`reset-${r.pack}`} title={tc('resetRowHelp')} onClick={() => resetPack(r.pack)}>{tc('resetRow')}</button>}</td>}
                 </tr>
               );
             })}</tbody>
-          </table></div>
+          </table></TableWrap>
         )}
         <p class="small muted">{view === 'cases' ? tc('deptFoot') : tc('deptFootGap', { m: view === 'pago' ? pm : ym })}</p>
       </Section>
@@ -858,15 +890,17 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
     ...cdSubmitProblems({ ...work, colJ: {}, gm: {} }, cats, l.org.depts.map((d) => String(d.id))),
   ] : [];
 
-  async function save(): Promise<boolean> {
-    if (!work || version === null) return false;
+  async function save(w0?: CdWork): Promise<boolean> {
+    const w = w0 ?? work;
+    if (!w || version === null) return false;
+    if (w0) setWorkState(w0);
     setBusy(true);
     setErr(null);
     try {
-      const r = await api<{ version: number }>('PUT', `/api/cycle/${ws}/${period}/cd`, { version, cd: work });
+      const r = await api<{ version: number }>('PUT', `/api/cycle/${ws}/${period}/cd`, { version, cd: w });
       setVersion(r.version);
       setDirty(false);
-      setSaved(work);
+      setSaved(w);
       setMsg(tc('saved'));
       return true;
     } catch (x) {
@@ -934,7 +968,8 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
       <WsPeriod ws={ws} period={period} allowed={[]} onChange={(w, p) => { setDirty(false); route(`/cd/${w}/${p}`); }} />
       {loaded.error && <div class="alert" role="alert">{loaded.error}</div>}
       {!l && !loaded.error && <p class="muted">{tc('loading')}</p>}
-      {l && !work && <p class="card muted">{tc('cdNothingYet')}</p>}
+      {l && !work && !l.cycle.heads.some((h) => h.sentAt) && <p class="card muted">{tc('cdNothingYet')}</p>}
+      {l && !work && l.cycle.heads.some((h) => h.sentAt) && <CdTargetVariance ws={ws} period={period} org={l.org} direct />}
       {l && work && (
         <>
           <div class="cy-status-row">
@@ -966,13 +1001,14 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
             { id: 'gm', label: `1 · ${tc('tabGm')}` }, { id: 'dept', label: `2 · ${tc('tabDept')}${work.ntOk ? '' : ' 🔒'}` },
           ]} />
           {tab === 'gm' && <GmTab work={work} edit={edit} l={l} setWork={setWork} onApproved={() => setTab('dept')} />}
-          {tab === 'dept' && <DeptTab work={work} saved={saved ?? work} edit={edit} l={l} setWork={setWork} />}
+          {tab === 'dept' && <DeptTab work={work} saved={saved ?? work} edit={edit} l={l} setWork={setWork} onSave={(w) => save(w)} />}
           {edit && (
             <Section title={tc('returnToAdmin')}>
               <textarea rows={3} value={comment} aria-label={tc('comment')} placeholder={tc('returnHelp')} onInput={(e) => setComment(e.currentTarget.value)} />
               <div class="actions"><button type="button" class="btn danger" disabled={busy || !comment.trim()} onClick={() => void giveBack()}>{tc('returnToAdmin')}</button></div>
             </Section>
           )}
+          {l.cycle.cdStatus === 'submitted' && <CdTargetVariance ws={ws} period={period} org={l.org} direct={false} />}
           <p class="small muted">{tc('periodsNote', { pago: pagoOf(period), yago: yagoOf(period), from: addMonths(period, -3) })}</p>
         </>
       )}

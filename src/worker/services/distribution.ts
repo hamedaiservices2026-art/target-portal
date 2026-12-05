@@ -21,7 +21,7 @@
 // compact number array on read and rebuilds the object on write, so the Worker
 // never parses or builds the 42-key objects. Leaves are loaded for the node's
 // subtree only (a supervisor never touches the whole department).
-import { checkAll, type RuleOptions } from '../../shared/rules';
+import { categoryBaseline, checkAll, checkCategories, type RuleOptions } from '../../shared/rules';
 import { levelOf, parseRules, personCaps, type RulesSettings } from './rulesSettings';
 import { ancestors } from '../../shared/tree';
 import type { ChildKey, Grid, NodeStatus } from '../../shared/types';
@@ -46,18 +46,32 @@ export interface Workspace {
   /** The cap % of this node's level (rule 3, and rule 2 for people without an exception). */
   capPct: number;
   /** Rules 2 and 3 on/off and each team member's own cap % (null = the level cap). */
-  rules: { rule2: boolean; rule3: boolean; personCapPct: (number | null)[]; capOn?: boolean; base?: 'own' | 'group' };
+  rules: { rule2: boolean; rule3: boolean; personCapPct: (number | null)[]; capOn?: boolean; base?: 'own' | 'group'; minCases?: number };
   packs: MonthPack[];
   totals: Grid;
   children: { key: ChildKey; label: string; sub: string; starts: Grid; values: Grid }[];
+  /** The category totals typed per person on the category table (null: none, the packs decide). */
+  cats: Record<string, Record<string, number>> | null;
+  /** The split by pack of the last "Save and split by pack": later shifts are measured from it (null: from the starts). */
+  split: Record<string, Grid> | null;
   version: number;
   editable: boolean;
+  /** Root node, when the Admin lets Heads distribute for the whole team: the Head's choice. */
+  team?: { mode: 'team' | 'managers'; mine: boolean };
+  /** The Head distributes this split for the team (whole-team mode). */
+  byHead?: boolean;
 }
 
 export type BranchNode = { nodeId: number; parentId: number | null; name: string; manager: string; status: NodeStatus; totals: Grid };
 
 export type TaskDto = {
   monthId: number; period: string; nodeId: number; nodeName: string; deptCode: string; status: NodeStatus; deadline: string | null;
+  /** Assign Target: the manager this task is done for (null: the user's own). */
+  forName?: string | null;
+  /** The node has a team of nodes below it: it reviews and approves their targets. */
+  team?: number;
+  /** 'approved' once the team's targets are approved. */
+  review?: string | null;
 };
 
 export type SubmitResult = { version: number; status: 'submitted'; deptComplete: boolean };
@@ -80,6 +94,8 @@ export interface Dept extends Tree {
   capPct: number;
   rules: RulesSettings;
   packs: MonthPack[];
+  /** The Admin lets Heads distribute for the whole team in this cycle. */
+  headTeam?: boolean;
 }
 
 /** Depth of a node in the month tree (root = 0). */
@@ -103,7 +119,10 @@ export function ruleContext(d: Dept, nodeId: number, labels: string[]): { capPct
   return {
     capPct: own ?? (level === 'manager' && d.ws === 'ka' ? d.rules.caps.kam ?? d.rules.caps.manager : d.rules.caps[level]),
     level,
-    opts: { rule2: on && d.rules.rule2, rule3: on && d.rules.rule3, personCapPct: caps, personBase: d.rules.base },
+    opts: {
+      rule2: on && d.rules.rule2, rule3: on && d.rules.rule3, personCapPct: caps, personBase: d.rules.base,
+      minCases: (level === 'manager' && d.ws === 'ka' ? d.rules.minCases.kam ?? d.rules.minCases.manager : d.rules.minCases[level]) ?? 0,
+    },
     personCapPct: caps.map((c) => c ?? null),
   };
 }
@@ -174,13 +193,14 @@ export async function loadDept(db: D1Database, monthId: number, nodeId: number, 
     db.prepare(
       `SELECT m.id, m.period, m.deadline, m.packs_json, n.dept_id, d.code AS dept_code, d.workspace AS ws,
               (SELECT value FROM settings WHERE key = 'cap_pct') AS cap_pct,
-              (SELECT value FROM settings WHERE key = 'rules_json') AS rules_json
+              (SELECT value FROM settings WHERE key = 'rules_json') AS rules_json,
+              (SELECT json_extract(c.settings_json, '$.headTeam') FROM cycles c WHERE c.ws = d.workspace AND c.period = m.period) AS head_team
        FROM month_nodes n JOIN months m ON m.id = n.month_id JOIN departments d ON d.id = n.dept_id
        WHERE n.month_id = ? AND n.node_id = ?`,
     ).bind(monthId, nodeId),
     db.prepare(
       `SELECT mn.node_id, mn.parent_id, mn.name, mn.manager_user_id, u.name AS manager_name, mn.status, mn.held_status,
-              mn.baseline_json, mn.draft_json, mn.version
+              mn.baseline_json, mn.draft_json, mn.cats_json, mn.split_json, mn.team_mode, mn.version
        FROM month_nodes mn LEFT JOIN users u ON u.id = mn.manager_user_id
        WHERE mn.month_id = ? AND mn.dept_id = ${deptOf}
        ORDER BY mn.name, mn.node_id`,
@@ -189,7 +209,7 @@ export async function loadDept(db: D1Database, monthId: number, nodeId: number, 
   if (scope !== 'none') stmts.push(leafQuery(db, monthId, nodeId, scope, true));
   const [head, nodesRes, leavesRes] = await batch(db, stmts);
   const h = head!.results[0] as
-    | { id: number; period: string; deadline: string | null; packs_json: string; dept_id: number; dept_code: string; ws: string | null; cap_pct: string | null; rules_json: string | null }
+    | { id: number; period: string; deadline: string | null; packs_json: string; dept_id: number; dept_code: string; ws: string | null; cap_pct: string | null; rules_json: string | null; head_team: number | null }
     | undefined;
   if (!h) throw notFound();
 
@@ -211,6 +231,7 @@ export async function loadDept(db: D1Database, monthId: number, nodeId: number, 
     capPct: capPctFrom(h.cap_pct),
     rules: parseRules(h.rules_json, capPctFrom(h.cap_pct)),
     packs,
+    headTeam: h.head_team === 1,
   };
   return { d, node: d.nodes.get(nodeId)! };
 }
@@ -223,11 +244,33 @@ const sameGrid = (a: Grid, b: Grid, codes: string[]): boolean => codes.every((c)
 const parseGrids = (json: string | null): Record<ChildKey, Grid> | null =>
   json === null ? null : (JSON.parse(json) as Record<ChildKey, Grid>);
 
+/** The user manages the node, or acts for its manager (Assign Target). */
+export function actsAs(user: Pick<SessionUser, 'id' | 'actFor'>, managerId: number | null | undefined): boolean {
+  return managerId != null && (managerId === user.id || (user.actFor ?? []).includes(managerId));
+}
+
+/** The department's root node (the Head). */
+export function rootOf(d: Tree): NodeRow | undefined {
+  for (const n of d.nodes.values()) if (n.parent_id === null) return n;
+  return undefined;
+}
+
+/** The Head distributes for the whole team (the Admin allows it and the Head chose it): the user is that Head. */
+export function teamHead(d: Dept, user: Pick<SessionUser, 'id' | 'actFor'>): boolean {
+  const r = rootOf(d);
+  return !!d.headTeam && r?.team_mode === 'team' && actsAs(user, r.manager_user_id);
+}
+
+/** The user may change the node's split: its manager (or who acts for them), or the Head in whole-team mode. */
+export function canEdit(d: Dept, user: Pick<SessionUser, 'id' | 'actFor'>, nodeId: number): boolean {
+  return actsAs(user, d.nodes.get(nodeId)?.manager_user_id) || teamHead(d, user);
+}
+
 export function canView(d: Dept, user: SessionUser, nodeId: number): boolean {
   if (user.role === 'admin') return true;
-  if (d.nodes.get(nodeId)?.manager_user_id === user.id) return true;
+  if (actsAs(user, d.nodes.get(nodeId)?.manager_user_id)) return true;
   const list = [...d.nodes.values()].map((n) => ({ id: n.node_id, parent_id: n.parent_id }));
-  return ancestors(list, nodeId).some((a) => d.nodes.get(a)?.manager_user_id === user.id);
+  return ancestors(list, nodeId).some((a) => actsAs(user, d.nodes.get(a)?.manager_user_id));
 }
 
 // ---------- guarded write statements ----------
@@ -266,7 +309,7 @@ function openTurnsIf(db: D1Database, g: Guard, monthId: number, items: { id: num
   return db.prepare(
     `WITH j(id, b) AS MATERIALIZED (SELECT json_extract(value, '$.id'), json_extract(value, '$.b') FROM json_each(?))
      UPDATE month_nodes
-        SET status = 'in_progress', held_status = NULL, baseline_json = j.b, draft_json = NULL,
+        SET status = 'in_progress', held_status = NULL, baseline_json = j.b, draft_json = NULL, cats_json = NULL, split_json = NULL,
             opened_at = ?, version = month_nodes.version + 1
        FROM j
       WHERE month_nodes.month_id = ? AND month_nodes.node_id = j.id AND ${g.sql}`,
@@ -310,6 +353,8 @@ export function setNodesIf(db: D1Database, g: Guard, monthId: number, rows: Node
         SET status = j.ns, held_status = NULL,
             baseline_json = CASE j.mode WHEN 'keep' THEN month_nodes.baseline_json ELSE j.b END,
             draft_json = CASE j.mode WHEN 'keep' THEN month_nodes.draft_json ELSE NULL END,
+            cats_json = CASE j.mode WHEN 'keep' THEN month_nodes.cats_json ELSE NULL END,
+            split_json = CASE j.mode WHEN 'keep' THEN month_nodes.split_json ELSE NULL END,
             opened_at = CASE j.mode WHEN 'open' THEN ? WHEN 'clear' THEN NULL ELSE month_nodes.opened_at END,
             submitted_at = CASE j.mode WHEN 'keep' THEN month_nodes.submitted_at ELSE NULL END,
             version = month_nodes.version + 1
@@ -361,9 +406,30 @@ export async function childTotals(db: D1Database, monthId: number, nodeId: numbe
   return childGrids(d, nodeId, subtreeTotals(d, nodeId));
 }
 
+/**
+ * Key Account: the KAE name of each leaf (a KAE ID), by leaf id: the name typed for the leaf in the
+ * hierarchy, else the KAE node it is under.
+ */
+export async function kaeNames(db: D1Database, d: Tree, leafIds: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  if (!leafIds.length) return out;
+  const rows = await all<{ id: number; label: string; route_code: string }>(db,
+    `SELECT id, label, route_code FROM leaves WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(leafIds));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const nodeOf = new Map(d.leaves.map((l) => [l.leaf_id, l.node_id]));
+  for (const id of leafIds) {
+    const r = byId.get(id);
+    const name = r && r.label.trim() && r.label !== r.route_code ? r.label : d.nodes.get(nodeOf.get(id) ?? -1)?.name ?? '';
+    out.set(id, name);
+  }
+  return out;
+}
+
 export async function getWorkspace(db: D1Database, user: SessionUser, monthId: number, nodeId: number): Promise<Workspace> {
   const { d, node } = await loadDept(db, monthId, nodeId, 'subtree');
   if (!canView(d, user, nodeId)) throw forbidden();
+  // Key Account: a KAE ID shows the KAE name (no salesman ID).
+  const kae = d.ws === 'ka' ? await kaeNames(db, d, (d.leavesByNode.get(nodeId) ?? []).map((l) => l.leaf_id)) : null;
   const totals = subtreeTotals(d, nodeId);
   const starts = parseGrids(node.baseline_json) ?? childGrids(d, nodeId, totals);
   const values = parseGrids(node.draft_json) ?? starts;
@@ -379,7 +445,7 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
     } else {
       const l = ownLeaves.get(id)!;
       label = l.route_code;
-      sub = l.salesman_id ?? '';
+      sub = kae ? kae.get(id) ?? '' : l.salesman_id ?? '';
     }
     return { key, label, sub, starts: pick(starts[key], d.codes), values: pick(values[key], d.codes) };
   });
@@ -389,12 +455,17 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
     month: d.month,
     node: { id: nodeId, name: node.name, status: node.status, deptCode: d.deptCode, deptId: d.deptId, level: rc.level, workspace: wsRow?.workspace === 'ka' ? 'ka' : 'ops' },
     capPct: rc.capPct,
-    rules: { rule2: rc.opts.rule2 ?? true, rule3: rc.opts.rule3 ?? true, personCapPct: rc.personCapPct, capOn: d.rules.enabled, base: d.rules.base },
+    rules: { rule2: rc.opts.rule2 ?? true, rule3: rc.opts.rule3 ?? true, personCapPct: rc.personCapPct, capOn: d.rules.enabled, base: d.rules.base, minCases: rc.opts.minCases ?? 0 },
     packs: d.packs,
     totals: gridOf(totals.get(nodeId)!, d.codes),
     children,
+    cats: parseCats(node.cats_json ?? null),
+    split: parseSplit(node.split_json ?? null, children.map((c) => c.key), d.codes),
     version: node.version,
-    editable: node.manager_user_id === user.id && node.status === 'in_progress',
+    editable: canEdit(d, user, nodeId) && node.status === 'in_progress',
+    // The Head's choice (root node, when the Admin allows it); byHead: the Head fills this split for the team.
+    ...(node.parent_id === null && d.headTeam ? { team: { mode: node.team_mode === 'team' ? 'team' as const : 'managers' as const, mine: actsAs(user, node.manager_user_id) } } : {}),
+    ...(node.parent_id !== null && d.headTeam && rootOf(d)?.team_mode === 'team' && !teamHead(d, user) ? { byHead: true } : {}),
   };
 }
 
@@ -410,13 +481,22 @@ export async function getBranch(db: D1Database, user: SessionUser, monthId: numb
 
 /** Month nodes the user manages, all months, newest month first (idx_month_nodes_manager). */
 export async function myTasks(db: D1Database, userId: number): Promise<TaskDto[]> {
-  return all<TaskDto>(
+  // The user's own nodes, and the nodes of the people who assigned their target distribution to them.
+  const rows = await all<TaskDto>(
     db,
     `SELECT mn.month_id AS monthId, m.period, mn.node_id AS nodeId, mn.name AS nodeName, d.code AS deptCode,
-            mn.status, m.deadline
+            mn.status, m.deadline, CASE WHEN mn.manager_user_id = ? THEN NULL ELSE COALESCE(u.name, mn.name) END AS forName,
+            EXISTS (SELECT 1 FROM month_nodes k WHERE k.month_id = mn.month_id AND k.parent_id = mn.node_id) AS team, mn.review_status AS review
      FROM month_nodes mn JOIN months m ON m.id = mn.month_id JOIN departments d ON d.id = mn.dept_id
+     LEFT JOIN users u ON u.id = mn.manager_user_id
      WHERE mn.manager_user_id = ?
-     ORDER BY m.period DESC, d.code, mn.name, mn.node_id`, userId);
+        OR mn.manager_user_id IN (SELECT g.from_user_id FROM delegations g JOIN users f ON f.id = g.from_user_id AND f.active = 1 WHERE g.to_user_id = ?)
+        OR (mn.parent_id IS NOT NULL AND EXISTS (
+              SELECT 1 FROM month_nodes r JOIN cycles c ON c.ws = d.workspace AND c.period = m.period
+               WHERE r.month_id = mn.month_id AND r.dept_id = mn.dept_id AND r.parent_id IS NULL AND r.team_mode = 'team'
+                 AND r.manager_user_id = ? AND json_extract(c.settings_json, '$.headTeam') = 1))
+     ORDER BY m.period DESC, d.code, mn.name, mn.node_id`, userId, userId, userId, userId);
+  return rows.map(({ forName, team, review, ...r }) => ({ ...r, ...(forName ? { forName } : {}), ...(team ? { team: 1 } : {}), ...(review ? { review } : {}) }));
 }
 
 // ---------- open a turn ----------
@@ -479,13 +559,51 @@ function parseValues(raw: unknown, keys: ChildKey[], codes: string[]): Record<Ch
   return out;
 }
 
+/** Category totals per person: {childKey: {category: whole cases}}. */
+export type CatTargets = Record<string, Record<string, number>>;
+
+function parseCats(json: string | null): CatTargets | null {
+  if (!json) return null;
+  try { const v = JSON.parse(json) as unknown; return v && typeof v === 'object' ? v as CatTargets : null; } catch { return null; }
+}
+
+/** The split saved with "Save and split by pack", when it covers every child and pack. */
+function parseSplit(json: string | null, keys: string[], codes: string[]): Record<string, Grid> | null {
+  const g = parseCats(json);
+  if (!g) return null;
+  for (const k of keys) for (const c of codes) { const n = g[k]?.[c]; if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) return null; }
+  return g;
+}
+
+/** The category totals sent with a draft (null clears them): known people, whole cases of at least 0. */
+function cleanCats(raw: unknown, keys: string[]): CatTargets | null {
+  if (raw === null) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw bad('cats must be an object');
+  const known = new Set(keys);
+  const out: CatTargets = {};
+  for (const [k, g] of Object.entries(raw as Record<string, unknown>)) {
+    if (!known.has(k)) throw bad(`cats: unknown child ${k}`);
+    if (!g || typeof g !== 'object' || Array.isArray(g)) throw bad(`cats for ${k} must be an object`);
+    const clean: Record<string, number> = {};
+    for (const [c, n] of Object.entries(g as Record<string, unknown>)) {
+      if (c.length > 60) throw bad('cats: category name too long');
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > MAX_VALUE) throw bad(`cats for ${k}, ${c} must be a whole number of at least 0`);
+      clean[c] = n;
+    }
+    out[k] = clean;
+  }
+  return out;
+}
+
 /** Saves the manager's draft. Not rule-checked (the screen shows the rules); version-checked. */
-export async function saveDraft(db: D1Database, actorId: number, monthId: number, nodeId: number, body: Obj): Promise<{ version: number }> {
+export async function saveDraft(db: D1Database, actorId: number, monthId: number, nodeId: number, body: Obj, actFor: number[] = []): Promise<{ version: number }> {
   const expected = version(body.version);
   const { d, node } = await loadDept(db, monthId, nodeId, 'direct');
-  if (node.manager_user_id !== actorId) throw forbidden();
+  if (!canEdit(d, { id: actorId, actFor }, nodeId)) throw forbidden();
   if (node.status !== 'in_progress') throw conflict('not_in_progress');
   const values = parseValues(body.values, childKeys(d, nodeId), d.codes);
+  const cats = body.cats === undefined ? undefined : cleanCats(body.cats, childKeys(d, nodeId));
+  const split = body.split === undefined ? undefined : body.split === null ? null : parseValues(body.split, childKeys(d, nodeId), d.codes);
   if (node.version !== expected) throw stale();
 
   const now = new Date().toISOString();
@@ -493,9 +611,11 @@ export async function saveDraft(db: D1Database, actorId: number, monthId: number
   const res = await batch(db, [
     auditIf(db, g, actorId, 'node.draft', monthId, nodeId, { version: expected + 1 }, now),
     db.prepare(
-      `UPDATE month_nodes SET draft_json = ?, version = version + 1
+      `UPDATE month_nodes SET draft_json = ?, cats_json = CASE WHEN ? THEN ? ELSE cats_json END,
+              split_json = CASE WHEN ? THEN ? ELSE split_json END, version = version + 1
        WHERE month_id = ? AND node_id = ? AND version = ? AND status = 'in_progress'`,
-    ).bind(JSON.stringify(values), monthId, nodeId, expected),
+    ).bind(JSON.stringify(values), cats === undefined ? 0 : 1, cats ? JSON.stringify(cats) : null,
+      split === undefined ? 0 : 1, split ? JSON.stringify(split) : null, monthId, nodeId, expected),
   ]);
   if ((res[1]!.meta.changes ?? 0) !== 1) throw stale();
   return { version: expected + 1 };
@@ -518,7 +638,7 @@ export async function saveDraft(db: D1Database, actorId: number, monthId: number
  */
 export async function submitNode(
   db: D1Database, env: Env, monthId: number, nodeId: number, actorId: number, source: 'draft' | 'baseline',
-  opts: { expectedVersion?: number; asManager?: boolean } = {},
+  opts: { expectedVersion?: number; asManager?: boolean; actFor?: number[] } = {},
 ): Promise<SubmitResult> {
   return (await submitWith(db, env, monthId, nodeId, actorId, source, opts)).result;
 }
@@ -531,10 +651,10 @@ export async function submitNode(
  */
 export async function submitWith(
   db: D1Database, env: Env, monthId: number, nodeId: number, actorId: number, source: 'draft' | 'baseline' | 'auto',
-  opts: { expectedVersion?: number; asManager?: boolean; audit?: (used: 'draft' | 'baseline') => { action: string; detail: unknown } } = {},
+  opts: { expectedVersion?: number; asManager?: boolean; actFor?: number[]; audit?: (used: 'draft' | 'baseline') => { action: string; detail: unknown } } = {},
 ): Promise<{ result: SubmitResult; used: 'draft' | 'baseline' }> {
   const { d, node } = await loadDept(db, monthId, nodeId, 'subtree');
-  if (opts.asManager && node.manager_user_id !== actorId) throw forbidden();
+  if (opts.asManager && !canEdit(d, { id: actorId, actFor: opts.actFor }, nodeId)) throw forbidden();
   if (node.status !== 'in_progress') throw conflict('not_in_progress');
   if (node.parent_id !== null && d.nodes.get(node.parent_id)?.status !== 'submitted') throw conflict('parent_not_submitted');
   if (opts.expectedVersion !== undefined && opts.expectedVersion !== node.version) throw stale();
@@ -561,8 +681,23 @@ export async function submitWith(
   const rc = ruleContext(d, nodeId, childLabels(d, keys));
   const attempt = (values: Record<ChildKey, Grid>) => {
     const valueList = keys.map((k) => pick(values[k], codes));
-    const check = checkAll(total, startList, valueList, codes, rc.capPct, rc.opts);
-    if (!check.ok) throw new ApiError(400, { error: 'rules_failed', detail: 'some packs do not pass the rules', byPack: check.byPack });
+    // Category totals set on purpose are not moves: each person is measured from their start resized to
+    // the category totals typed (else their packs now), as the screen shows it.
+    const grp = new Map(d.packs.map((p) => [p.code, p.grp]));
+    const typed = parseCats(node.cats_json ?? null);
+    const typedOf = (i: number, c: string) => typed?.[keys[i]!]?.[c];
+    const catOf = (p: string) => grp.get(p) ?? 'LRB-Others';
+    // 1. The category table: each person's category totals against their starts (the threshold applies).
+    const cat = checkCategories(total, startList, valueList, codes, catOf, typedOf, rc.capPct, rc.opts);
+    // 2. The table by pack: from the last "Save and split by pack" (the split itself is not counted), else
+    //    from the starts resized to the category totals typed.
+    const split = parseSplit(node.split_json ?? null, keys, codes);
+    const base = split ? keys.map((k) => pick(split[k], codes)) : categoryBaseline(startList, valueList, codes, catOf, typedOf);
+    const check = checkAll(total, base, valueList, codes, rc.capPct, rc.opts);
+    if (!check.ok || !cat.ok) {
+      const byPack = { ...check.byPack, ...Object.fromEntries(Object.entries(cat.byCat).map(([c, v]) => [`category ${c}`, v])) };
+      throw new ApiError(400, { error: 'rules_failed', detail: 'some packs or categories do not pass the rules', byPack });
+    }
     try {
       return { valueList, plan: planSubmit(d, nodeId, keys, valueList.map((g) => vecOf(g, codes)), totals) };
     } catch (e) {
@@ -649,4 +784,26 @@ export async function submitWith(
   if (opened.length) await notifyTurnOpened(env, monthId, opened);
   if (deptComplete) await notifyDeptComplete(env, monthId, d.deptId);
   return { result: { version: node.version + 1, status: 'submitted', deptComplete }, used };
+}
+
+// ---------- the Head distributes for the whole team ----------
+
+/**
+ * The Head's choice, when the Admin allows it in the cycle: 'team' (the Head fills every Manager's and
+ * Supervisor's split too, as on the Assign Target screens) or 'managers' (the Head splits to the Managers only).
+ */
+export async function setTeamMode(db: D1Database, user: SessionUser, monthId: number, nodeId: number, body: Obj): Promise<{ mode: 'team' | 'managers' }> {
+  const mode = body.mode;
+  if (mode !== 'team' && mode !== 'managers') throw bad('mode must be team or managers');
+  const { d, node } = await loadDept(db, monthId, nodeId, 'none');
+  if (node.parent_id !== null) throw bad('only the Head chooses this');
+  if (!actsAs(user, node.manager_user_id) && user.role !== 'admin') throw forbidden();
+  if (!d.headTeam) throw conflict('the Admin has not allowed the Head to distribute for the whole team');
+  const now = new Date().toISOString();
+  await batch(db, [
+    db.prepare(`UPDATE month_nodes SET team_mode = ? WHERE month_id = ? AND node_id = ?`).bind(mode === 'team' ? 'team' : null, monthId, nodeId),
+    db.prepare(`INSERT INTO audit(at, user_id, action, month_id, node_id, detail_json) VALUES (?, ?, 'node.team_mode', ?, ?, ?)`)
+      .bind(now, user.id, monthId, nodeId, JSON.stringify({ mode })),
+  ]);
+  return { mode };
 }

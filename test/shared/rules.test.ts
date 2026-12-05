@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capFor, checkAll, checkPack, parseCaseInput } from '../../src/shared/rules';
+import { capFor, categoryBaseline, checkAll, checkCategories, checkPack, parseCaseInput } from '../../src/shared/rules';
 
 describe('capFor', () => {
   it('is floor(capPct * total / 100)', () => {
@@ -203,5 +203,74 @@ describe('threshold on each person\'s own target', () => {
     expect(checkPack(1000, [700, 300], [650, 350], 5, { personBase: 'own' }).caps).toEqual([35, 15]);
     // The team base (default) still allows 50 either way.
     expect(checkPack(1000, [700, 300], [650, 350], 5).status).toBe('ok');
+  });
+});
+
+describe('categoryBaseline', () => {
+  const cat = (p: string) => (p.startsWith('C') ? 'CSD' : 'Water');
+  const packs = ['C1', 'C2', 'W1'];
+  it('resizes each start to the category totals, so a category change alone moves nothing', () => {
+    const starts = [{ C1: 600, C2: 400, W1: 100 }, { C1: 300, C2: 700, W1: 100 }];
+    // Person 0 gives 500 CSD cases to person 1, each in their own starting pack mix: nothing moved.
+    const values = [{ C1: 300, C2: 200, W1: 100 }, { C1: 450, C2: 1050, W1: 100 }];
+    const base = categoryBaseline(starts, values, packs, cat, (i, c) => (c === 'CSD' ? [500, 1500][i] : undefined));
+    expect(base).toEqual(values);
+    // Without totals set, the starts as they are.
+    expect(categoryBaseline(starts, values, packs, cat)).toEqual(starts);
+    const totals = { C1: 750, C2: 1250, W1: 200 };
+    expect(checkAll(totals, base, values, packs, 5).ok).toBe(true);
+    expect(checkAll(totals, starts, values, packs, 5).ok).toBe(false);
+  });
+  it('measures from the totals typed: a shift of a pack between people still counts', () => {
+    const starts = [{ C1: 600, C2: 400, W1: 100 }, { C1: 300, C2: 700, W1: 100 }];
+    const typed = (i: number, c: string) => (c === 'CSD' ? [500, 1500][i] : undefined);
+    // The packs as split to the totals typed, then 200 C1 cases shifted from person 1 to person 0.
+    const values = [{ C1: 500, C2: 200, W1: 100 }, { C1: 250, C2: 1050, W1: 100 }];
+    const base = categoryBaseline(starts, values, packs, cat, typed);
+    expect(base).toEqual([{ C1: 300, C2: 200, W1: 100 }, { C1: 450, C2: 1050, W1: 100 }]);
+    expect(checkAll({ C1: 750, C2: 1250, W1: 200 }, base, values, packs, 5).byPack.C1!.moved).toBe(200);
+  });
+  it('keeps whole cases; a category with no start is measured from now', () => {
+    const base = categoryBaseline([{ C1: 1, C2: 2, W1: 0 }], [{ C1: 5, C2: 5, W1: 7 }], packs, cat, (_i, c) => (c === 'CSD' ? 10 : 7));
+    expect(base[0]!.C1! + base[0]!.C2!).toBe(10);
+    expect(Number.isInteger(base[0]!.C1)).toBe(true);
+    expect(base[0]!.W1).toBe(7);
+  });
+});
+
+describe('checkCategories', () => {
+  const cat = (p: string) => (p.startsWith('C') ? 'CSD' : 'Water');
+  const packs = ['C1', 'C2', 'W1'];
+  const totals = { C1: 1000, C2: 1000, W1: 200 };
+  const starts = [{ C1: 500, C2: 500, W1: 100 }, { C1: 500, C2: 500, W1: 100 }];
+  it('applies the threshold to the category totals typed, against the starting category totals', () => {
+    // 5% of the CSD target (2,000) = 100: moving 100 CSD cases between people is fine, 300 is not.
+    const ok = checkCategories(totals, starts, starts, packs, cat, (i, c) => (c === 'CSD' ? [1100, 900][i] : undefined), 5);
+    expect(ok.ok).toBe(true);
+    expect(ok.byCat.CSD).toMatchObject({ moved: 100, cap: 100 });
+    expect(ok.byCat.Water).toBeUndefined();
+    const bad = checkCategories(totals, starts, starts, packs, cat, (i, c) => (c === 'CSD' ? [1300, 700][i] : undefined), 5);
+    expect(bad.ok).toBe(false);
+  });
+  it('checks nothing when no category total was typed', () => {
+    expect(checkCategories(totals, starts, starts, packs, cat, () => undefined, 5)).toEqual({ ok: true, byCat: {} });
+  });
+});
+
+describe('small-quantity exception (minCases)', () => {
+  it('lets a person move up to the minimum cases even when the % allows less', () => {
+    // 100 cases at 5% = 5 cases; moving all 100 from one person to another fails without the exception.
+    expect(checkPack(100, [100, 0], [0, 100], 5, { personBase: 'own' }).ok).toBe(false);
+    const c = checkPack(100, [100, 0], [0, 100], 5, { personBase: 'own', minCases: 100 });
+    expect(c.ok).toBe(true);
+    expect(c.cap).toBe(100);
+    expect(c.caps).toEqual([100, 100]);
+    // Over the minimum still fails.
+    expect(checkPack(300, [200, 100], [50, 250], 5, { personBase: 'own', minCases: 100 }).ok).toBe(false);
+  });
+  it('keeps the % when it is bigger than the minimum', () => {
+    const c = checkPack(20000, [10000, 10000], [9000, 11000], 5, { minCases: 100 });
+    expect(c.cap).toBe(1000);
+    expect(c.ok).toBe(true);
   });
 });

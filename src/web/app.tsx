@@ -21,6 +21,7 @@ import { LoginLook } from './pages/admin/LoginLook';
 import { Admin, NotAllowed, NotFound } from './pages/Placeholders';
 import { AdminCycle } from './pages/cycle/AdminCycle';
 import { Approve } from './pages/cycle/Approve';
+import { AssignTarget } from './pages/cycle/AssignTarget';
 import { CdPage } from './pages/cycle/CdPage';
 import { ChangePassword } from './pages/cycle/ChangePassword';
 import { CycleSetup } from './pages/cycle/CycleSetup';
@@ -56,7 +57,8 @@ function adminOrCd<P extends object>(Page: (props: P) => preact.JSX.Element): (p
   };
 }
 const CdScreen = adminOrCd(CdPage);
-const ReportsScreen = adminOrCd(Reports);
+// Reports: Admin and the CD see everything; a Head, Manager or Supervisor sees their own team.
+const ReportsScreen = Reports;
 
 function Routes() {
   useLang();
@@ -115,6 +117,7 @@ function Routes() {
         <Route path="/reports/:ws" component={ReportsScreen} />
         <Route path="/reports/:ws/:period" component={ReportsScreen} />
         <Route path="/approve" component={Approve} />
+        <Route path="/assign" component={AssignTarget} />
         <Route path="/admin" component={Admin} />
         <Route path="/admin/*" component={Admin} />
         <Route default component={NotFound} />

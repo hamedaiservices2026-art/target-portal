@@ -10,6 +10,7 @@ import { FilterRow, type FilterLabels, type FilterState } from './Filters';
 import { StatusBadge } from './StatusBadge';
 import { BenchCells, BenchHead, sumBench, type BenchFn } from '../pages/cycle/DistributeExtras';
 import { tc } from '../cycle/i18n';
+import { TableWrap } from './TableWrap';
 
 /** A pack's live state, derived from its raw cell texts (cached per raw array). */
 export interface PackInfo {
@@ -220,8 +221,43 @@ export function DistributionTable(props: {
     }
   }
 
+  // Total LRB: every pack of every group, per team member (the grand total row).
+  const allPacks = groups.flatMap((g) => g.all);
+  if (rows.length && groups.filter((g) => g.shown.length).length > 1) {
+    const target = allPacks.reduce((a, p) => a + (totals[p] ?? 0), 0);
+    const rem = allPacks.reduce((a, p) => a + (totals[p] ?? 0) - info(p).nums.reduce((b, n) => b + (Number.isFinite(n) ? n : 0), 0), 0);
+    rows.push(
+      <tr class="grp grand" key="g-total" data-testid="group-total">
+        <td class="s"><b>{tc('totalLrb')}</b></td>
+        <td><b>{fmtNum(target)}</b></td>
+        {props.bench && <BenchCells v={target} b={sumBench(allPacks.flatMap((p) => vis.map((i) => props.bench!(p, i))))} team />}
+        {vis.map((i) => {
+          let now = 0;
+          let st = 0;
+          for (const p of allPacks) {
+            const n = info(p).nums[i];
+            now += n !== undefined && Number.isFinite(n) ? n : 0;
+            st += starts[p]?.[i] ?? 0;
+          }
+          const d = now - st;
+          return [
+            <td key={i}>
+              <b>{fmtNum(now)}</b>
+              <span class={`gsub${d > 0 ? ' up' : d < 0 ? ' down' : ''}`}>
+                {d === 0 ? tparts('dsHintStart', { n: ltr(fmtNum(st)) }) : signed(d)}
+              </span>
+            </td>,
+            props.bench ? <BenchCells key={`b${i}`} v={now} b={sumBench(allPacks.map((p) => props.bench!(p, i)))} /> : null,
+          ];
+        })}
+        <td class={`cd-rem${rem ? ' bad' : ''}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>
+        <td /><td /><td />
+      </tr>,
+    );
+  }
+
   return (
-    <div class="tablewrap">
+    <TableWrap>
       <table data-testid="distribution-table">
         <thead>
           <tr class="h1">
@@ -248,6 +284,6 @@ export function DistributionTable(props: {
           )}
         </tbody>
       </table>
-    </div>
+    </TableWrap>
   );
 }

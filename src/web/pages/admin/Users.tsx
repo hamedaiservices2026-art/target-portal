@@ -11,7 +11,9 @@ import { writeXlsx } from '../../excel';
 import { fmtDateTime } from '../../format';
 import { t, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
-import { useSession } from '../../session';
+import { loadSession, useSession } from '../../session';
+import { useLocation } from 'preact-iso';
+import { TableWrap } from '../../components/TableWrap';
 
 type Data = { accounts: AccountDto[]; missing: number };
 const ws = (w?: string) => (w === 'ka' ? tc('wsKa') : tc('wsOps'));
@@ -208,9 +210,40 @@ function SetPassword({ a, onDone }: { a: AccountDto; onDone: (msg: string) => vo
   );
 }
 
+/** One temporary password for every active non-admin account (each changes it at the next sign-in). */
+function AllPasswords({ onDone }: { onDone: (msg: string, ok: boolean) => void }) {
+  useLang();
+  const [pw, setPw] = useState('');
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function go() {
+    setBusy(true);
+    try {
+      const r = await api<{ count: number }>('POST', '/api/admin/users/password-all', { password: pw });
+      onDone(tc('urAllPwDone', { n: r.count }), true);
+      setPw('');
+      setArmed(false);
+    } catch (x) {
+      onDone(errText(x), false);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div class="toolbar" data-testid="all-pw">
+      <label class="small">{tc('urAllPw')} <input type="text" value={pw} autocomplete="new-password" data-testid="all-pw-input" onInput={(e) => { setPw(e.currentTarget.value); setArmed(false); }} /></label>
+      {!armed
+        ? <button type="button" class="btn" disabled={pw.length < 8} data-testid="all-pw-set" onClick={() => setArmed(true)}>{tc('urAllPwSet')}</button>
+        : <button type="button" class="btn danger" disabled={busy} data-testid="all-pw-confirm" onClick={() => void go()}>{tc('urAllPwConfirm')}</button>}
+      <span class="muted small">{tc('urAllPwHelp')}</span>
+    </div>
+  );
+}
+
 export function Users() {
   const [lang] = useLang();
   const { user: me } = useSession();
+  const { route } = useLocation();
   const res = useResource<Data>('/api/admin/accounts');
   const [q, setQ] = useState('');
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
@@ -247,6 +280,16 @@ export function Users() {
     return tc('urResetDone', { u: a.username, pw: r.password });
   });
   const remove = (a: AccountDto) => act(async () => { await api('DELETE', `/api/admin/users/${a.id}`); setArmDel(null); return tc('urDeleted', { u: a.username }); });
+  const actAs = async (a: AccountDto) => {
+    setFlash(null);
+    try {
+      await api('POST', `/api/admin/act-as/${a.id}`, {});
+      await loadSession();
+      route('/');
+    } catch (x) {
+      setFlash({ ok: false, text: errText(x) });
+    }
+  };
   const unlock = (a: AccountDto) => act(async () => { await api('POST', `/api/admin/users/${a.id}/unlock`, {}); return tc('urUnlocked', { u: a.username }); });
   const toggle = (a: AccountDto) => act(async () => {
     await api('PATCH', `/api/admin/users/${a.id}`, { active: !a.active });
@@ -327,8 +370,9 @@ export function Users() {
             <label class="btn" title={tc('urIdsHelp')}>{tc('urIdsRead')}<input type="file" accept=".xlsx,.xlsm" hidden data-testid="read-ids" onChange={(e) => { void readIds(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} /></label>
             <button type="button" class="btn" data-testid="dl-logins" onClick={downloadLogins}>{tc('urDownload')}</button>
           </div>
+          <AllPasswords onDone={(text, ok) => { setFlash({ ok, text }); res.reload(); }} />
           {adding && <AddAccount taken={new Set(accounts.map((a) => a.username))} positions={posList} onPositions={setPositions} onDone={(m) => { setAdding(false); setFlash({ ok: true, text: m }); res.reload(); }} />}
-          <div class="tablewrap" style={{ maxHeight: '620px' }}>
+          <TableWrap style={{ maxHeight: '620px' }}>
             <table class="ad-table">
               <thead><tr>
                 <th>{tc('urEmpId')}</th><th>{tc('ppName')}</th><th>{t('username')}</th><th>{tc('urEmail')}</th><th>{tc('urRoles')}</th><th>{tc('status')}</th>
@@ -350,6 +394,9 @@ export function Users() {
                         <td>{a.firstPw ? <code data-testid="first-pw">{a.firstPw}</code> : <span class="muted">{tc('urChangedByUser')}</span>}</td>
                         <td class="muted">{a.lastLogin ? fmtDateTime(a.lastLogin, lang) : '—'}</td>
                         <td style={{ whiteSpace: 'nowrap' }}>
+                          {!self && a.active && !a.roles.some((r) => r.kind === 'admin') && (
+                            <button type="button" class="btn link" data-testid="act-as" title={tc('actAsHelp')} onClick={() => void actAs(a)}>{tc('actAs')}</button>
+                          )}
                           {a.status === 'locked' && <button type="button" class="btn link" onClick={() => void unlock(a)}>{tc('urUnlock')}</button>}
                           {!self && (arm === a.id
                             ? <button type="button" class="btn link" onClick={() => void reset(a)}>{tc('urConfirmReset')}</button>
@@ -373,7 +420,7 @@ export function Users() {
                 })}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         </>
       )}
     </section>

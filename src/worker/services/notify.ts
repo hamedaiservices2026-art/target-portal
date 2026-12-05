@@ -6,7 +6,7 @@ import { all, run } from '../db';
 export type NotifyKind =
   | 'cd_sent' | 'cd_recalled' | 'cd_returned' | 'cd_submitted'
   | 'head_sent' | 'head_approved' | 'head_returned' | 'channel_restarted'
-  | 'turn_opened' | 'submitted' | 'final' | 'salesman_changed';
+  | 'turn_opened' | 'submitted' | 'final' | 'salesman_changed' | 'delegated' | 'review_ready' | 'review_returned' | 'review_done';
 
 /** Notification text is stored in English and in Arabic: `{en, ar}` as JSON. */
 export type NotifyText = { en: string; ar: string };

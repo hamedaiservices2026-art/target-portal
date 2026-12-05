@@ -34,6 +34,7 @@ test('a short pack blocks submit; moving the cases to another route makes it OK'
 
   await cell(page, PET, '314023').fill('4815');
   await expect(status(page, PET)).toHaveText('Short by 200');
+  await expect(page.getByTestId('submit-why')).toContainText(`${PET}: Short by 200`);
   await expect(page.getByTestId(`hint-${PET}-0`)).toHaveText('-200 from 5,015');
   await expect(submitBtn(page)).toBeDisabled();
 
@@ -167,8 +168,63 @@ test('a change made elsewhere shows "Changed elsewhere — reload" instead of ov
   await expect(cell(page, PET, '314023')).toHaveValue('4,815');
 });
 
+test('Distribute: by category first, or directly by pack (as on the CD), and each split says what it changed', async ({ page }) => {
+  await open(page);
+  // Directly by pack is the default.
+  await expect(page.getByTestId('dist-pack')).toBeChecked();
+  await expect(page.getByTestId('by-category')).toHaveCount(0);
+  await expect(page.getByTestId('split-bar-cat')).toHaveCount(0);
+  // Directly by pack is the default, so no separate "Save and split by pack".
+  await expect(page.getByTestId('pack-save-split')).toHaveCount(0);
+  await page.getByTestId('split-avg-direct').click();
+  await expect(page.getByTestId('split-msg-direct')).toBeVisible();
+  await page.getByTestId('dist-cat').check();
+  await expect(page.getByTestId('by-category')).toBeVisible();
+  await page.getByTestId('split-avg-cat').click();
+  await expect(page.getByTestId('split-msg-cat')).toBeVisible();
+  // Sum Sales: the PAGO choice goes away and the note shows the sum formula; back to Average keeps the last choice.
+  await expect(page.getByTestId('split-method-cat')).toHaveValue('mix');
+  await page.getByTestId('split-basis-cat').selectOption('sum');
+  await expect(page.getByTestId('split-method-cat')).toHaveCount(0);
+  await expect(page.getByTestId('split-bar-cat').getByTestId('split-note')).toContainText('total sales of the selected months');
+  if (process.env.SHOT) await page.getByTestId('split-bar-cat').screenshot({ path: '/tmp/claude-0/-home-user/d185b21e-8a0f-547c-9777-be58d6386cb8/scratchpad/sumsales.png' });
+  await page.getByTestId('split-avg-cat').click();
+  await expect(page.getByTestId('split-msg-cat')).toBeVisible();
+  await page.getByTestId('split-basis-cat').selectOption('avg');
+  await expect(page.getByTestId('split-method-cat')).toHaveValue('mix');
+  await page.reload();
+});
+
+test('Download Excel gives both tables: by category and by pack, with each person', async ({ page }) => {
+  await open(page);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('dist-download').click()]);
+  expect(dl.suggestedFilename()).toMatch(/^target_.*\.xlsx$/);
+  const { default: readXlsx } = await import('read-excel-file/node');
+  const sheets = (await readXlsx(await dl.path())) as unknown as { sheet: string; data: unknown[][] }[];
+  expect(sheets.map((x) => x.sheet)).toEqual(['Distribute by category', 'Distribute by pack']);
+  const rows = sheets[1]!.data;
+  expect(rows[0]).toContain('Pack');
+  expect(rows.some((r) => r[2] === PET)).toBe(true);
+});
+
+test('every table has its own Download Excel: the table by pack as on screen', async ({ page }) => {
+  await open(page);
+  const table = page.getByTestId('distribution-table');
+  const btn = page.locator('.table-tools:has(+ .tablewrap [data-testid="distribution-table"]) [data-testid="table-download"]');
+  const [dl] = await Promise.all([page.waitForEvent('download'), btn.click()]);
+  const { default: readXlsx } = await import('read-excel-file/node');
+  const sheets = (await readXlsx(await dl.path())) as unknown as { sheet: string; data: unknown[][] }[];
+  const rows = sheets[0]!.data;
+  expect(String(rows[0]![0])).toBe('Pack');
+  const pet = rows.find((r) => r[0] === PET)!;
+  expect(pet).toBeTruthy();
+  expect(pet).toContain(Number((await cell(page, PET, '314023').inputValue()).replace(/,/g, '')));
+  await expect(table).toBeVisible();
+});
+
 test('a category total typed for each person is split by pack with no Remaining, and Save keeps it', async ({ page }) => {
   await open(page);
+  await page.getByTestId('dist-cat').check();
   const byCat = page.getByTestId('by-category');
   const csd = byCat.getByRole('textbox', { name: /^CSD \d+$/ });
   await expect(csd).toHaveCount(4);
@@ -187,26 +243,62 @@ test('a category total typed for each person is split by pack with no Remaining,
   await expect(byCat.getByTestId('cat-rem-CSD')).toHaveText('0');
   await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
   await expect(csd.nth(1)).toHaveValue((b - 100).toLocaleString('en-US'));
+  // The threshold on the category table: CSD's cases moved between people (against the starts), and its cap.
+  await expect(byCat.getByTestId('cat-moved-CSD')).toHaveText(/^[\d,]+ \/ [\d,]+$/);
+  await expect(byCat.getByTestId('cat-moved-CSD').locator('.bad')).toHaveCount(0);
   // Every pack keeps its target: no Remaining anywhere in the table by pack.
   const rems = page.getByTestId('distribution-table').locator('[data-testid^="rem-"]');
   expect(await rems.count()).toBeGreaterThan(0);
   for (const r of await rems.allInnerTexts()) expect(r.trim()).toBe('0');
+  // The category totals typed are not counted as cases moved: every pack passes the threshold.
+  await expect(page.getByTestId('distribution-table').locator('[data-testid^="status-"]').filter({ hasNotText: 'OK' })).toHaveCount(0);
   // The split is the one "Split by average sales" (packs only) makes: pressing it changes nothing.
   const before = await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
   await page.getByTestId('split-avg-packs').click();
   await page.waitForTimeout(300);
   expect(await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(before);
   await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
+  // A change in the table by pack leaves the category total typed as it is and shows what is left to fix.
+  const firstCell = cells.first();
+  const was = Number((await firstCell.inputValue()).replace(/,/g, ''));
+  await firstCell.fill(String(was + 50));
+  await firstCell.press('Tab');
+  await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
+  await expect(byCat.getByTestId('cat-gap-CSD-0')).toHaveText('-50 in packs');
+  await expect(page.getByTestId('cat-gaps')).toContainText('CSD -50');
+  // Split by average sales (packs only) splits the totals typed again: no variance left.
+  await page.getByTestId('split-avg-packs').click();
+  await expect(byCat.getByTestId('cat-gap-CSD-0')).toHaveCount(0);
+  await expect(page.getByTestId('cat-gaps')).toHaveCount(0);
+  expect(await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(before);
   // Save and split by pack saves the draft: after a reload the numbers are back.
   await byCat.getByTestId('cat-save-split').click();
   await expect(page.getByText('Draft saved.')).toBeVisible();
   await page.reload();
   await expect(page.getByTestId('distribution-table')).toBeVisible();
+  await page.getByTestId('dist-cat').check();
   await expect(csd.nth(0)).toHaveValue((a + 100).toLocaleString('en-US'));
   await expect(csd.nth(1)).toHaveValue((b - 100).toLocaleString('en-US'));
   expect(await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(before);
+  // After the split, a shift between people is measured from it: 50 PET cases from one route to another.
+  const pet = (r: string) => cell(page, PET, r);
+  const p1 = Number((await pet('314023').inputValue()).replace(/,/g, '')), p2 = Number((await pet('314052').inputValue()).replace(/,/g, ''));
+  await pet('314023').fill(String(p1 + 50));
+  await pet('314052').fill(String(p2 - 50));
+  await pet('314052').press('Tab');
+  await expect(page.getByTestId(`moved-${PET}`)).toContainText(/^50 \/ /);
+  // Reset to last saved: both tables back to the saved split.
+  await byCat.getByTestId('reset-saved').click();
+  expect(await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(before);
+  await expect(page.getByTestId(`moved-${PET}`)).toContainText(/^0 \/ /);
+  // Reset to the starting target: the category totals typed are cleared, the packs are the starts.
+  await byCat.getByTestId('reset-start').click();
+  await expect(byCat.getByTestId('cat-moved-CSD')).toHaveText('—');
+  await expect(byCat.getByTestId('cat-rem-CSD')).toHaveText('0');
   // Back to the seeded draft for the next test.
-  for (let i = 0; i < start.length; i++) if (before[i] !== start[i]) await cells.nth(i).fill(start[i]!);
+  const now = await cells.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+  for (let i = 0; i < start.length; i++) if (now[i] !== start[i]) await cells.nth(i).fill(start[i]!);
+  await expect(page.getByTestId('cat-gaps')).toHaveCount(0);
   await saveBtn(page).click();
   await expect(page.getByText('Draft saved.')).toBeVisible();
 });
