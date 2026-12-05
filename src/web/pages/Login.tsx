@@ -1,7 +1,7 @@
 import { useLocation } from 'preact-iso';
 import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError } from '../api';
-import { asBackground, BACKGROUND_TAGLINE, LoginBackdrop, LOGO_SRC, type BackgroundId } from '../components/LoginBackdrop';
+import { asLook, BACKGROUND_TAGLINE, LookArt, LOGO_SRC, type LookBg } from '../components/LoginBackdrop';
 import { LangToggle } from '../components/LangToggle';
 import { t, useLang, type TextKey } from '../i18n';
 import { login } from '../session';
@@ -29,10 +29,10 @@ export function Login() {
   // Kept as a key, not text, so the message follows the language toggle.
   const [error, setError] = useState<TextKey | null>(null);
   // The background the admin picked (Settings > Sign-in page); null until it loads.
-  const [bg, setBg] = useState<BackgroundId | null>(null);
+  const [bg, setBg] = useState<LookBg | null>(null);
   useEffect(() => {
-    api<{ background: number }>('GET', '/api/login-look')
-      .then((r) => setBg(asBackground(r.background)))
+    api<{ background: number | string }>('GET', '/api/login-look')
+      .then((r) => setBg(asLook(r.background)))
       .catch(() => setBg(1));
   }, []);
 
@@ -52,12 +52,12 @@ export function Login() {
 
   return (
     <div class="login-page">
-      {bg && <LoginBackdrop id={bg} />}
+      {bg && <LookArt bg={bg} />}
       <div class="login-brand">
         <span class="login-badge"><img src={LOGO_SRC} alt="" /></span>
         <span class="login-name">{t('appName')}</span>
       </div>
-      {bg && <p class={`login-tag login-tag-${bg}`}>{t(BACKGROUND_TAGLINE[bg])}</p>}
+      {typeof bg === 'number' && <p class={`login-tag login-tag-${bg}`}>{t(BACKGROUND_TAGLINE[bg])}</p>}
       <div class="login-wrap">
       <div class="login-top">
         <LangToggle />

@@ -156,6 +156,21 @@ export function asBackground(n: unknown): BackgroundId {
   return (BACKGROUND_IDS as readonly unknown[]).includes(n) ? (n as BackgroundId) : 1;
 }
 
+/** What the admin picked: a built-in design (1-5) or the id of an uploaded image. */
+export type LookBg = BackgroundId | string;
+export function asLook(n: unknown): LookBg {
+  return typeof n === 'string' && /^[a-z0-9]{6,24}$/.test(n) ? n : asBackground(n);
+}
+export const imageUrl = (id: string) => `/api/login-image/${encodeURIComponent(id)}`;
+
+/** A built-in design, or an uploaded image filling the area. */
+export function LookArt({ bg, class: cls }: { bg: LookBg; class?: string }) {
+  if (typeof bg === 'string') {
+    return <div class={cls ?? 'login-art'} data-testid="login-bg-image" style={{ backgroundImage: `url("${imageUrl(bg)}")`, backgroundSize: 'cover', backgroundPosition: 'center' }} aria-hidden="true" />;
+  }
+  return <LoginBackdrop id={bg} class={cls} />;
+}
+
 /** The full-screen artwork. `slice` fills any screen shape; the left part is always shown. */
 export function LoginBackdrop({ id, class: cls }: { id: BackgroundId; class?: string }) {
   const Art = ART[id];

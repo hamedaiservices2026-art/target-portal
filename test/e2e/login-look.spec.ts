@@ -41,3 +41,34 @@ test('the admin picks a background and every user sees it on the sign-in page', 
   await page.getByTestId('ll-save').click();
   await expect(page.getByTestId('ll-option-1')).toHaveAttribute('aria-checked', 'true');
 });
+
+test('the admin uploads a background, uses it for everyone, then deletes it', async ({ page, browser }) => {
+  // A 1x1 PNG is enough: the screen re-encodes it as JPEG before upload.
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  await page.goto('/login');
+  await signIn(page, ADMIN);
+  await page.goto('/admin/login-look');
+  await page.getByTestId('ll-upload').setInputFiles({ name: 'Team photo.png', mimeType: 'image/png', buffer: png });
+  await expect(page.getByRole('status')).toContainText('Image uploaded');
+  const card = page.locator('.ll-option', { hasText: 'Team photo' });
+  await expect(card).toBeVisible();
+  await expect(card.getByRole('radio')).toHaveAttribute('aria-checked', 'true'); // picked straight away
+  await page.getByTestId('ll-save').click();
+  await expect(page.getByRole('status')).toContainText('Every user now sees this background');
+
+  const other = await browser.newPage();
+  await other.goto('/login');
+  await expect(other.getByTestId('login-bg-image')).toBeVisible();
+  await other.close();
+
+  await card.getByRole('button', { name: 'Delete', exact: true }).click();
+  await card.getByRole('button', { name: 'Yes, delete this image' }).click();
+  await expect(page.getByRole('status')).toContainText('Image deleted');
+  await expect(page.locator('.ll-option', { hasText: 'Team photo' })).toHaveCount(0);
+  await expect(page.getByTestId('ll-option-1')).toHaveAttribute('aria-checked', 'true');
+
+  const again = await browser.newPage();
+  await again.goto('/login');
+  await expect(again.getByTestId('login-bg-1')).toBeVisible();
+  await again.close();
+});
