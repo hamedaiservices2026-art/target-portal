@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError } from './api';
 import { applyLang, getLang, langChosenWhileSignedOut, persistLang, setSignedIn, type Lang } from './i18n';
 
-export type User = { id: number; role: 'admin' | 'manager'; lang: Lang; name: string; cd?: ('ops' | 'ka')[]; mustChangePw?: boolean; lead?: boolean; actFor?: number[] };
+export type User = { id: number; role: 'admin' | 'manager'; lang: Lang; name: string; cd?: ('ops' | 'ka')[]; mustChangePw?: boolean; lead?: boolean; actFor?: number[]; actingBy?: { id: number; name: string; until: string } };
 export type Session = { status: 'loading' | 'in' | 'out'; user: User | null };
 
 let state: Session = { status: 'loading', user: null };

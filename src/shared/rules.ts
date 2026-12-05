@@ -37,6 +37,11 @@ export interface RuleOptions {
    * split; 'own' = the threshold % of each person's own starting value.
    */
   personBase?: 'group' | 'own';
+  /**
+   * Small-quantity exception: whatever the %, a person may always move up to this many cases of a pack,
+   * and the team as many in total (the cap is the bigger of the two). 0 / undefined = off.
+   */
+  minCases?: number;
 }
 
 export interface PackCheck {
@@ -76,7 +81,8 @@ export function checkPack(total: number, starts: number[], values: number[], cap
     capPct >= 0;
 
   const safeTotal = finiteOrZero(total);
-  const cap = valid ? capFor(total, capPct) : finiteOrZero(Number.isFinite(capPct) && capPct >= 0 ? capFor(safeTotal, capPct) : 0);
+  const minCases = opts.minCases !== undefined && Number.isFinite(opts.minCases) && opts.minCases > 0 ? Math.floor(opts.minCases) : 0;
+  const cap = Math.max(minCases, valid ? capFor(total, capPct) : finiteOrZero(Number.isFinite(capPct) && capPct >= 0 ? capFor(safeTotal, capPct) : 0));
   const rule2 = opts.rule2 ?? true;
   const rule3 = opts.rule3 ?? true;
   let sum = 0;
@@ -91,7 +97,7 @@ export function checkPack(total: number, starts: number[], values: number[], cap
     if (delta > 0) moved += delta;
     const pp = opts.personCapPct?.[i];
     const pct = pp !== undefined && Number.isFinite(pp) && pp >= 0 ? pp : Number.isFinite(capPct) && capPct >= 0 ? capPct : 0;
-    const personCap = own ? capFor(finiteOrZero(starts[i]), pct) : pp !== undefined && Number.isFinite(pp) && pp >= 0 ? capFor(safeTotal, pp) : cap;
+    const personCap = Math.max(minCases, own ? capFor(finiteOrZero(starts[i]), pct) : pp !== undefined && Number.isFinite(pp) && pp >= 0 ? capFor(safeTotal, pp) : cap);
     caps.push(personCap);
     if (Math.abs(delta) > personCap) personOver = true;
   }

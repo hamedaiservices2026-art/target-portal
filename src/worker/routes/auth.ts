@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import {
+  ACT_AS_MS,
   hashPassword,
   newSessionToken,
   PBKDF2_ITERATIONS,
@@ -141,6 +142,36 @@ auth.post('/api/auth/logout', async (c) => {
 });
 
 auth.get('/api/me', requireUser, (c) => c.json({ user: c.var.user }));
+
+/** Admin "Act as": this administrator's session works as another (non-admin, active) user for up to an hour. */
+auth.post('/api/admin/act-as/:id', requireUser, async (c) => {
+  const me = c.var.user;
+  if (me.role !== 'admin' || me.actingBy) return c.json({ error: 'forbidden' }, 403);
+  const id = Number(c.req.param('id'));
+  const u = Number.isInteger(id) ? await one<{ id: number; name: string; role: string; active: number }>(c.env.DB, `SELECT id, name, role, active FROM users WHERE id = ?`, id) : null;
+  if (!u) return c.json({ error: 'not_found', detail: 'no such user' }, 404);
+  if (u.role === 'admin') return c.json({ error: 'invalid_request', detail: 'an administrator cannot be acted as' }, 400);
+  if (!u.active) return c.json({ error: 'invalid_request', detail: 'this user is disabled' }, 400);
+  const sid = getCookie(c, SESSION_COOKIE)!;
+  const until = new Date(Date.now() + ACT_AS_MS).toISOString();
+  await batch(c.env.DB, [
+    c.env.DB.prepare(`UPDATE sessions SET as_user_id = ?, as_until = ? WHERE token = ?`).bind(u.id, until, await sha256Hex(sid)),
+    auditStatement(c.env.DB, me.id, 'user.act_as', {}, { as: u.name, asId: u.id, until }),
+  ]);
+  return c.json({ ok: true, as: u.name, until });
+});
+
+/** Back to the administrator's own account. */
+auth.post('/api/act-as/stop', requireUser, async (c) => {
+  const me = c.var.user;
+  if (!me.actingBy) return c.json({ ok: true });
+  const sid = getCookie(c, SESSION_COOKIE)!;
+  await batch(c.env.DB, [
+    c.env.DB.prepare(`UPDATE sessions SET as_user_id = NULL, as_until = NULL WHERE token = ?`).bind(await sha256Hex(sid)),
+    auditStatement(c.env.DB, me.actingBy.id, 'user.act_as_end', {}, { as: me.name, asId: me.id }),
+  ]);
+  return c.json({ ok: true });
+});
 
 /**
  * First login: set a new password (handover section 2). Only while the

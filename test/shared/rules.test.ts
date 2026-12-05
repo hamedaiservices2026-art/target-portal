@@ -256,3 +256,21 @@ describe('checkCategories', () => {
     expect(checkCategories(totals, starts, starts, packs, cat, () => undefined, 5)).toEqual({ ok: true, byCat: {} });
   });
 });
+
+describe('small-quantity exception (minCases)', () => {
+  it('lets a person move up to the minimum cases even when the % allows less', () => {
+    // 100 cases at 5% = 5 cases; moving all 100 from one person to another fails without the exception.
+    expect(checkPack(100, [100, 0], [0, 100], 5, { personBase: 'own' }).ok).toBe(false);
+    const c = checkPack(100, [100, 0], [0, 100], 5, { personBase: 'own', minCases: 100 });
+    expect(c.ok).toBe(true);
+    expect(c.cap).toBe(100);
+    expect(c.caps).toEqual([100, 100]);
+    // Over the minimum still fails.
+    expect(checkPack(300, [200, 100], [50, 250], 5, { personBase: 'own', minCases: 100 }).ok).toBe(false);
+  });
+  it('keeps the % when it is bigger than the minimum', () => {
+    const c = checkPack(20000, [10000, 10000], [9000, 11000], 5, { minCases: 100 });
+    expect(c.cap).toBe(1000);
+    expect(c.ok).toBe(true);
+  });
+});

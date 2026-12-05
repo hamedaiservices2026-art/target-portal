@@ -1,7 +1,8 @@
 import type { ComponentChildren } from 'preact';
 import { useLocation } from 'preact-iso';
 import { t, useLang, type TextKey } from '../i18n';
-import { logout, useSession } from '../session';
+import { loadSession, logout, useSession } from '../session';
+import { api } from '../api';
 import { tc } from '../cycle/i18n';
 import { Bell } from './Bell';
 import { LangToggle } from './LangToggle';
@@ -39,6 +40,12 @@ export function Layout({ children }: { children?: ComponentChildren }) {
     return <a key={p} class={`tab${on ? ' on' : ''}`} href={p} aria-current={path === p ? 'page' : undefined}>{label}</a>;
   };
 
+  async function stopActing() {
+    await api('POST', '/api/act-as/stop', {}).catch(() => undefined);
+    await loadSession().catch(() => undefined);
+    route('/admin/users');
+  }
+
   async function onLogout() {
     await logout();
     route('/login');
@@ -46,6 +53,12 @@ export function Layout({ children }: { children?: ComponentChildren }) {
 
   return (
     <>
+      {user?.actingBy && (
+        <div class="act-as-bar" role="status" data-testid="act-as-bar">
+          <span>{tc('actAsBar', { name: user.name, admin: user.actingBy.name, until: user.actingBy.until ? new Date(user.actingBy.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '' })}</span>
+          <button type="button" class="btn" data-testid="act-as-stop" onClick={() => void stopActing()}>{tc('actAsBack')}</button>
+        </div>
+      )}
       <header class="topbar">
         <a class="logo" href="/">{t('appName')}</a>
         <span class="user" data-testid="user-name">

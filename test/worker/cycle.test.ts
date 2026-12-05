@@ -340,11 +340,37 @@ describe('target cycle (handover flow)', () => {
     expect((await json(await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/send`, admin))).detail).toMatch(/NOPE is not in the pack list/);
   });
 
+  it('Admin "Act as": works as the user, marks changes with the admin, and goes back', async () => {
+    expect((await api('POST', `/admin/act-as/${headId}`, other)).status).toBe(403);
+    const adminId = (await one<{ id: number }>(env.DB, `SELECT id FROM users WHERE username = 'admin'`))!.id;
+    expect((await api('POST', `/admin/act-as/${adminId}`, admin)).status).toBe(400);
+    expect((await api('POST', `/admin/act-as/${headId}`, admin)).status).toBe(200);
+    const me = (await json(await api('GET', '/me', admin))).user;
+    expect(me.id).toBe(headId);
+    expect(me.actingBy.name).toBe('Name admin');
+    // While acting: the user's pages work, the admin pages do not.
+    expect((await api('GET', '/my/approvals', admin)).status).toBe(200);
+    expect((await api('GET', '/admin/rules', admin)).status).toBe(403);
+    // A change made while acting is marked with the admin's name.
+    await run(env.DB, `INSERT INTO audit(at, user_id, action, detail_json) VALUES (?, ?, 'probe', '{}')`, new Date(Date.now() + 5000).toISOString(), headId);
+    expect((await api('POST', '/my/notifications/read', admin, {})).status).toBe(200);
+    const probe = await one<{ detail_json: string }>(env.DB, `SELECT detail_json FROM audit WHERE action = 'probe'`);
+    expect(JSON.parse(probe!.detail_json).actedBy).toBe('Name admin');
+    expect((await api('POST', '/act-as/stop', admin, {})).status).toBe(200);
+    expect((await json(await api('GET', '/me', admin))).user.id).toBe(adminId);
+    const acts = await all<{ action: string; user_id: number }>(env.DB, `SELECT action, user_id FROM audit WHERE action LIKE 'user.act_as%' ORDER BY id`);
+    expect(acts).toEqual([{ action: 'user.act_as', user_id: adminId }, { action: 'user.act_as_end', user_id: adminId }]);
+  });
+
   it('rules settings are admin only and validated', async () => {
     expect((await api('GET', '/admin/rules', other)).status).toBe(403);
     const r = await api('PUT', '/admin/rules', admin, { caps: { head: 3, manager: 4, supervisor: 5 }, rule2: true, rule3: false, exceptions: [{ name: 'R1', pct: 10 }] });
     expect(r.status).toBe(200);
     expect((await json(await api('GET', '/admin/rules', admin))).caps.head).toBe(3);
+    // Small-quantity exception per level: saved, and checked.
+    expect((await api('PUT', '/admin/rules', admin, { caps: { head: 3, manager: 4, supervisor: 5 }, rule2: true, rule3: true, exceptions: [], minCases: { head: 0, manager: 50, supervisor: -1 } })).status).toBe(400);
+    expect((await api('PUT', '/admin/rules', admin, { caps: { head: 3, manager: 4, supervisor: 5 }, rule2: true, rule3: true, exceptions: [], minCases: { head: 0, manager: 50, supervisor: 100 } })).status).toBe(200);
+    expect((await json(await api('GET', '/admin/rules', admin))).minCases).toMatchObject({ head: 0, manager: 50, supervisor: 100 });
   });
 
   it('first login with a new account must change the password', async () => {

@@ -187,6 +187,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
 
   const ruleOpts = useMemo(() => (ws ? {
     rule2: ws.rules.rule2, rule3: ws.rules.rule3, personCapPct: ws.rules.personCapPct.map((x) => x ?? undefined), personBase: ws.rules.base,
+    minCases: ws.rules.minCases ?? 0,
   } : {}), [ws]);
 
   // Each person's start resized to their category totals (the ones typed on the category table, else the

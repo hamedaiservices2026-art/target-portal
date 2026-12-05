@@ -7,6 +7,7 @@ import { errText, Field, LoadError, PageHead, useResource } from '../../componen
 import { fmtDateTime, fmtPeriod } from '../../format';
 import { fmtNum, t, tf, useLang, type TextKey } from '../../i18n';
 import { TableWrap } from '../../components/TableWrap';
+import { tc } from '../../cycle/i18n';
 
 const PAGE = 50;
 
@@ -156,7 +157,8 @@ export function History() {
               {rows.map((r) => (
                 <tr key={r.id} data-testid="audit-row">
                   <td class="s">{fmtDateTime(r.at, lang)}</td>
-                  <td class="s">{r.userName ?? <span class="muted">{t('hiSystem')}</span>}</td>
+                  <td class="s">{r.userName ?? <span class="muted">{t('hiSystem')}</span>}
+                    {typeof (r.detail as { actedBy?: unknown } | null)?.actedBy === 'string' && <div class="small" data-testid="acted-by" style={{ color: '#c62828' }}>{tc('actedBy', { name: (r.detail as { actedBy: string }).actedBy })}</div>}</td>
                   <td class="s">
                     {ACTION_KEY[r.action] ? t(ACTION_KEY[r.action]!) : r.action}
                     {r.nodeId !== null && <small class="muted"> · {t('node')} #{r.nodeId}</small>}

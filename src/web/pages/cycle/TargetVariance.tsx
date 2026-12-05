@@ -22,7 +22,7 @@ type Cmp = 'admin' | 'parent';
 type Final = { final: Record<string, Grid>; base?: Record<string, Record<string, Grid>>; rules: RulesSettings };
 
 /** `ent`: the row's person or route; `parentId`/`child`: where its manager's hand-down is kept (the parent's baseline). */
-type Row = { key: string; ent: string; name: string; under: string; group: string; sent: number; final: number; cap: number | null; parentId?: number; child?: string };
+type Row = { key: string; ent: string; name: string; under: string; group: string; sent: number; final: number; cap: number | null; min?: number; parentId?: number; child?: string };
 
 /** Loads the route targets the users set and shows the variance against `calc` (dept -> route -> pack, as Admin sent it). */
 export function TargetVariance({ ws, period, org, calc, start = 'head' }: { ws: Workspace; period: string; org: OrgDto; calc: Record<string, Record<string, Grid>>; start?: Lvl }) {
@@ -57,6 +57,12 @@ export function TargetVariance({ ws, period, org, calc, start = 'head' }: { ws: 
   // The cap of the level that split a row: a manager is split by the Head, a supervisor by the manager above, a route by its node.
   const ex = new Map(rules.exceptions.map((e) => [e.name.trim().toLowerCase(), e.pct]));
   const capOfSplitter = (depth: number) => depth === 0 ? rules.caps.head : depth === 1 ? (ws === 'ka' ? rules.caps.kam ?? rules.caps.manager : rules.caps.manager) : rules.caps.supervisor;
+  // The small-quantity exception of the level that split it: up to this many cases may always move.
+  const minOf = (depth: number | null): number => {
+    const m = rules.minCases;
+    if (!m || !rules.enabled || depth === null) return 0;
+    return (depth === 0 ? m.head : depth === 1 ? (ws === 'ka' ? m.kam ?? m.manager : m.manager) : m.supervisor) ?? 0;
+  };
   const capFor0 = (name: string, splitterDepth: number | null): number | null => {
     if (!rules.enabled || splitterDepth === null) return null;
     return ex.get(name.trim().toLowerCase()) ?? capOfSplitter(splitterDepth);
@@ -90,19 +96,19 @@ export function TargetVariance({ ws, period, org, calc, start = 'head' }: { ws: 
       if (lvl === 'dept') add(`d${leaf.deptId}`, { name: deptName.get(leaf.deptId) ?? String(leaf.deptId), under: '', cap: null }, g, s, f);
       else if (lvl === 'route') {
         const name = leaf.label && leaf.label !== leaf.routeCode ? `${leaf.routeCode} · ${leaf.label}` : leaf.routeCode;
-        add(`r${leaf.id}`, { name, under: path.map((x) => x.name).join(' › '), cap: capFor0(leaf.routeCode, path.length ? depthOf(leaf.nodeId) : null), parentId: leaf.nodeId, child: `l:${leaf.id}` }, g, s, f);
+        add(`r${leaf.id}`, { name, under: path.map((x) => x.name).join(' › '), cap: capFor0(leaf.routeCode, path.length ? depthOf(leaf.nodeId) : null), min: minOf(path.length ? depthOf(leaf.nodeId) : null), parentId: leaf.nodeId, child: `l:${leaf.id}` }, g, s, f);
       } else {
         // Routes with no one at this level (e.g. a team with no supervisors) count in one row under the person they sit under,
         // so every level adds up to the same total.
         const want = lvl === 'head' ? 0 : lvl === 'manager' ? 1 : 2;
         if (path.length && path.length <= want) {
           const last = path[path.length - 1]!;
-          add(`x${last.id}`, { name: tc('tvDirect', { name: last.name }), under: path.map((x) => x.name).join(' › '), cap: capFor0(last.name, path.length - 1) }, g, s, f);
+          add(`x${last.id}`, { name: tc('tvDirect', { name: last.name }), under: path.map((x) => x.name).join(' › '), cap: capFor0(last.name, path.length - 1), min: minOf(path.length - 1) }, g, s, f);
         }
         path.forEach((n, i) => {
           const at: Lvl = i === 0 ? 'head' : i === 1 ? 'manager' : 'supervisor';
           if (at !== lvl) return;
-          add(`n${n.id}`, { name: n.name, under: path.slice(0, i).map((x) => x.name).join(' › '), cap: capFor0(n.name, i === 0 ? null : i - 1), ...(i > 0 ? { parentId: path[i - 1]!.id, child: `n:${n.id}` } : {}) }, g, s, f);
+          add(`n${n.id}`, { name: n.name, under: path.slice(0, i).map((x) => x.name).join(' › '), cap: capFor0(n.name, i === 0 ? null : i - 1), min: minOf(i === 0 ? null : i - 1), ...(i > 0 ? { parentId: path[i - 1]!.id, child: `n:${n.id}` } : {}) }, g, s, f);
         });
       }
     }
@@ -127,7 +133,7 @@ export function TargetVariance({ ws, period, org, calc, start = 'head' }: { ws: 
       }
     }
   }
-  const allowed = (r: Row) => (r.cap === null ? null : capFor(Math.round(Math.abs(r.sent)), r.cap));
+  const allowed = (r: Row) => (r.cap === null ? null : Math.max(r.min ?? 0, capFor(Math.round(Math.abs(r.sent)), r.cap)));
   const over = (r: Row) => { const a = allowed(r); return a === null ? 0 : Math.max(0, Math.abs(Math.round(r.final - r.sent)) - a); };
   const groupOrder = (g: string) => (g === tc('commNone') || g === tc('other') ? 1 : 0);
   let list = [...acc.values()].sort((a, b) => a.under.localeCompare(b.under) || a.name.localeCompare(b.name) || groupOrder(a.group) - groupOrder(b.group) || a.group.localeCompare(b.group));

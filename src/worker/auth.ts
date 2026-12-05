@@ -18,7 +18,12 @@ export type SessionUser = {
   actFor?: number[];
   /** Manages a Head or Manager node: may assign their target distribution (Assign Target). */
   lead?: boolean;
+  /** Admin "Act as": the administrator working as this user (every change is marked with their name). */
+  actingBy?: { id: number; name: string; until: string };
 };
+
+/** How long an administrator may act as another user before it ends by itself. */
+export const ACT_AS_MS = 60 * 60 * 1000;
 
 /** Shared by every route module: `new Hono<AppEnv>()`. */
 export type AppEnv = { Bindings: Env; Variables: { user: SessionUser } };
@@ -135,16 +140,22 @@ export const requireUser = createMiddleware<AppEnv>(async (c, next) => {
   const sid = getCookie(c, SESSION_COOKIE);
   if (!sid) return c.json({ error: 'unauthenticated' }, 401);
   const token = await sha256Hex(sid);
-  const row = await one<{ id: number; role: Role; lang: Lang; name: string; active: number; expires_at: string; cd: string | null; must_change_pw: number; act_for: string | null; lead: number }>(
+  const now = new Date().toISOString();
+  const row = await one<{ id: number; role: Role; lang: Lang; name: string; active: number; expires_at: string; cd: string | null; must_change_pw: number; act_for: string | null; lead: number;
+    real_id: number; real_name: string; real_ok: number; as_until: string | null; acting: number }>(
     c.env.DB,
     `SELECT u.id, u.role, u.lang, u.name, u.active, s.expires_at, u.must_change_pw,
+            s.user_id AS real_id, s.as_until, a.name AS real_name, (a.role = 'admin' AND a.active = 1) AS real_ok,
+            (u.id <> s.user_id) AS acting,
             (SELECT group_concat(r.workspace) FROM user_roles r WHERE r.user_id = u.id AND r.role = 'cd') AS cd,
             (SELECT group_concat(g.from_user_id) FROM delegations g JOIN users f ON f.id = g.from_user_id AND f.active = 1 WHERE g.to_user_id = u.id) AS act_for,
             EXISTS (SELECT 1 FROM nodes n WHERE n.manager_user_id = u.id
                       AND (n.parent_id IS NULL OR (SELECT p.parent_id FROM nodes p WHERE p.id = n.parent_id) IS NULL)) AS lead
-       FROM sessions s JOIN users u ON u.id = s.user_id
+       FROM sessions s
+       JOIN users a ON a.id = s.user_id
+       JOIN users u ON u.id = CASE WHEN s.as_user_id IS NOT NULL AND s.as_until > ? AND a.role = 'admin' THEN s.as_user_id ELSE s.user_id END
       WHERE s.token = ?`,
-    token,
+    now, token,
   );
   if (!row) {
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
@@ -158,12 +169,25 @@ export const requireUser = createMiddleware<AppEnv>(async (c, next) => {
   if (!row.active) return c.json({ error: 'unauthenticated' }, 401);
   const cd = (row.cd ?? '').split(',').filter((w): w is Workspace => w === 'ops' || w === 'ka');
   const actFor = (row.act_for ?? '').split(',').filter(Boolean).map(Number);
-  c.set('user', { id: row.id, role: row.role, lang: row.lang, name: row.name, cd, mustChangePw: row.must_change_pw === 1, actFor, lead: row.lead === 1 });
+  const acting = row.acting === 1 && row.real_ok === 1;
+  if (row.acting === 1 && !acting) return c.json({ error: 'unauthenticated' }, 401);
+  c.set('user', {
+    id: row.id, role: row.role, lang: row.lang, name: row.name, cd, mustChangePw: !acting && row.must_change_pw === 1, actFor, lead: row.lead === 1,
+    ...(acting ? { actingBy: { id: row.real_id, name: row.real_name, until: row.as_until ?? '' } } : {}),
+  });
   // First login: only reading the session, changing the password and signing out are allowed.
-  if (row.must_change_pw === 1 && !/^\/api\/(me|auth\/logout)(\/|$)/.test(new URL(c.req.url).pathname)) {
+  if (!acting && row.must_change_pw === 1 && !/^\/api\/(me|auth\/logout)(\/|$)/.test(new URL(c.req.url).pathname)) {
     return c.json({ error: 'password_change_required' }, 403);
   }
+  if (!acting) return next();
+  // Acting as: every change made in this request is marked with the administrator's name in the History.
+  const started = new Date(Date.now() - 1).toISOString();
   await next();
+  if (c.req.method !== 'GET' && c.res.status < 400) {
+    await run(c.env.DB,
+      `UPDATE audit SET detail_json = json_set(CASE WHEN json_valid(detail_json) AND json_type(detail_json) = 'object' THEN detail_json ELSE '{}' END, '$.actedBy', ?)
+        WHERE user_id = ? AND at >= ?`, row.real_name, row.id, started).catch(() => undefined);
+  }
 });
 
 /** Use after requireUser. */

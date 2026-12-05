@@ -206,3 +206,15 @@ test('hierarchy: one tab for Operation and one for Key Account', async ({ page }
   await expect(page.getByTestId('ka-cleanup')).toHaveCount(0);
   await expect(page.getByTestId('hz-heads')).toContainText('KAM');
 });
+
+test('admin acts as a user, sees the red bar, and goes back', async ({ page }) => {
+  await signInAdmin(page);
+  await page.goto('/admin/users');
+  const row = page.getByTestId('user-row').filter({ hasText: 'head1' });
+  await row.getByTestId('act-as').click();
+  await expect(page.getByTestId('act-as-bar')).toContainText('You are working as Head TT');
+  await expect(page.getByTestId('user-name')).toContainText('Head TT');
+  await page.getByTestId('act-as-stop').click();
+  await expect(page.getByTestId('act-as-bar')).toHaveCount(0);
+  await expect(page.getByTestId('user-name')).toContainText('Administrator');
+});

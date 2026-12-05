@@ -531,3 +531,7 @@ table thead tr:has(+ tr:not(.h2)) th:not([rowspan="2"]) :is(.sub, .muted, .small
 .ac-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; margin: 8px 0; }
 .ac-grid label { display: flex; flex-direction: column; gap: 2px; }
 .ac-grid input { width: 100%; }
+/* Admin "Act as": always visible while the administrator works as another user. */
+.act-as-bar { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px; justify-content: center; flex-wrap: wrap;
+  background: #c62828; color: #fff; padding: 6px 16px; font-weight: 600; }
+.act-as-bar .btn { background: #fff; color: #c62828; border-color: #fff; }

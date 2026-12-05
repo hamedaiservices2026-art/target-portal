@@ -68,6 +68,12 @@ function RulesForm() {
     <label class="field"><span>{label}</span>
       <input type="number" min={0} max={100} step="0.5" value={r.caps[k] ?? r.caps.manager} onInput={(e) => setR({ ...r, caps: { ...r.caps, [k]: Number(e.currentTarget.value) } })} /></label>
   );
+  const mins = r.minCases ?? { head: 0, manager: 0, supervisor: 0, kam: 0 };
+  const min = (k: 'head' | 'manager' | 'supervisor' | 'kam', label: string) => (
+    <label class="field"><span>{label}</span>
+      <input type="number" min={0} step="1" data-testid={`min-${k}`} placeholder="0" value={mins[k] || ''}
+        onInput={(e) => { const v = Math.max(0, Math.round(Number(e.currentTarget.value) || 0)); setR({ ...r, minCases: { ...mins, [k]: v } }); }} /></label>
+  );
   return (
     <Section title={tc('rulesTitle')}>
       <p class="muted small">{tc('rulesHelp')}</p>
@@ -78,6 +84,16 @@ function RulesForm() {
         {cap('manager', tc('capManager'))}
         {cap('supervisor', tc('capSupervisor'))}
         {cap('kam', tc('capKam'))}
+      </div>
+      <div data-testid="min-cases" style={r.enabled === false ? { opacity: 0.5 } : undefined}>
+        <b class="small">{tc('minTitle')}</b>
+        <p class="muted small">{tc('minHelp')}</p>
+        <div class="cy-grid">
+          {min('head', tc('minHead'))}
+          {min('manager', tc('minManager'))}
+          {min('supervisor', tc('minSupervisor'))}
+          {min('kam', tc('minKam'))}
+        </div>
       </div>
       <label><input type="checkbox" checked disabled /> {tc('rule1On')}</label><br />
       <label><input type="checkbox" disabled={r.enabled === false} checked={r.rule2} onChange={(e) => setR({ ...r, rule2: e.currentTarget.checked })} /> {tc('rule2On')}</label>

@@ -11,7 +11,8 @@ import { writeXlsx } from '../../excel';
 import { fmtDateTime } from '../../format';
 import { t, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
-import { useSession } from '../../session';
+import { loadSession, useSession } from '../../session';
+import { useLocation } from 'preact-iso';
 import { TableWrap } from '../../components/TableWrap';
 
 type Data = { accounts: AccountDto[]; missing: number };
@@ -242,6 +243,7 @@ function AllPasswords({ onDone }: { onDone: (msg: string, ok: boolean) => void }
 export function Users() {
   const [lang] = useLang();
   const { user: me } = useSession();
+  const { route } = useLocation();
   const res = useResource<Data>('/api/admin/accounts');
   const [q, setQ] = useState('');
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
@@ -278,6 +280,16 @@ export function Users() {
     return tc('urResetDone', { u: a.username, pw: r.password });
   });
   const remove = (a: AccountDto) => act(async () => { await api('DELETE', `/api/admin/users/${a.id}`); setArmDel(null); return tc('urDeleted', { u: a.username }); });
+  const actAs = async (a: AccountDto) => {
+    setFlash(null);
+    try {
+      await api('POST', `/api/admin/act-as/${a.id}`, {});
+      await loadSession();
+      route('/');
+    } catch (x) {
+      setFlash({ ok: false, text: errText(x) });
+    }
+  };
   const unlock = (a: AccountDto) => act(async () => { await api('POST', `/api/admin/users/${a.id}/unlock`, {}); return tc('urUnlocked', { u: a.username }); });
   const toggle = (a: AccountDto) => act(async () => {
     await api('PATCH', `/api/admin/users/${a.id}`, { active: !a.active });
@@ -382,6 +394,9 @@ export function Users() {
                         <td>{a.firstPw ? <code data-testid="first-pw">{a.firstPw}</code> : <span class="muted">{tc('urChangedByUser')}</span>}</td>
                         <td class="muted">{a.lastLogin ? fmtDateTime(a.lastLogin, lang) : '—'}</td>
                         <td style={{ whiteSpace: 'nowrap' }}>
+                          {!self && a.active && !a.roles.some((r) => r.kind === 'admin') && (
+                            <button type="button" class="btn link" data-testid="act-as" title={tc('actAsHelp')} onClick={() => void actAs(a)}>{tc('actAs')}</button>
+                          )}
                           {a.status === 'locked' && <button type="button" class="btn link" onClick={() => void unlock(a)}>{tc('urUnlock')}</button>}
                           {!self && (arm === a.id
                             ? <button type="button" class="btn link" onClick={() => void reset(a)}>{tc('urConfirmReset')}</button>
