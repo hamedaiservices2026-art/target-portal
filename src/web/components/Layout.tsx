@@ -54,7 +54,7 @@ export function Layout({ children }: { children?: ComponentChildren }) {
   }
 
   return (
-    <>
+    <div class="app-bg">
       {user?.actingBy && (
         <div class="act-as-bar" role="status" data-testid="act-as-bar">
           <span>{tc('actAsBar', { name: user.name, admin: user.actingBy.name, until: user.actingBy.until ? new Date(user.actingBy.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '' })}</span>
@@ -87,6 +87,6 @@ export function Layout({ children }: { children?: ComponentChildren }) {
         </nav>
       )}
       <main class="page">{children}</main>
-    </>
+    </div>
   );
 }
