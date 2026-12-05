@@ -44,7 +44,7 @@ export function Layout({ children }: { children?: ComponentChildren }) {
   }
 
   return (
-    <>
+    <div class="app-bg">
       <header class="topbar">
         <a class="logo" href="/">{t('appName')}</a>
         <span class="user" data-testid="user-name">
@@ -70,6 +70,6 @@ export function Layout({ children }: { children?: ComponentChildren }) {
         </nav>
       )}
       <main class="page">{children}</main>
-    </>
+    </div>
   );
 }
