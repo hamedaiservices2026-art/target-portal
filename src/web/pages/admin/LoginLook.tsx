@@ -1,53 +1,130 @@
-// Admin › Settings › Sign-in page: pick the background every user sees on the sign-in page.
+// Admin › Settings › Sign-in page: pick the background every user sees on the sign-in
+// page: one of the 5 built-in designs or an image the admin uploaded (which can be deleted).
 import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError } from '../../api';
 import { LoadError, PageHead, useResource } from '../../components/AdminBits';
-import { asBackground, BACKGROUND_IDS, BACKGROUND_NAME, BACKGROUND_TAGLINE, LoginBackdrop, type BackgroundId } from '../../components/LoginBackdrop';
-import { t, useLang } from '../../i18n';
+import { asLook, BACKGROUND_IDS, BACKGROUND_NAME, BACKGROUND_TAGLINE, LookArt, type LookBg } from '../../components/LoginBackdrop';
+import { fmtDateTime } from '../../format';
+import { t, tf, useLang } from '../../i18n';
+
+type Img = { id: string; name: string; uploadedAt: string };
+const MAX_W = 1920;
+const MAX_CHARS = 1_350_000;
+
+/** Shrinks a photo to at most 1920 px wide, as JPEG, so it loads fast for everyone. */
+function shrink(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, MAX_W / img.naturalWidth);
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * scale);
+      c.height = Math.round(img.naturalHeight * scale);
+      const g = c.getContext('2d');
+      if (!g) { reject(new Error('canvas')); return; }
+      g.fillStyle = '#004B93';
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      for (const q of [0.85, 0.75, 0.6, 0.45]) {
+        const data = c.toDataURL('image/jpeg', q);
+        if (data.length <= MAX_CHARS) { resolve(data); return; }
+      }
+      reject(new Error('too_large'));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('type')); };
+    img.src = url;
+  });
+}
 
 export function LoginLook() {
-  useLang();
-  const res = useResource<{ background: number }>('/api/login-look');
-  const [pick, setPick] = useState<BackgroundId | null>(null);
+  const [lang] = useLang();
+  const [armDel, setArmDel] = useState<string | null>(null);
+  const res = useResource<{ background: number | string }>('/api/login-look');
+  const imgs = useResource<{ images: Img[] }>('/api/admin/login-images');
+  const [pick, setPick] = useState<LookBg | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => { if (res.data) setPick(asBackground(res.data.background)); }, [res.data]);
-  const current = res.data ? asBackground(res.data.background) : null;
+  useEffect(() => { if (res.data) setPick(asLook(res.data.background)); }, [res.data]);
+  const current = res.data ? asLook(res.data.background) : null;
+  const images = imgs.data?.images ?? [];
 
-  async function save() {
-    if (!pick) return;
+  async function run(fn: () => Promise<void>, ok: string) {
     setBusy(true); setMsg(null);
     try {
-      res.setData(await api<{ background: number }>('PUT', '/api/admin/login-look', { background: pick }));
-      setMsg({ ok: true, text: t('loginLookSaved') });
+      await fn();
+      setMsg({ ok: true, text: ok });
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof ApiError ? t('errGeneric') : t('errNetwork') });
+      const text = e instanceof Error && e.message === 'type' ? t('loginImgType')
+        : e instanceof Error && e.message === 'too_large' ? t('loginImgTooLarge')
+        : e instanceof ApiError ? (e.status === 400 && e.body.detail ? e.body.detail : t('errGeneric'))
+        : t('errNetwork');
+      setMsg({ ok: false, text });
     } finally {
       setBusy(false);
     }
   }
 
+  const save = () => run(async () => {
+    if (pick === null) return;
+    res.setData(await api<{ background: number | string }>('PUT', '/api/admin/login-look', { background: pick }));
+  }, t('loginLookSaved'));
+
+  const upload = (file: File | undefined) => {
+    if (!file) return;
+    void run(async () => {
+      if (!/^image\//.test(file.type)) throw new Error('type');
+      const data = await shrink(file);
+      const r = await api<{ image: Img }>('POST', '/api/admin/login-images', { name: file.name.replace(/\.[^.]+$/, ''), data });
+      imgs.setData({ images: [...images, r.image] });
+      setPick(r.image.id);
+    }, t('loginImgAdded'));
+  };
+
+  const remove = (im: Img) => {
+    setArmDel(null);
+    void run(async () => {
+      const look = await api<{ background: number | string }>('DELETE', `/api/admin/login-images/${encodeURIComponent(im.id)}`, {});
+      imgs.setData({ images: images.filter((x) => x.id !== im.id) });
+      res.setData(look);
+      if (pick === im.id) setPick(asLook(look.background));
+    }, t('loginImgDeleted'));
+  };
+
+  const option = (id: LookBg, title: string, sub: string, extra?: preact.ComponentChildren) => (
+    <div class={`ll-option${pick === id ? ' on' : ''}`} key={String(id)}>
+      <button type="button" role="radio" aria-checked={pick === id} class="ll-pick" data-testid={`ll-option-${id}`} onClick={() => { setPick(id); setMsg(null); }}>
+        <span class="ll-thumb"><LookArt bg={id} class="ll-art" /></span>
+        <span class="ll-name">{title}{current === id && <span class="role">{t('loginLookCurrent')}</span>}</span>
+        <span class="muted small">{sub}</span>
+      </button>
+      {extra}
+    </div>
+  );
+
   return (
     <section data-testid="login-look">
       <PageHead title={t('navLoginLook')} intro={t('loginLookIntro')} />
-      {res.error && <LoadError message={res.error} onRetry={res.reload} />}
-      {pick && (
+      {(res.error || imgs.error) && <LoadError message={(res.error ?? imgs.error)!} onRetry={() => { res.reload(); imgs.reload(); }} />}
+      {pick !== null && (
         <>
-          <div class="ll-grid" role="radiogroup" aria-label={t('navLoginLook')}>
-            {BACKGROUND_IDS.map((id) => (
-              <button
-                key={id} type="button" role="radio" aria-checked={pick === id}
-                class={`ll-option${pick === id ? ' on' : ''}`} data-testid={`ll-option-${id}`} onClick={() => { setPick(id); setMsg(null); }}
-              >
-                <span class="ll-thumb"><LoginBackdrop id={id} class="ll-art" /></span>
-                <span class="ll-name">{id}. {t(BACKGROUND_NAME[id])}{current === id && <span class="role">{t('loginLookCurrent')}</span>}</span>
-                <span class="muted small">{t(BACKGROUND_TAGLINE[id])}</span>
-              </button>
-            ))}
-          </div>
           <div class="ll-actions">
             <button type="button" class="btn primary" data-testid="ll-save" disabled={busy || pick === current} onClick={() => void save()}>{t('loginLookSave')}</button>
+            <label class={`btn${busy || images.length >= 10 ? ' disabled' : ''}`} data-testid="ll-upload-label">
+              {t('loginImgUpload')}
+              <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy || images.length >= 10} data-testid="ll-upload"
+                onChange={(e) => { upload(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} />
+            </label>
+            <span class="muted small">{t('loginImgHelp')}</span>
             {msg && <span class={msg.ok ? 'ok-text' : 'alert'} role="status">{msg.text}</span>}
+          </div>
+          <div class="ll-grid" role="radiogroup" aria-label={t('navLoginLook')}>
+            {BACKGROUND_IDS.map((id) => option(id, `${id}. ${t(BACKGROUND_NAME[id])}`, t(BACKGROUND_TAGLINE[id])))}
+            {images.map((im) => option(im.id, im.name, tf('loginImgUploaded', { when: fmtDateTime(im.uploadedAt, lang) }),
+              armDel === im.id
+                ? <button type="button" class="btn link danger ll-del" data-testid={`ll-confirm-delete-${im.id}`} disabled={busy} onClick={() => remove(im)}>{t('loginImgConfirmDelete')}</button>
+                : <button type="button" class="btn link danger ll-del" data-testid={`ll-delete-${im.id}`} disabled={busy} onClick={() => setArmDel(im.id)}>{t('loginImgDelete')}</button>))}
           </div>
         </>
       )}

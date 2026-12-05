@@ -23,7 +23,7 @@ const look = async () => (await SELF.fetch('http://x/api/login-look')).json();
 
 beforeEach(async () => {
   for (const t of ['audit', 'sessions', 'login_failures', 'users']) await run(env.DB, `DELETE FROM ${t}`);
-  await run(env.DB, `DELETE FROM settings WHERE key = 'login_look_json'`);
+  await run(env.DB, `DELETE FROM settings WHERE key = 'login_look_json' OR key LIKE 'login_image:%'`);
   await addUser('adm', 'admin');
   await addUser('mgr', 'manager');
 });
@@ -52,5 +52,36 @@ describe('sign-in page background', () => {
     expect((await put(await sid('mgr'), { background: 2 })).status).toBe(403);
     expect((await SELF.fetch('http://x/api/admin/login-look', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{"background":2}' })).status).toBe(401);
     expect(await look()).toEqual({ background: 1 });
+  });
+
+  it('the admin uploads an image, uses it, and deleting it goes back to design 1', async () => {
+    const s = await sid('adm');
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const post = (body: unknown, who = s) => SELF.fetch('http://x/api/admin/login-images', {
+      method: 'POST', headers: { 'content-type': 'application/json', cookie: `sid=${who}` }, body: JSON.stringify(body),
+    });
+    expect((await post({ name: 'x', data: 'data:text/html;base64,PGgxPg==' })).status).toBe(400);
+    expect((await post({ name: 'x', data: `data:image/png;base64,${png}` }, await sid('mgr'))).status).toBe(403);
+    const added = await post({ name: 'Team photo', data: `data:image/png;base64,${png}` });
+    expect(added.status).toBe(201);
+    const { image } = (await added.json()) as { image: { id: string; name: string } };
+    expect(image.name).toBe('Team photo');
+
+    const list = await (await SELF.fetch('http://x/api/admin/login-images', { headers: { cookie: `sid=${s}` } })).json();
+    expect(list).toEqual({ images: [expect.objectContaining({ id: image.id, name: 'Team photo' })] });
+
+    const file = await SELF.fetch(`http://x/api/login-image/${image.id}`); // public
+    expect(file.status).toBe(200);
+    expect(file.headers.get('content-type')).toBe('image/png');
+    expect(new Uint8Array(await file.arrayBuffer()).slice(1, 4)).toEqual(new Uint8Array([80, 78, 71])); // "PNG"
+
+    expect((await put(s, { background: image.id })).status).toBe(200);
+    expect(await look()).toEqual({ background: image.id });
+
+    const del = await SELF.fetch(`http://x/api/admin/login-images/${image.id}`, { method: 'DELETE', headers: { 'content-type': 'application/json', cookie: `sid=${s}` }, body: '{}' });
+    expect(del.status).toBe(200);
+    expect(await look()).toEqual({ background: 1 });
+    expect((await SELF.fetch(`http://x/api/login-image/${image.id}`)).status).toBe(404);
+    expect((await put(s, { background: image.id })).status).toBe(400);
   });
 });
