@@ -105,7 +105,10 @@ a { color: var(--brand); }
 
 /* Admin › Settings › Sign-in page */
 .ll-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; margin-block: 12px; }
-.ll-option { display: flex; flex-direction: column; gap: 6px; text-align: start; font: inherit; color: var(--ink); background: var(--panel); border: 2px solid var(--line); border-radius: 12px; padding: 8px; cursor: pointer; }
+.ll-option { display: flex; flex-direction: column; gap: 4px; background: var(--panel); border: 2px solid var(--line); border-radius: 12px; padding: 8px; }
+.ll-pick { display: flex; flex-direction: column; gap: 6px; text-align: start; font: inherit; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; }
+.ll-del { align-self: flex-start; }
+.btn.disabled { opacity: .5; pointer-events: none; }
 .ll-option.on { border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 25%, transparent); }
 .ll-thumb { display: block; aspect-ratio: 16 / 10; border-radius: 8px; overflow: hidden; }
 .ll-art { display: block; inline-size: 100%; block-size: 100%; }
