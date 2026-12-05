@@ -217,4 +217,10 @@ test('admin acts as a user, sees the red bar, and goes back', async ({ page }) =
   await page.getByTestId('act-as-stop').click();
   await expect(page.getByTestId('act-as-bar')).toHaveCount(0);
   await expect(page.getByTestId('user-name')).toContainText('Administrator');
+  // The same from the top-bar drop list, on any screen.
+  await page.getByTestId('act-as-pick').selectOption({ label: 'Head TT (head1)' });
+  await expect(page.getByTestId('act-as-bar')).toContainText('You are working as Head TT');
+  await expect(page.getByTestId('act-as-pick')).toHaveCount(0);
+  await page.getByTestId('act-as-stop').click();
+  await expect(page.getByTestId('user-name')).toContainText('Administrator');
 });

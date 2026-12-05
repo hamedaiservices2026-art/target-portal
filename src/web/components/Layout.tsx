@@ -6,6 +6,7 @@ import { api } from '../api';
 import { tc } from '../cycle/i18n';
 import { Bell } from './Bell';
 import { LangToggle } from './LangToggle';
+import { ActAsPicker } from './ActAsPicker';
 
 /** The admin pages grouped under the one "Settings" tab, shown as sub-tabs. */
 export const ADMIN_NAV: { path: string; label: TextKey }[] = [
@@ -65,6 +66,7 @@ export function Layout({ children }: { children?: ComponentChildren }) {
           {user?.name}
           <span class="role">{isAdmin ? t('roleAdmin') : t('roleManager')}</span>
         </span>
+        {!blocked && isAdmin && !user?.actingBy && <ActAsPicker />}
         {!blocked && <Bell />}
         <LangToggle />
         <button type="button" class="btn" data-testid="logout" onClick={onLogout}>{t('logout')}</button>

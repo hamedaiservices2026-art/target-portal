@@ -1145,6 +1145,8 @@ export const CY = {
   actAsBar: ["You are working as {name} (Admin: {admin}) until {until}. Every change is recorded with your name.", "أنت تعمل باسم {name} (المسؤول: {admin}) حتى {until}. كل تغيير يُسجل باسمك."],
   actAsBack: ["Back to Admin", "العودة إلى المسؤول"],
   actedBy: ["by Admin {name} (Act as)", "بواسطة المسؤول {name} (العمل باسم)"],
+  actAsPick: ["Choose a user…", "اختر مستخدمًا…"],
+  actAsFail: ["Could not open this user.", "تعذر فتح هذا المستخدم."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],
