@@ -69,6 +69,10 @@ a { color: var(--brand); }
 
 /* Content */
 .page { padding: 16px; max-inline-size: 1760px; margin-inline: auto; }
+/* Signed in: the company blue around the content; the content sits on its usual light sheet. */
+.app-bg { min-block-size: 100vh; background: #00316E; padding-block-end: 24px; }
+.app-bg .page { background: var(--bg); border-radius: 14px; margin-block-start: 16px; inline-size: calc(100% - 32px); box-shadow: 0 10px 30px rgba(0, 10, 40, .35); }
+@media (max-width: 600px) { .app-bg .page { inline-size: calc(100% - 16px); margin-block-start: 8px; border-radius: 10px; } }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
 
 /* Login */
