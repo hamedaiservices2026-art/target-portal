@@ -14,6 +14,7 @@ export const ADMIN_NAV: { path: string; label: TextKey }[] = [
   { path: '/admin/hierarchy-check', label: 'navHierarchyCheck' },
   { path: '/admin/history', label: 'navHistory' },
   { path: '/admin/departments', label: 'navDepartments' },
+  { path: '/admin/login-look', label: 'navLoginLook' },
 ];
 // The month board (opened from the target cycle) stays under Settings without its own tab.
 const inSettings = (path: string) => path.startsWith('/admin/months') || path === '/admin/settings' || ADMIN_NAV.some((n) => path === n.path || path.startsWith(`${n.path}/`));
