@@ -17,6 +17,7 @@ export const ADMIN_NAV: { path: string; label: TextKey }[] = [
   { path: '/admin/months', label: 'navMonths' },
   { path: '/admin/history', label: 'navHistory' },
   { path: '/admin/departments', label: 'navDepartments' },
+  { path: '/admin/login-look', label: 'navLoginLook' },
 ];
 // The month board (opened from the target cycle) is under Settings › Months.
 const inSettings = (path: string) => path === '/admin/settings' || ADMIN_NAV.some((n) => path === n.path || path.startsWith(`${n.path}/`));

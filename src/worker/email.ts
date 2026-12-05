@@ -27,7 +27,7 @@ async function deliver(env: Env, msg: MailMsg): Promise<Delivery> {
       method: 'POST',
       headers: { 'api-key': env.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({
-        sender: { email: env.MAIL_FROM, name: 'Target Portal' },
+        sender: { email: env.MAIL_FROM, name: 'Target Management' },
         to: [{ email: msg.to }],
         replyTo: { email: env.MAIL_FROM },
         subject: msg.subject,

@@ -3,6 +3,7 @@ import { getSalesAttr, setSalesAttr, unmappedOpsCodes } from '../services/salesA
 import { syncPackSort, syncPackSortOnce } from '../services/packOrder';
 import { mergePacksOnce } from '../services/packMerge';
 import { Hono } from 'hono';
+import { setLoginLook } from '../services/loginLook';
 import { requireAdmin, requireUser, type AppEnv } from '../auth';
 import { h, p } from './handler';
 import { backupIndex, backupPage, listAudit } from '../services/export';
@@ -32,6 +33,7 @@ admin.post('/api/admin/users/:id/password', h(async (c, db, me, body) => {
   const r = await setUserPassword(db, me, parseId(p(c, 'id')), await body());
   return c.json({ ok: true, ...r });
 }));
+admin.put('/api/admin/login-look', h(async (c, db, me, body) => c.json(await setLoginLook(db, me, await body()))));
 admin.get('/api/admin/accounts', h(async (c, db, me) => { await usernamesFromIdsOnce(db, me); return c.json(await listAccounts(db)); }));
 admin.post('/api/admin/users/:id/unlock', h(async (c, db, me) => c.json(await unlockUser(db, me, parseId(p(c, 'id'))))));
 admin.post('/api/admin/accounts/sync', h(async (c, db, me) => c.json(await syncNextAccount(db, me))));

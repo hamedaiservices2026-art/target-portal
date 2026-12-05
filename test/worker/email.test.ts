@@ -41,7 +41,7 @@ describe('sendMail', () => {
     expect(url).toBe('https://api.brevo.com/v3/smtp/email');
     expect((init.headers as Record<string, string>)['api-key']).toBe('k');
     expect(JSON.parse(init.body as string)).toMatchObject({
-      sender: { email: 'from@gmail.com', name: 'Target Portal' }, to: [{ email: 'a@example.com' }], replyTo: { email: 'from@gmail.com' },
+      sender: { email: 'from@gmail.com', name: 'Target Management' }, to: [{ email: 'a@example.com' }], replyTo: { email: 'from@gmail.com' },
       subject: 'S', htmlContent: '<p>t</p>', textContent: 't',
     });
     expect((await logRows())[0]!.result).toBe('sent');

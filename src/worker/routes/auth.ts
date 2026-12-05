@@ -19,6 +19,7 @@ import {
 } from '../auth';
 import { batch, one, run } from '../db';
 import { auditStatement } from '../services/audit';
+import { getLoginLook } from '../services/loginLook';
 
 const MAX_USERNAME = 100;
 const MAX_PASSWORD = 1024;
@@ -140,6 +141,9 @@ auth.post('/api/auth/logout', async (c) => {
   deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true, httpOnly: true, sameSite: 'Lax' });
   return c.json({ ok: true });
 });
+
+// Public: the sign-in page shows the background the admin picked, before anyone is signed in.
+auth.get('/api/login-look', async (c) => c.json(await getLoginLook(c.env.DB)));
 
 auth.get('/api/me', requireUser, (c) => c.json({ user: c.var.user }));
 
