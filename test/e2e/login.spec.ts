@@ -112,7 +112,7 @@ test('the admin sees the admin navigation', async ({ page }) => {
   await signIn(page, { username: 'admin', password: 'admin-pass-123' });
   await page.getByTestId('nav-settings').click();
   await expect(page).toHaveURL(/\/admin\/packs$/);
-  for (const name of ['Packs', 'Users', 'Hierarchy', 'Hierarchy check', 'History', 'Departments']) {
+  for (const name of ['Packs', 'Users', 'Hierarchy', 'Hierarchy check', 'History', 'Departments', 'Sign-in page']) {
     await expect(page.getByTestId('settings-nav').getByRole('link', { name, exact: true })).toBeVisible();
   }
   await page.getByRole('link', { name: 'Hierarchy', exact: true }).click();
