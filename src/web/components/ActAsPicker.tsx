@@ -31,13 +31,19 @@ export function ActAsPicker() {
   }
 
   if (!list?.length) return null;
+  const label = (a: Acc) => `${a.name} (${a.username})`;
   return (
     <label class="act-as-pick" title={err || tc('actAsHelp')}>
       <span>{tc('actAs')}</span>
-      <select data-testid="act-as-pick" value="" onChange={(e) => void pick((e.target as HTMLSelectElement).value)}>
-        <option value="">{tc('actAsPick')}</option>
-        {list.map((a) => <option key={a.id} value={String(a.id)}>{a.name} ({a.username})</option>)}
-      </select>
+      <input type="search" list="act-as-users" data-testid="act-as-pick" placeholder={tc('actAsPick')} autoComplete="off"
+        onInput={(e) => {
+          const v = e.currentTarget.value.trim().toLowerCase();
+          const hit = list.find((a) => label(a).toLowerCase() === v);
+          if (hit) void pick(String(hit.id));
+        }} />
+      <datalist id="act-as-users">
+        {list.map((a) => <option key={a.id} value={label(a)} />)}
+      </datalist>
     </label>
   );
 }

@@ -1145,7 +1145,7 @@ export const CY = {
   actAsBar: ["You are working as {name} (Admin: {admin}) until {until}. Every change is recorded with your name.", "أنت تعمل باسم {name} (المسؤول: {admin}) حتى {until}. كل تغيير يُسجل باسمك."],
   actAsBack: ["Back to Admin", "العودة إلى المسؤول"],
   actedBy: ["by Admin {name} (Act as)", "بواسطة المسؤول {name} (العمل باسم)"],
-  actAsPick: ["Choose a user…", "اختر مستخدمًا…"],
+  actAsPick: ["Type a name to search…", "اكتب اسمًا للبحث…"],
   actAsFail: ["Could not open this user.", "تعذر فتح هذا المستخدم."],
   acTitle2: ["Change the cases of {name}", "تعديل كراتين {name}"],
   acHelp2: ["Each box shows the target of the pack that {name} has now. Type the new number to raise or lower it. The difference is shared over this department's routes by each route's current target of the pack (lowering never takes a route below zero), and applied to the target the Head and every manager and supervisor started from: everyone keeps their work, the change is not counted as moves in the threshold, and the team is notified. The department target and the uploaded file table change by the same cases.", "يعرض كل مربع هدف العبوة الحالي لدى {name}. أدخل الرقم الجديد للزيادة أو التخفيض. يُوزَّع الفرق على خطوط هذا القسم حسب الهدف الحالي لكل خط في العبوة (التخفيض لا ينزل بأي خط تحت الصفر)، ويُطبق على الهدف الذي بدأ منه الرئيس وكل مدير ومشرف: يحتفظ الجميع بعملهم، ولا يُحسب التعديل كنقل ضمن الحد، ويتم إشعار الفريق. يتغير هدف القسم وجدول الملف المرفوع بنفس الكراتين."],
