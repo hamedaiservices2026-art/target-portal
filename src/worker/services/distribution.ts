@@ -60,6 +60,8 @@ export interface Workspace {
   team?: { mode: 'team' | 'managers'; mine: boolean };
   /** The Head distributes this split for the team (whole-team mode). */
   byHead?: boolean;
+  /** Key Account: where the target the Admin sent for this person's routes came from, by pack. */
+  kaParts?: { ops: Grid; ratio: Grid; uplift: Grid };
 }
 
 export type BranchNode = { nodeId: number; parentId: number | null; name: string; manager: string; status: NodeStatus; totals: Grid };
@@ -451,6 +453,7 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
   });
   const rc = ruleContext(d, nodeId, childLabels(d, children.map((c) => c.key)));
   const wsRow = await one<{ workspace: string | null }>(db, `SELECT workspace FROM departments WHERE id = ?`, d.deptId);
+  const kaParts = wsRow?.workspace === 'ka' ? await kaPartsOf(db, d, nodeId) : null;
   return {
     month: d.month,
     node: { id: nodeId, name: node.name, status: node.status, deptCode: d.deptCode, deptId: d.deptId, level: rc.level, workspace: wsRow?.workspace === 'ka' ? 'ka' : 'ops' },
@@ -466,7 +469,37 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
     // The Head's choice (root node, when the Admin allows it); byHead: the Head fills this split for the team.
     ...(node.parent_id === null && d.headTeam ? { team: { mode: node.team_mode === 'team' ? 'team' as const : 'managers' as const, mine: actsAs(user, node.manager_user_id) } } : {}),
     ...(node.parent_id !== null && d.headTeam && rootOf(d)?.team_mode === 'team' && !teamHead(d, user) ? { byHead: true } : {}),
+    ...(kaParts ? { kaParts } : {}),
   };
+}
+
+/**
+ * Key Account: the parts of the Admin's target (saved with the calculation: per route and pack
+ * [from Operation, added by the ratio, added by the uplift]) summed over the routes under the node.
+ */
+async function kaPartsOf(db: D1Database, d: Dept, nodeId: number): Promise<{ ops: Grid; ratio: Grid; uplift: Grid } | null> {
+  const row = await one<{ n: string | null }>(db, `SELECT calc_notes AS n FROM cycles WHERE ws = 'ka' AND period = ?`, d.month.period);
+  let parts: Record<string, Record<string, number[]>> | null = null;
+  try { parts = row?.n ? (JSON.parse(row.n) as { parts?: Record<string, Record<string, number[]>> }).parts ?? null : null; } catch { parts = null; }
+  if (!parts || typeof parts !== 'object') return null;
+  const ids = [nodeId];
+  for (let i = 0; i < ids.length && i < 5000; i++) ids.push(...(d.childNodes.get(ids[i]!) ?? []));
+  const out = { ops: {} as Grid, ratio: {} as Grid, uplift: {} as Grid };
+  let any = false;
+  for (const id of ids) {
+    for (const l of d.leavesByNode.get(id) ?? []) {
+      const g = parts[l.route_code];
+      if (!g || typeof g !== 'object') continue;
+      for (const [p, v] of Object.entries(g)) {
+        if (!Array.isArray(v)) continue;
+        any = true;
+        out.ops[p] = (out.ops[p] ?? 0) + (Number(v[0]) || 0);
+        out.ratio[p] = (out.ratio[p] ?? 0) + (Number(v[1]) || 0);
+        out.uplift[p] = (out.uplift[p] ?? 0) + (Number(v[2]) || 0);
+      }
+    }
+  }
+  return any ? out : null;
 }
 
 export async function getBranch(db: D1Database, user: SessionUser, monthId: number, nodeId: number): Promise<BranchNode[]> {

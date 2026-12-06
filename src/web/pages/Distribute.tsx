@@ -24,6 +24,7 @@ import { tc } from '../cycle/i18n';
 import { TeamModeBar } from './cycle/TeamMode';
 import { KaUpliftOnDistribute } from './cycle/Approve';
 import { AdminImport } from './cycle/AdminImport';
+import { KaSource } from './cycle/KaSource';
 import { useSession } from '../session';
 
 const GROUPS: PackGroup[] = ['CSD', 'Water', 'LRB-Others'];
@@ -634,6 +635,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} method={method} onMethod={setMethod} />
       <ShiftBar ws={ws} codes={codes.filter((p) => (totals[p] ?? 0) > 0)} info={info} editable={editable} onApply={apply} />
       <CommissionView ws={ws} codes={codes} info={info} totals={totals} />
+      <KaSource ws={ws} />
       {ws.node.workspace === 'ka' && ws.node.level === 'head' && ws.node.status === 'in_progress' && editable && <KaUpliftOnDistribute nodeId={Number(nid)} onDone={() => void load()} />}
 
       <div class="toolbar" data-testid="table-bar">

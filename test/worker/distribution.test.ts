@@ -1058,5 +1058,15 @@ describe('Key Account shows the KAE name, not a salesman ID', () => {
     const routes = await json(await api('GET', `/months/${month}/nodes/${head}/routes`, headS));
     expect(routes.ka).toBe(true);
     expect(routes.routes.find((x: Json) => x.route === 'R1').salesman).toBe('Kae One');
+    // Where the target comes from (saved by the Admin's Key Account calculation), summed over the routes.
+    const per = (await one<{ period: string }>(env.DB, `SELECT period FROM months WHERE id = ?`, month))!.period;
+    await run(env.DB, `INSERT OR REPLACE INTO cycles(ws, period, settings_json, updated_at, calc_notes) VALUES ('ka', ?, '{}', 'x', ?)`, per,
+      JSON.stringify({ parts: { R1: { CSD_CANS150: [100, 6, 2] }, R2: { CSD_CANS150: [50, 3, 0], AquafinA_330: [10, 1, 1] }, ZZ: { CSD_CANS150: [999, 0, 0] } } }));
+    try {
+      const ws2 = await json(await getWs(supAS, month, supA));
+      expect(ws2.kaParts).toEqual({ ops: { CSD_CANS150: 150, AquafinA_330: 10 }, ratio: { CSD_CANS150: 9, AquafinA_330: 1 }, uplift: { CSD_CANS150: 2, AquafinA_330: 1 } });
+    } finally {
+      await run(env.DB, `DELETE FROM cycles WHERE ws = 'ka' AND period = ?`, per);
+    }
   });
 });

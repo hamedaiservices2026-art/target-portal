@@ -590,3 +590,4 @@ table thead tr:has(+ tr:not(.h2)) th:not([rowspan="2"]) :is(.sub, .muted, .small
 .pn-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
 .pn-row label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; flex: 1 1 240px; max-inline-size: 360px; }
 .ai-tools { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ks-card { margin-block: 12px; } .ks-card summary { cursor: pointer; }

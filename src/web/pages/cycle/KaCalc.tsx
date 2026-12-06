@@ -226,9 +226,23 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
     try {
       const dept: Record<string, Grid> = {};
       const routes: Record<string, Record<string, Grid>> = {};
+      // Where each KAE's target comes from, per pack: [from Operation, added by the ratio, added by the uplift]
+      // (only when it is built on the Operation target). The KAMs and KAEs see it on their screens.
+      const parts: Record<string, Record<string, number[]>> = {};
       for (const x of lines) {
         if (x.level !== 'kae' || !x.route) continue;
         const d = String(org.leaves.find((y) => y.routeCode === x.route)?.deptId ?? '');
+        const ratio = mode === 'ops' ? fromOps.find((f) => f.kaD === d)?.ratio ?? null : null;
+        if (ratio && ratio > 0) {
+          const pr: Record<string, number[]> = {};
+          for (const p of new Set([...Object.keys(x.base), ...Object.keys(x.target)])) {
+            const b = Math.round(x.base[p] ?? 0);
+            const tg = Math.max(0, Math.round(x.target[p] ?? 0));
+            const o = Math.round(b / ratio);
+            if (o || b || tg) pr[p] = [o, b - o, tg - b];
+          }
+          if (Object.keys(pr).length) parts[x.route] = pr;
+        }
         const g: Grid = {};
         for (const [p, n] of Object.entries(x.target)) if (n > 0) g[p] = n;
         sumInto(dept[d] ??= {}, g);
@@ -237,7 +251,8 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
       await api('PUT', `/api/admin/cycle/ka/${period}/settings`, { avgMonths: months, uplift: { min, max } });
       await api('PUT', `/api/admin/cycle/ka/${period}/dept-target`, { dept });
       const notes = { at: new Date().toISOString(), months, uplift: { min, max }, override, from: mode, method,
-        ratio: Object.fromEntries(fromOps.map((f) => [f.kaD, { ops: f.opsSalesT, ka: f.kaSalesT, ratio: f.ratio, typed: ratioOv[f.kaD] !== undefined }])) };
+        ratio: Object.fromEntries(fromOps.map((f) => [f.kaD, { ops: f.opsSalesT, ka: f.kaSalesT, ratio: f.ratio, typed: ratioOv[f.kaD] !== undefined }])),
+        ...(Object.keys(parts).length ? { parts } : {}) };
       const out = await api<{ applied: string[]; kept: string[] }>('PUT', `/api/admin/cycle/ka/${period}/calc`, { calc: routes, notes });
       setMsg(`${tc('calcApplied', { n: out.applied.length, kept: out.kept.length })} ${tc('calcAppliedNext')}`);
       reload();

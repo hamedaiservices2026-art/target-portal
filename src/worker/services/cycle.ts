@@ -704,7 +704,7 @@ export async function applyCalc(db: D1Database, actorId: number, ws: Workspace, 
   if (json.length > MAX_CALC_JSON) throw new ApiError(413, { error: 'too_many_rows', detail: 'the calculation is too large' });
   // Notes too long to keep whole are left out (a cut would not be JSON any more).
   const nj = body.notes === undefined ? null : JSON.stringify(body.notes);
-  const notes = nj !== null && nj.length <= 200000 ? nj : null;
+  const notes = nj !== null && nj.length <= 1_500_000 ? nj : null;
   const res = await writeBatch(db, [
     updateCycle(db, ws, period, c.version, 'calc_json = ?, calc_notes = COALESCE(?, calc_notes)', [json, notes]),
     auditStatement(db, actorId, 'cycle.calc_apply', {}, { ws, period, applied, kept }),
