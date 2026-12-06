@@ -60,6 +60,10 @@ export type CycleSettings = {
   /** Key Accounts calculator: the ratio % typed per department (instead of KA sales ÷ Operation sales), and the split basis. */
   kaRatio?: Record<string, number>;
   kaMethod?: 'mix' | 'avg' | 'sum';
+  /** Key Accounts: use the ratio (Key Account sales ÷ Operation sales) on the Operation target (off: the Operation target as it is). */
+  kaUseRatio?: boolean;
+  /** Key Accounts: the months of the TT sales whose average is added to each KAM. */
+  kaTtMonths?: string[];
   /** The Head may distribute for the whole team (Managers then Supervisors; KAMs then KAEs), not only to the Managers. */
   headTeam?: boolean;
 };
@@ -308,6 +312,14 @@ function parseSettings(body: Obj, period: string): CycleSettings {
   if (body.kaMethod !== undefined && body.kaMethod !== null) {
     if (body.kaMethod !== 'mix' && body.kaMethod !== 'avg' && body.kaMethod !== 'sum') throw bad('kaMethod must be mix, avg or sum');
     s.kaMethod = body.kaMethod;
+  }
+  if (body.kaUseRatio !== undefined) {
+    if (typeof body.kaUseRatio !== 'boolean') throw bad('kaUseRatio must be true or false');
+    s.kaUseRatio = body.kaUseRatio;
+  }
+  if (body.kaTtMonths !== undefined) {
+    if (!Array.isArray(body.kaTtMonths) || body.kaTtMonths.length > 24) throw bad('kaTtMonths must list up to 24 months');
+    s.kaTtMonths = [...new Set(body.kaTtMonths.map((m) => parseMonth(m, 'kaTtMonths')))].sort();
   }
   if (body.headTeam !== undefined) {
     if (typeof body.headTeam !== 'boolean') throw bad('headTeam must be true or false');

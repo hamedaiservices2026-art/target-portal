@@ -61,7 +61,7 @@ export interface Workspace {
   /** The Head distributes this split for the team (whole-team mode). */
   byHead?: boolean;
   /** Key Account: where the target the Admin sent for this person's routes came from, by pack. */
-  kaParts?: { ops: Grid; ratio: Grid; uplift: Grid };
+  kaParts?: { ops: Grid; ratio: Grid; uplift: Grid; tt: Grid };
 }
 
 export type BranchNode = { nodeId: number; parentId: number | null; name: string; manager: string; status: NodeStatus; totals: Grid };
@@ -475,16 +475,16 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
 
 /**
  * Key Account: the parts of the Admin's target (saved with the calculation: per route and pack
- * [from Operation, added by the ratio, added by the uplift]) summed over the routes under the node.
+ * [from Operation, added by the ratio, added by the uplift, added from the TT sales]) summed over the routes under the node.
  */
-async function kaPartsOf(db: D1Database, d: Dept, nodeId: number): Promise<{ ops: Grid; ratio: Grid; uplift: Grid } | null> {
+async function kaPartsOf(db: D1Database, d: Dept, nodeId: number): Promise<{ ops: Grid; ratio: Grid; uplift: Grid; tt: Grid } | null> {
   const row = await one<{ n: string | null }>(db, `SELECT calc_notes AS n FROM cycles WHERE ws = 'ka' AND period = ?`, d.month.period);
   let parts: Record<string, Record<string, number[]>> | null = null;
   try { parts = row?.n ? (JSON.parse(row.n) as { parts?: Record<string, Record<string, number[]>> }).parts ?? null : null; } catch { parts = null; }
   if (!parts || typeof parts !== 'object') return null;
   const ids = [nodeId];
   for (let i = 0; i < ids.length && i < 5000; i++) ids.push(...(d.childNodes.get(ids[i]!) ?? []));
-  const out = { ops: {} as Grid, ratio: {} as Grid, uplift: {} as Grid };
+  const out = { ops: {} as Grid, ratio: {} as Grid, uplift: {} as Grid, tt: {} as Grid };
   let any = false;
   for (const id of ids) {
     for (const l of d.leavesByNode.get(id) ?? []) {
@@ -496,6 +496,7 @@ async function kaPartsOf(db: D1Database, d: Dept, nodeId: number): Promise<{ ops
         out.ops[p] = (out.ops[p] ?? 0) + (Number(v[0]) || 0);
         out.ratio[p] = (out.ratio[p] ?? 0) + (Number(v[1]) || 0);
         out.uplift[p] = (out.uplift[p] ?? 0) + (Number(v[2]) || 0);
+        if (v[3]) out.tt[p] = (out.tt[p] ?? 0) + (Number(v[3]) || 0);
       }
     }
   }

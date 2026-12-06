@@ -12,7 +12,7 @@ import { ApiError, bad, writeBatch, type Obj } from './masters';
 
 export const ROUTE_KINDS = ['sales', 'prev_target'] as const;
 export type RouteKind = (typeof ROUTE_KINDS)[number];
-export const MONTH_KINDS = ['new_target', 'aop', 'fy_target', 'dept_channel', 'aop_dept', 'target_upload'] as const;
+export const MONTH_KINDS = ['new_target', 'aop', 'fy_target', 'dept_channel', 'aop_dept', 'target_upload', 'ka_tt_sales'] as const;
 export type MonthKind = (typeof MONTH_KINDS)[number];
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -170,7 +170,7 @@ export async function dataStatus(db: D1Database, ws: Workspace): Promise<DataSta
 
 export type OrgDto = {
   depts: { id: number; code: string; name: string; sort: number; channels: { channel: string; grp: string }[] }[];
-  nodes: { id: number; deptId: number; parentId: number | null; name: string; managerUserId: number | null; managerName: string | null }[];
+  nodes: { id: number; deptId: number; parentId: number | null; name: string; managerUserId: number | null; managerName: string | null; managerEmpId?: string | null }[];
   leaves: { id: number; deptId: number; nodeId: number; routeCode: string; deliverySystem: string; label: string }[];
   packs: { code: string; grp: string; active: boolean; sort: number; sub?: string | null }[];
 };
@@ -180,7 +180,7 @@ export async function readOrg(db: D1Database, ws: Workspace): Promise<OrgDto> {
   const res = await db.batch([
     db.prepare(`SELECT id, code, name, sort FROM departments WHERE workspace = ? ORDER BY sort, code`).bind(ws),
     db.prepare(`SELECT c.dept_id, c.channel, c.grp FROM dept_channels c JOIN departments d ON d.id = c.dept_id WHERE d.workspace = ? ORDER BY c.dept_id, c.sort, c.channel`).bind(ws),
-    db.prepare(`SELECT n.id, n.dept_id, n.parent_id, n.name, n.manager_user_id, u.name AS manager_name FROM nodes n
+    db.prepare(`SELECT n.id, n.dept_id, n.parent_id, n.name, n.manager_user_id, u.name AS manager_name, u.employee_id AS manager_emp FROM nodes n
                 JOIN departments d ON d.id = n.dept_id LEFT JOIN users u ON u.id = n.manager_user_id
                 WHERE d.workspace = ? ORDER BY n.name, n.id`).bind(ws),
     db.prepare(`SELECT l.id, l.dept_id, l.node_id, l.route_code, l.delivery_system, l.label FROM leaves l
@@ -195,7 +195,7 @@ export async function readOrg(db: D1Database, ws: Workspace): Promise<OrgDto> {
     })),
     nodes: nodes!.map((n) => ({
       id: n.id as number, deptId: n.dept_id as number, parentId: n.parent_id as number | null, name: n.name as string,
-      managerUserId: n.manager_user_id as number | null, managerName: n.manager_name as string | null,
+      managerUserId: n.manager_user_id as number | null, managerName: n.manager_name as string | null, managerEmpId: (n.manager_emp as string | null) ?? null,
     })),
     leaves: leaves!.map((l) => ({
       id: l.id as number, deptId: l.dept_id as number, nodeId: l.node_id as number, routeCode: l.route_code as string,

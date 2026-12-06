@@ -253,8 +253,8 @@ export function monthsLabel(months: string[]): string {
  * before, 12 months each. Months with no sales uploaded are greyed; PAGO and
  * YAGO are marked (they always show their own month).
  */
-export function MonthPicker({ period, months, onChange, available, title, disabled }: {
-  period: string; months: string[]; onChange: (m: string[]) => void; available: Set<string> | null; title?: string; disabled?: boolean;
+export function MonthPicker({ period, months, onChange, available, title, disabled, testid }: {
+  period: string; months: string[]; onChange: (m: string[]) => void; available: Set<string> | null; title?: string; disabled?: boolean; testid?: string;
 }) {
   useLang();
   const year = Number(period.slice(0, 4));
@@ -262,7 +262,7 @@ export function MonthPicker({ period, months, onChange, available, title, disabl
   const ym = addMonths(period, -12);
   const toggle = (m: string) => onChange(months.includes(m) ? months.filter((x) => x !== m) : [...months, m].sort());
   return (
-    <section class="card cy-section cy-monthpick" data-testid="month-picker">
+    <section class="card cy-section cy-monthpick" data-testid={testid ?? 'month-picker'}>
       <div class="cy-section-head">
         <h2>{title ?? tc('avgBasedOn')}</h2>
         <span class="muted small">{tc('avgNow', { n: months.length, label: monthsLabel(months) })}</span>

@@ -14,6 +14,7 @@ import { downloadApprovalFor } from './CdPage';
 import { PagoForecast, usePagoFc } from './PagoForecast';
 import { WorkflowTab } from './AdminWorkflow';
 import * as T from '../../cycle/templates';
+import { kamNodes, matchKam } from '../../cycle/kaTt';
 import type { Workspace } from '../../../worker/auth';
 import type { CycleDto, CycleSettings } from '../../../worker/services/cycle';
 import type { DataStatus, OrgDto } from '../../../worker/services/cycleData';
@@ -33,7 +34,7 @@ import { hasLayout } from '../../../shared/calc/packOrder';
 import { tc } from '../../cycle/i18n';
 import { clearRouteCache, getCycle, getOrg, loadMonthData, loadRouteData, useAsync } from '../../cycle/load';
 import {
-  fileLayout, packIndex, parseAop, parsePeopleIds, parseChannelGrid, parseNewTargetByLeaf, parseNewTargetByPack, parsePrevTargets, parseAopByDept, parseSales, sheetMonth,
+  fileLayout, packIndex, parseAop, parsePeopleIds, parseChannelGrid, parseNewTargetByLeaf, parseNewTargetByPack, parsePrevTargets, parseKamTtSales, parseAopByDept, parseSales, sheetMonth,
   type Check, type FileRow, type RouteMonthData,
 } from '../../cycle/parsers';
 import { Checks, defaultPeriod, rowColour, PacksAdded, PacksVersion, downloadCsv, fmtCases, NumCell, Section, Tabs, writeWorkbook, WsPeriod } from '../../cycle/ui';
@@ -82,7 +83,7 @@ async function uploadRoutes(ws: Workspace, kind: 'sales' | 'prev_target', data: 
   return rows.length;
 }
 
-export async function uploadMonths(ws: Workspace, kind: 'new_target' | 'aop' | 'fy_target' | 'dept_channel' | 'aop_dept' | 'target_upload', byMonth: Record<string, unknown>): Promise<number> {
+export async function uploadMonths(ws: Workspace, kind: 'new_target' | 'aop' | 'fy_target' | 'dept_channel' | 'aop_dept' | 'target_upload' | 'ka_tt_sales', byMonth: Record<string, unknown>): Promise<number> {
   const months = Object.keys(byMonth).sort();
   for (const m of months) await api('POST', `/api/admin/data/${ws}/months`, { kind, month: m, values: byMonth[m] });
   return months.length;
@@ -1255,6 +1256,7 @@ function StartTab({ ws, period, l, reload, part }: { ws: Workspace; period: stri
               return after(tc('savedRows', { n: fmtNum(n) }));
             }} />
           {ka ? (
+            <>
             <UploadStep ws={ws} clearKind={{ table: 'routes', kind: 'prev_target' }} n={2} title={tc('stepPrevKa')} help={tc('stepPrevKaHelp')} template={() => T.kaPrevTargets(org, period)} done={prevDone} locked={false}
               loaded={prevLoaded(status, 'prev_target')}
               parse={({ rows }) => {
@@ -1267,6 +1269,18 @@ function StartTab({ ws, period, l, reload, part }: { ws: Workspace; period: stri
               }}>
               <KaNote period={period} cycle={cycle} onSaved={reload} />
             </UploadStep>
+            <UploadStep ws={ws} clearKind={{ table: 'months', kind: 'ka_tt_sales' }} n={3} title={tc('stepKaTt')} help={tc('stepKaTtHelp')} template={() => T.kaTtSales(org, period)} done={status.some((s) => s.kind === 'ka_tt_sales')} locked={false}
+              loaded={prevLoaded(status, 'ka_tt_sales')}
+              parse={({ rows }) => {
+                const r = parseKamTtSales(rows!, idx);
+                const kams = kamNodes(org);
+                const names = new Map<string, string>();
+                for (const mo of Object.values(r.byMonth)) for (const e of Object.values(mo.byKam)) if (!matchKam(kams, e.id, e.name)) names.set(e.id ?? e.name, e.id ? `${e.name} (${e.id})` : e.name);
+                const checks = names.size ? [...r.checks, { level: 'warning' as const, text: tc('kaTtNoKam', { names: [...names.values()].join(', ') }) }] : r.checks;
+                return { checks, summary: tc('sumMonths', { n: Object.keys(r.byMonth).length }), payload: r.byMonth };
+              }}
+              upload={async (p) => after(tc('savedMonths', { n: await uploadMonths(ws, 'ka_tt_sales', p as Record<string, unknown>) }))} />
+            </>
           ) : (
             <>
             {targetUp === 'pack' ? (

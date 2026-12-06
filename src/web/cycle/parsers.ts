@@ -578,6 +578,43 @@ export function parsePrevTargets(rows: unknown[][], idx: PackIndex): PrevTargets
   return { data, extra, checks };
 }
 
+/** TT sales for Key Accounts, one month: per KAM (key = KAM ID, else the KAM name squashed), the KAM's name and cases by pack. */
+export type KamTtMonth = { byKam: Record<string, { id: string | null; name: string; packs: Record<string, number> }> };
+export const kamKey = (id: string | null | undefined, name: string | null | undefined): string => (id && String(id).trim() ? `id:${String(id).trim()}` : `n:${squash(name)}`);
+
+/** Year Month, KAM ID, KAM Name, Sales Target Category, Cases: the TT department's sales for each KAM. */
+export function parseKamTtSales(rows: unknown[][], idx: PackIndex): { byMonth: Record<Month, KamTtMonth>; checks: Check[] } {
+  const h = findHeader(rows, {
+    period: ['Year Month', 'Period', 'Month'], kamId: ['KAM ID', 'KAM Code'], kamName: ['KAM Name', 'KAM'],
+    pack: PACK_NAMES, cases: ['Cases', 'Total Invoiced Cases', 'Sales Cases', 'Sales', 'TT Sales'],
+  }, ['period', 'pack', 'cases']);
+  const byMonth: Record<Month, KamTtMonth> = {};
+  if (!h || (h.col.kamId === undefined && h.col.kamName === undefined)) return { byMonth, checks: [{ level: 'error', text: 'Columns Year Month, KAM ID or KAM Name, Sales Target Category and Cases were not found.' }] };
+  const unknown = new Set<string>();
+  let noKam = 0;
+  for (const r of rows.slice(h.row + 1)) {
+    if (!Array.isArray(r)) continue;
+    const m = parseMonth(r[h.col.period!]);
+    const name = cellText(r[h.col.pack!]);
+    const n = cellNumber(r[h.col.cases!]);
+    if (!m || !name || n === null) continue;
+    const id = h.col.kamId !== undefined ? cellText(r[h.col.kamId]) || null : null;
+    const kam = h.col.kamName !== undefined ? cellText(r[h.col.kamName]) : '';
+    if (!id && !kam) { noKam++; continue; }
+    const code = resolvePack(idx, name, unknown);
+    if (!code) continue;
+    const k = kamKey(id, kam);
+    const e = ((byMonth[m] ??= { byKam: {} }).byKam[k] ??= { id, name: kam, packs: {} });
+    if (!e.name && kam) e.name = kam;
+    e.packs[code] = (e.packs[code] ?? 0) + n;
+  }
+  const checks: Check[] = [...shiftedCheck(h.row), ...unknownPacksCheck(unknown)];
+  if (noKam) checks.push({ level: 'warning', text: `${noKam} row(s) have no KAM ID or name and were skipped.` });
+  const kams = new Set(Object.values(byMonth).flatMap((x) => Object.keys(x.byKam)));
+  checks.push({ level: 'info', text: `${Object.keys(byMonth).length} month(s), ${kams.size} KAM(s) of TT sales read.` });
+  return { byMonth, checks };
+}
+
 // ---------- templates ("Download template") ----------
 
 export const TEMPLATES: Record<string, { file: string; columns: string[]; sample: (string | number)[][] }> = {
