@@ -1422,7 +1422,13 @@ function ControlTab({ ws, period, l, reload }: { ws: Workspace; period: string; 
                 onChange={(e) => { const next = new Set(picked); if (e.currentTarget.checked) next.add(h.deptId); else next.delete(h.deptId); setPicked(next); }} />}</td>
               <td><b>{h.name}</b><div class="muted small">{h.headName ?? tc('noHeadUser')}</div></td>
               <td><span class={`pill ${h.status}`}>{tc(`hs_${h.status}` as 'hs_draft')}</span>{h.monthState === 'complete' && <span class="pill ok">{tc('final')}</span>}</td>
-              <td class="num">{fmtCases(h.sentTotal)}</td>
+              <td class="num">{(() => {
+                // Not sent yet (or restarted): the target that goes out on the next send, and the last send under it.
+                const g = h.status === 'draft' ? cycle.dept?.[String(h.deptId)] : undefined;
+                const next = g ? Math.round(Object.values(g).reduce((a, b) => a + (b || 0), 0)) : null;
+                if (next === null) return fmtCases(h.sentTotal);
+                return <><span data-testid="to-send">{fmtCases(next)}</span><div class="muted small">{tc('toSend')}{h.sentTotal !== null && Math.round(h.sentTotal) !== next ? ` · ${tc('lastSent', { n: fmtCases(h.sentTotal) })}` : ''}</div></>;
+              })()}</td>
               <td class="small">{fmtDateTime(h.sentAt, lang)}</td>
               <td class="small">{pr ? tc('progressText', { s: pr.submitted, o: pr.in_progress, w: pr.waiting }) : '—'}</td>
               <td class="small">{h.comment ?? ''}</td>

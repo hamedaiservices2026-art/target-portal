@@ -1156,6 +1156,8 @@ export const CY = {
   acConfirm2: ["Yes: add {up} and take away {down} cases for {name}", "نعم: أضف {up} واخصم {down} كرتونة لـ {name}"],
   acDone2: ["Changed {name} by {n} cases over {r} routes.", "تم تعديل {name} بمقدار {n} كرتونة على {r} خط."],
   acOpen2: ["Change cases", "تعديل الكراتين"],
+  toSend: ["to send", "للإرسال"],
+  lastSent: ["last sent {n}", "آخر إرسال {n}"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],
