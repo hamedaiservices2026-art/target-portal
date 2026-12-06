@@ -51,6 +51,27 @@ test('a short pack blocks submit; moving the cases to another route makes it OK'
   await expect(page.getByTestId(`hint-${PET}-0`)).toHaveText('start 5,015');
 });
 
+test('only the Admin (here working as the supervisor) can import the table from Excel', async ({ page }) => {
+  await open(page);
+  await expect(page.getByTestId('admin-import')).toHaveCount(0);
+  await page.getByTestId('logout').click();
+  await page.goto('/admin/users');
+  await page.getByLabel('Username').fill('admin');
+  await page.getByLabel('Password').fill('admin-pass-123');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByTestId('act-as-pick').fill('Supervisor S-01 (sup1)');
+  await expect(page.getByTestId('act-as-bar')).toBeVisible();
+  await page.goto(SCREEN);
+  const tools = page.getByTestId('admin-import');
+  await expect(tools).toBeVisible();
+  const dl = page.waitForEvent('download');
+  await tools.getByTestId('ai-template').click();
+  const file = await (await dl).path();
+  await tools.getByTestId('ai-file').setInputFiles(file!);
+  await expect(tools.getByTestId('ai-msg')).toContainText('for 4 people');
+  await page.getByTestId('act-as-stop').click();
+});
+
 test('Arabic-Indic digits are accepted; text and empty cells are invalid and block saving', async ({ page }) => {
   await open(page);
   const gat = cell(page, 'GATORADE', '314023'); // starts 21; pack total 66

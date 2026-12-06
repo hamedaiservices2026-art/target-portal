@@ -23,6 +23,8 @@ import { BenchControls, ByCategory, CommissionView, DownloadTables, type SplitMe
 import { tc } from '../cycle/i18n';
 import { TeamModeBar } from './cycle/TeamMode';
 import { KaUpliftOnDistribute } from './cycle/Approve';
+import { AdminImport } from './cycle/AdminImport';
+import { useSession } from '../session';
 
 const GROUPS: PackGroup[] = ['CSD', 'Water', 'LRB-Others'];
 
@@ -75,6 +77,7 @@ function rawFromServer(w: Workspace): Raw {
 export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string }) {
   const { route } = useLocation();
   const [lang] = useLang();
+  const me = useSession().user;
   const [ws, setWs] = useState<Workspace | null>(null);
   const bench = useBench(ws, mid, nid);
   const [loadErr, setLoadErr] = useState<TextKey | null>(null);
@@ -637,6 +640,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         <button type="button" class="btn link" onClick={() => setCollapsed(new Set())}>{t('dsExpandAll')}</button>
         <button type="button" class="btn link" onClick={() => setCollapsed(new Set(GROUPS))}>{t('dsCollapseAll')}</button>
         <span class="spacer" />
+        {editable && (me?.role === 'admin' || !!me?.actingBy) && <AdminImport ws={ws} codes={codes} info={info} onApply={apply} />}
         {editable && (
           <button type="button" class="btn" disabled={!canSave} data-testid="save-draft" onClick={() => void onSave()}>
             {busy === 'save' ? t('dsSaving') : t('dsSave')}
