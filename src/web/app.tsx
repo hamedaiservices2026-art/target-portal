@@ -4,7 +4,7 @@ import { LocationProvider, Route, Router, useLocation } from 'preact-iso';
 import { useEffect } from 'preact/hooks';
 import { AUTH_EXPIRED } from './api';
 import { Layout } from './components/Layout';
-import { t, useLang } from './i18n';
+import { t, useLang, loadPortalName } from './i18n';
 import { Branch } from './pages/Branch';
 import { Home, MonthRedirect } from './pages/Home';
 import { Login, safeNext } from './pages/Login';
@@ -67,6 +67,7 @@ function Routes() {
 
   useEffect(() => {
     void loadSession().catch(() => undefined);
+    loadPortalName();
   }, []);
 
   // Any 401 forgets the user; the effect below then sends us to /login.

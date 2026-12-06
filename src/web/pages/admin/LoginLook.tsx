@@ -5,7 +5,7 @@ import { api, ApiError } from '../../api';
 import { LoadError, PageHead, useResource } from '../../components/AdminBits';
 import { asLook, BACKGROUND_IDS, BACKGROUND_NAME, BACKGROUND_TAGLINE, LookArt, type LookBg } from '../../components/LoginBackdrop';
 import { fmtDateTime } from '../../format';
-import { t, tf, useLang } from '../../i18n';
+import { setPortalName, t, tf, useLang } from '../../i18n';
 
 type Img = { id: string; name: string; uploadedAt: string };
 const MAX_W = 1920;
@@ -36,6 +36,43 @@ function shrink(file: File): Promise<string> {
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('type')); };
     img.src = url;
   });
+}
+
+/** The portal's name in both languages (kept in the database, so a change applies to everyone at once). */
+function PortalNameCard() {
+  useLang();
+  const res = useResource<{ en: string; ar: string }>('/api/portal-name');
+  const [en, setEn] = useState<string | null>(null);
+  const [ar, setAr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const vEn = en ?? res.data?.en ?? '';
+  const vAr = ar ?? res.data?.ar ?? '';
+  async function save(e: Event) {
+    e.preventDefault();
+    setBusy(true); setMsg(null);
+    try {
+      const n = await api<{ en: string; ar: string }>('PUT', '/api/admin/portal-name', { en: vEn, ar: vAr });
+      setPortalName(n);
+      setMsg({ ok: true, text: t('pnSaved') });
+    } catch (x) {
+      setMsg({ ok: false, text: x instanceof ApiError && x.body.detail ? x.body.detail : t('errGeneric') });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form class="card pn-card" data-testid="portal-name" onSubmit={save}>
+      <h3>{t('pnTitle')}</h3>
+      <p class="muted small">{t('pnHelp')}</p>
+      <div class="pn-row">
+        <label>{t('pnEn')}<input data-testid="pn-en" maxLength={60} value={vEn} placeholder={t('appName')} onInput={(e) => setEn(e.currentTarget.value)} /></label>
+        <label>{t('pnAr')}<input data-testid="pn-ar" dir="rtl" maxLength={60} value={vAr} onInput={(e) => setAr(e.currentTarget.value)} /></label>
+        <button type="submit" class="btn primary" data-testid="pn-save" disabled={busy || !res.data}>{t('pnSave')}</button>
+      </div>
+      {msg && <p class={msg.ok ? 'ok-text' : 'alert'} role="status">{msg.text}</p>}
+    </form>
+  );
 }
 
 export function LoginLook() {
@@ -106,6 +143,7 @@ export function LoginLook() {
   return (
     <section data-testid="login-look">
       <PageHead title={t('navLoginLook')} intro={t('loginLookIntro')} />
+      <PortalNameCard />
       {(res.error || imgs.error) && <LoadError message={(res.error ?? imgs.error)!} onRetry={() => { res.reload(); imgs.reload(); }} />}
       {pick !== null && (
         <>

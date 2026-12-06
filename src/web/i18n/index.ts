@@ -75,7 +75,20 @@ export function setLang(lang: Lang): void {
   else pick(true);
 }
 
+/** The portal's name the admin set (Settings › Sign-in page); empty = the built-in name. */
+let portalName: Partial<Record<Lang, string>> = {};
+export function setPortalName(n: Partial<Record<Lang, string>>): void {
+  portalName = n;
+  const name = n[current]?.trim() || n.en?.trim();
+  if (typeof document !== 'undefined') document.title = name || tables[current].appName;
+  listeners.forEach((fn) => fn());
+}
+export function loadPortalName(): void {
+  void api<Partial<Record<Lang, string>>>('GET', '/api/portal-name').then(setPortalName).catch(() => undefined);
+}
+
 export function t(key: TextKey): string {
+  if (key === 'appName') return portalName[current]?.trim() || portalName.en?.trim() || tables[current][key];
   return tables[current][key];
 }
 

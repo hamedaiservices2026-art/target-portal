@@ -19,7 +19,7 @@ import {
 } from '../auth';
 import { batch, one, run } from '../db';
 import { auditStatement } from '../services/audit';
-import { getLoginLook, loginImageFile } from '../services/loginLook';
+import { getLoginLook, getPortalName, loginImageFile } from '../services/loginLook';
 
 const MAX_USERNAME = 100;
 const MAX_PASSWORD = 1024;
@@ -144,6 +144,8 @@ auth.post('/api/auth/logout', async (c) => {
 
 // Public: the sign-in page shows the background the admin picked, before anyone is signed in.
 auth.get('/api/login-look', async (c) => c.json(await getLoginLook(c.env.DB)));
+// Public: the portal's name the admin set (shown before sign-in too).
+auth.get('/api/portal-name', async (c) => c.json(await getPortalName(c.env.DB)));
 // Public too: an uploaded background image. Ids are new for every upload, so it can be cached long.
 auth.get('/api/login-image/:id', async (c) => {
   const f = await loginImageFile(c.env.DB, c.req.param('id'));

@@ -85,3 +85,22 @@ describe('sign-in page background', () => {
     expect((await put(s, { background: image.id })).status).toBe(400);
   });
 });
+
+describe('portal name', () => {
+  const putName = (s: string, body: unknown) => SELF.fetch('http://x/api/admin/portal-name', {
+    method: 'PUT', headers: { 'content-type': 'application/json', cookie: `sid=${s}` }, body: JSON.stringify(body),
+  });
+  const name = async () => (await SELF.fetch('http://x/api/portal-name')).json();
+
+  it('is public, set by the admin only, trimmed, and empty goes back to the built-in name', async () => {
+    await run(env.DB, `DELETE FROM settings WHERE key = 'portal_name_json'`);
+    expect(await name()).toEqual({ en: '', ar: '' });
+    expect((await putName(await sid('mgr'), { en: 'X' })).status).toBe(403);
+    expect((await putName(await sid('adm'), { en: 'x'.repeat(61) })).status).toBe(400);
+    const res = await putName(await sid('adm'), { en: '  QA   Portal ', ar: 'بوابة' });
+    expect(res.status).toBe(200);
+    expect(await name()).toEqual({ en: 'QA Portal', ar: 'بوابة' });
+    await putName(await sid('adm'), { en: '', ar: '' });
+    expect(await name()).toEqual({ en: '', ar: '' });
+  });
+});

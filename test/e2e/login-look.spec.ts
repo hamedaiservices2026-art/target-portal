@@ -72,3 +72,16 @@ test('the admin uploads a background, uses it for everyone, then deletes it', as
   await expect(again.getByTestId('login-bg-1')).toBeVisible();
   await again.close();
 });
+
+test('the admin renames the portal; it shows in the top bar, the tab and the sign-in page', async ({ page }) => {
+  await page.goto('/admin/login-look');
+  await signIn(page, ADMIN);
+  const card = page.getByTestId('portal-name');
+  await card.getByTestId('pn-en').fill('QA Portal Name');
+  await card.getByTestId('pn-save').click();
+  await expect(page.locator('.topbar .logo')).toHaveText('QA Portal Name');
+  await expect(page).toHaveTitle('QA Portal Name');
+  await card.getByTestId('pn-en').fill('');
+  await card.getByTestId('pn-save').click();
+  await expect(page.locator('.topbar .logo')).toHaveText('Target Management');
+});

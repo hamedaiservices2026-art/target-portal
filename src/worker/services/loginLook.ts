@@ -94,3 +94,27 @@ export async function deleteLoginImage(db: D1Database, actorId: number, id: stri
   ]);
   return next;
 }
+
+// ---------- the portal's name (top bar, sign-in page, browser tab) ----------
+// Kept in the settings table, not in the code: empty falls back to the built-in name.
+const NAME_KEY = 'portal_name_json';
+export type PortalName = { en: string; ar: string };
+
+export async function getPortalName(db: D1Database): Promise<PortalName> {
+  const r = await one<{ value: string }>(db, `SELECT value FROM settings WHERE key = ?`, NAME_KEY);
+  let v: Partial<PortalName> = {};
+  try { v = r ? (JSON.parse(r.value) as Partial<PortalName>) : {}; } catch { /* default */ }
+  return { en: typeof v.en === 'string' ? v.en : '', ar: typeof v.ar === 'string' ? v.ar : '' };
+}
+
+/** body: {en, ar}; an empty name goes back to the built-in one. */
+export async function setPortalName(db: D1Database, actorId: number, body: Obj): Promise<PortalName> {
+  const clean = (x: unknown) => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim() : '');
+  const name: PortalName = { en: clean(body.en), ar: clean(body.ar) };
+  if (name.en.length > 60 || name.ar.length > 60) throw bad('the name must be 60 characters or fewer');
+  await batch(db, [
+    db.prepare(`INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(NAME_KEY, JSON.stringify(name)),
+    auditStatement(db, actorId, 'portal_name.set', {}, name),
+  ]);
+  return name;
+}

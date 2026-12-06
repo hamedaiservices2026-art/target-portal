@@ -586,3 +586,6 @@ table thead tr:has(+ tr:not(.h2)) th:not([rowspan="2"]) :is(.sub, .muted, .small
 .ac-grid .ac-diff .down { color: #c62828; font-weight: 600; }
 .ac-grid input.ac-changed { border-color: var(--brand); background: #eef4ff; }
 .ac-card { white-space: normal; max-inline-size: 1100px; }
+.pn-card { margin-block-end: 16px; }
+.pn-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.pn-row label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; flex: 1 1 240px; max-inline-size: 360px; }
