@@ -1201,6 +1201,16 @@ export function shareCases(extra: number, weights: number[]): number[] {
  * one's work is lost and the added cases are not counted as moves. Admin's calculation, the department
  * target and what was sent to the Head grow by the same cases.
  */
+/** The department's current target per pack (the sum of its routes this month), for the Admin's Change cases panel. */
+export async function deptPackCases(db: D1Database, ws: Workspace, periodRaw: string, deptId: number): Promise<{ packs: Record<string, number> }> {
+  const period = parseMonth(periodRaw, 'period');
+  await requireCycle(db, ws, period);
+  const rows = await all<{ p: string; v: number }>(db,
+    `SELECT j.key AS p, sum(j.value) AS v FROM months m JOIN month_leaves l ON l.month_id = m.id, json_each(l.values_json) j
+     WHERE m.period = ? AND l.dept_id = ? GROUP BY j.key`, period, deptId);
+  return { packs: Object.fromEntries(rows.map((r) => [r.p, Math.round(r.v)])) };
+}
+
 export async function addCases(db: D1Database, actorId: number, ws: Workspace, periodRaw: string, deptId: number, body: Obj): Promise<{ added: number; routes: number }> {
   const period = parseMonth(periodRaw, 'period');
   const c = await requireCycle(db, ws, period);
@@ -1215,10 +1225,10 @@ export async function addCases(db: D1Database, actorId: number, ws: Workspace, p
   for (const [p, v] of Object.entries(raw as Obj)) {
     if (v === null || v === '' || v === 0) continue;
     if (!grpOf.has(p)) throw bad(`pack ${p} is not in this month's packs`);
-    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 10_000_000) throw bad(`cases of ${p} must be a whole number of 0 or more`);
-    if (v > 0) add[p] = v;
+    if (typeof v !== 'number' || !Number.isInteger(v) || Math.abs(v) > 10_000_000) throw bad(`cases of ${p} must be a whole number (minus takes cases away)`);
+    add[p] = v;
   }
-  if (!Object.keys(add).length) throw bad('type the cases to add for at least one pack');
+  if (!Object.keys(add).length) throw bad('change the cases of at least one pack');
 
   type L = { leaf_id: number; node_id: number; route_code: string; values_json: string };
   type N = { node_id: number; parent_id: number | null; version: number; baseline_json: string | null; draft_json: string | null; split_json: string | null; cats_json: string | null; manager_user_id: number | null };
@@ -1228,10 +1238,17 @@ export async function addCases(db: D1Database, actorId: number, ws: Workspace, p
   const vals = leaves.map((l) => parseJson<Record<string, number>>(l.values_json) ?? {});
   const totals = vals.map((g) => Object.values(g).reduce((a, b) => a + (b || 0), 0));
 
-  // Cases added per leaf and pack.
+  // Cases added (or, when minus, taken away) per leaf and pack. Taking away goes by each route's current
+  // cases of the pack, so no route goes below zero.
   const leafAdd = leaves.map(() => ({} as Record<string, number>));
   for (const [p, n] of Object.entries(add)) {
-    const byPack = vals.map((g) => g[p] ?? 0);
+    const byPack = vals.map((g) => Math.max(0, g[p] ?? 0));
+    if (n < 0) {
+      const have = byPack.reduce((a, b) => a + b, 0);
+      if (-n > have) throw bad(`${p}: this department has ${have} cases, so at most ${have} can be taken away`);
+      shareCases(-n, byPack).forEach((x, i) => { if (x) leafAdd[i]![p] = -x; });
+      continue;
+    }
     const share = shareCases(n, byPack.some((x) => x > 0) ? byPack : totals);
     share.forEach((x, i) => { if (x) leafAdd[i]![p] = x; });
   }
@@ -1255,7 +1272,12 @@ export async function addCases(db: D1Database, actorId: number, ws: Workspace, p
   const growGrids = (json: string | null): string | null => {
     const o = parseJson<Record<string, Record<string, number>>>(json);
     if (!o) return json;
-    for (const [k, g] of Object.entries(o)) { const a = addOfKey(k); if (a && g && typeof g === 'object') plus(g, a); }
+    for (const [k, g] of Object.entries(o)) {
+      const a = addOfKey(k);
+      if (!a || !g || typeof g !== 'object') continue;
+      plus(g, a);
+      for (const p of Object.keys(a)) if ((g[p] ?? 0) < 0) g[p] = 0;
+    }
     return JSON.stringify(o);
   };
   const growCats = (json: string | null): string | null => {
@@ -1264,7 +1286,7 @@ export async function addCases(db: D1Database, actorId: number, ws: Workspace, p
     for (const [k, g] of Object.entries(o)) {
       const a = addOfKey(k);
       if (!a || !g || typeof g !== 'object') continue;
-      for (const [p, v] of Object.entries(a)) { const cat = grpOf.get(p) ?? 'LRB-Others'; if (typeof g[cat] === 'number') g[cat] += v; }
+      for (const [p, v] of Object.entries(a)) { const cat = grpOf.get(p) ?? 'LRB-Others'; if (typeof g[cat] === 'number') g[cat] = Math.max(0, g[cat] + v); }
     }
     return JSON.stringify(o);
   };
@@ -1300,9 +1322,11 @@ export async function addCases(db: D1Database, actorId: number, ws: Workspace, p
       const grids = keys.map((k) => (nt.byChannel![k] ??= {}));
       const byPack = grids.map((g) => g[keyIn(g, p)] ?? 0);
       const tots = grids.map((g) => Object.values(g).reduce((a, b) => a + (b || 0), 0));
-      const share = shareCases(n, byPack.some((x) => x > 0) ? byPack : tots.some((x) => x > 0) ? tots : grids.map((_g, i) => (i === 0 ? 1 : 0)));
-      grids.forEach((g, i) => { if (share[i]) { const k = keyIn(g, p); g[k] = (g[k] ?? 0) + share[i]!; } });
-      if (nt.byPack) { const k = keyIn(nt.byPack, p); nt.byPack[k] = (nt.byPack[k] ?? 0) + n; }
+      const share = n < 0
+        ? shareCases(Math.min(-n, byPack.reduce((a, b) => a + Math.max(0, b), 0)), byPack).map((x) => -x)
+        : shareCases(n, byPack.some((x) => x > 0) ? byPack : tots.some((x) => x > 0) ? tots : grids.map((_g, i) => (i === 0 ? 1 : 0)));
+      grids.forEach((g, i) => { if (share[i]) { const k = keyIn(g, p); g[k] = Math.max(0, (g[k] ?? 0) + share[i]!); } });
+      if (nt.byPack) { const k = keyIn(nt.byPack, p); nt.byPack[k] = Math.max(0, (nt.byPack[k] ?? 0) + n); }
     }
     ntStmt = db.prepare(`UPDATE data_months SET values_json = ? WHERE ws = ? AND kind = 'new_target' AND month = ?`).bind(JSON.stringify(nt), ws, period);
   }
@@ -1335,7 +1359,9 @@ export async function addCases(db: D1Database, actorId: number, ws: Workspace, p
     ...(ntStmt ? [ntStmt] : []),
     auditStatement(db, actorId, 'cycle.add_cases', {}, { ws, period, deptId, add }),
     notifySql(db, `SELECT manager_user_id FROM month_nodes WHERE month_id = ? AND dept_id = ? AND manager_user_id IS NOT NULL`, [m.id, deptId], 'head_sent',
-      txt(`Admin added ${total} cases to the ${period} target of your team: they are in your table now.`, `أضاف المسؤول ${total} كرتونة إلى هدف ${period} لفريقك: هي في جدولك الآن.`), '/'),
+      total >= 0
+        ? txt(`Admin added ${total} cases to the ${period} target of your team: they are in your table now.`, `أضاف المسؤول ${total} كرتونة إلى هدف ${period} لفريقك: هي في جدولك الآن.`)
+        : txt(`Admin took ${-total} cases away from the ${period} target of your team: your table shows the new target.`, `خفّض المسؤول ${-total} كرتونة من هدف ${period} لفريقك: جدولك يعرض الهدف الجديد.`), '/'),
   ];
   try {
     await db.batch(stmts);

@@ -1430,7 +1430,7 @@ function ControlTab({ ws, period, l, reload }: { ws: Workspace; period: string; 
                 {canSend && <button type="button" class={isKa ? 'btn' : 'btn primary'} disabled={busy === h.deptId} onClick={() => void send(h.deptId)}>{tc(isKa ? 'sendKaLate' : 'sendToHead')}</button>}
                 {h.status === 'pending' && <ConfirmButton label={tc('recall')} question={tc('recallHeadQ')} yesLabel={tc('recall')} onConfirm={() => restart(h.deptId)} />}
                 {(h.status === 'approved' || h.status === 'returned') && <ConfirmButton label={tc('restart')} question={tc('restartQ')} yesLabel={tc('restart')} onConfirm={() => restart(h.deptId)} />}
-                {(h.status === 'pending' || h.status === 'approved') && <button type="button" class="btn" data-testid="ac-open" onClick={() => { setAddMsg(null); setAdding(adding === h.deptId ? null : h.deptId); }}>{tc('acOpen')}</button>}
+                {(h.status === 'pending' || h.status === 'approved') && <button type="button" class="btn" data-testid="ac-open" onClick={() => { setAddMsg(null); setAdding(adding === h.deptId ? null : h.deptId); }}>{tc('acOpen2')}</button>}
               </td>
             </tr>,
             adding === h.deptId && (

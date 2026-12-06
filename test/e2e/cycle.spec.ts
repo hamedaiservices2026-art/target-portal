@@ -314,10 +314,14 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await page.getByRole('tab', { name: 'Send to Heads' }).click();
   const hr = page.getByTestId('head-row').filter({ hasText: 'Head TT' });
   await hr.getByTestId('ac-open').click();
-  await page.getByTestId('add-cases').getByTestId('ac-input').first().fill('7');
+  const acIn = page.getByTestId('add-cases').getByTestId('ac-input').first();
+  await expect(acIn).not.toHaveValue('');
+  const was = Number(await acIn.inputValue());
+  await acIn.fill(String(was + 7));
+  await expect(page.getByTestId('add-cases').getByTestId('ac-diff').first()).toHaveText('+7');
   await page.getByTestId('ac-add').click();
   await page.getByTestId('ac-confirm').click();
-  await expect(page.getByTestId('ac-done')).toContainText('Added 7 cases');
+  await expect(page.getByTestId('ac-done')).toContainText('by +7 cases');
   // The variance table: sent vs after the split, by level and by category, pack or commission category.
   await page.goto(`/admin/cycle/ops/${P}?tab=routes`);
   const tv = page.getByTestId('tv-table');

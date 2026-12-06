@@ -7,7 +7,7 @@ import { requireUser, type AppEnv } from '../auth';
 import { h, p, type Ctx } from './handler';
 import { benchmarks, salesMonths, setSalesman } from '../services/benchmarks';
 import {
-  addCases, applyCalc, approveHeadAll, finalRoutes, getCalc, headUplift, getCycle, getProgress, headSummary, listCycles, myApprovals, recallFromCd, resendShifted, restartHead, shiftToCd, returnFromCd, revertCycle, returnHead,
+  addCases, applyCalc, deptPackCases, approveHeadAll, finalRoutes, getCalc, headUplift, getCycle, getProgress, headSummary, listCycles, myApprovals, recallFromCd, resendShifted, restartHead, shiftToCd, returnFromCd, revertCycle, returnHead,
   saveCd, saveSettings, sendToCd, sendToHeadAll, setDeptTarget, submitCd,
 } from '../services/cycle';
 import {
@@ -101,6 +101,8 @@ cycle.put('/api/admin/cycle/:ws/:period/dept-target', h(async (c, db, me, body) 
   return c.json({ ok: true });
 }));
 cycle.put('/api/admin/cycle/:ws/:period/calc', h(async (c, db, me, body) => c.json(await applyCalc(db, me, ws(c), per(c), await body()))));
+cycle.get('/api/admin/cycle/:ws/:period/heads/:deptId/pack-cases', h(async (c, db) =>
+  c.json(await deptPackCases(db, ws(c), per(c), parseId(p(c, 'deptId'))))));
 cycle.post('/api/admin/cycle/:ws/:period/heads/:deptId/add-cases', h(async (c, db, me, body) =>
   c.json(await addCases(db, me, ws(c), per(c), parseId(p(c, 'deptId')), await body()))));
 cycle.post('/api/admin/cycle/:ws/:period/heads/:deptId/send', h(async (c, db, me) =>

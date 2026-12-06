@@ -581,3 +581,8 @@ table thead tr:has(+ tr:not(.h2)) th:not([rowspan="2"]) :is(.sub, .muted, .small
 .act-as-bar .btn { background: #fff; color: #c62828; border-color: #fff; }
 .act-as-pick { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .act-as-pick select { max-width: 220px; padding: 4px 6px; }
+.ac-grid .ac-diff { font-size: 11px; color: var(--muted); }
+.ac-grid .ac-diff .up { color: #1b7f3b; font-weight: 600; }
+.ac-grid .ac-diff .down { color: #c62828; font-weight: 600; }
+.ac-grid input.ac-changed { border-color: var(--brand); background: #eef4ff; }
+.ac-card { white-space: normal; max-inline-size: 1100px; }

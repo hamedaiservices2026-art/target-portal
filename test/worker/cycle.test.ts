@@ -138,7 +138,7 @@ describe('target cycle (handover flow)', () => {
     // added to the Head's starting split, Admin's calculation, the department target and what was sent.
     expect((await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/add-cases`, head, { add: { CSD_CANS150: 10 } })).status).toBe(403);
     expect((await api('POST', `/admin/cycle/ops/${P}/heads/${mt}/add-cases`, admin, { add: { CSD_CANS150: 10 } })).status).toBe(409);
-    expect((await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/add-cases`, admin, { add: { CSD_CANS150: -1 } })).status).toBe(400);
+    expect((await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/add-cases`, admin, { add: { CSD_CANS150: 1.5 } })).status).toBe(400);
     await run(env.DB, `INSERT OR IGNORE INTO dept_channels(dept_id, channel, grp, sort) VALUES (?, 'TT DMM', 'TT', 1), (?, 'TT Outer', 'TT', 2)`, tt, tt);
     const ntBefore = await one<{ values_json: string }>(env.DB, `SELECT values_json FROM data_months WHERE ws = 'ops' AND kind = 'new_target' AND month = ?`, P);
     await run(env.DB, `INSERT OR REPLACE INTO data_months(ws, kind, month, values_json, uploaded_at) VALUES ('ops', 'new_target', ?, ?, 'x')`, P,
@@ -164,6 +164,18 @@ describe('target cycle (handover flow)', () => {
     const ntAfter = JSON.parse((await one<{ values_json: string }>(env.DB, `SELECT values_json FROM data_months WHERE ws = 'ops' AND kind = 'new_target' AND month = ?`, P))!.values_json);
     expect(ntAfter.byChannel).toEqual({ 'TT DMM': { CSD_CANS150: 308, AquafinA_330: 2 }, 'TT Outer': { CSD_CANS150: 102, AquafinA_330: 1 } });
     expect(ntAfter.byPack).toEqual({ CSD_CANS150: 410, AquafinA_330: 3 });
+    // The panel reads each pack's current target; minus takes cases away (never below zero).
+    expect(await json(await api('GET', `/admin/cycle/ops/${P}/heads/${tt}/pack-cases`, admin))).toEqual({ packs: { CSD_CANS150: 530, AquafinA_330: 28 } });
+    expect((await api('GET', `/admin/cycle/ops/${P}/heads/${tt}/pack-cases`, head)).status).toBe(403);
+    expect((await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/add-cases`, admin, { add: { AquafinA_330: -29 } })).status).toBe(400);
+    const down = await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/add-cases`, admin, { add: { CSD_CANS150: -30 } });
+    expect(await json(down)).toEqual({ added: -30, routes: 2 });
+    const after2 = await all<{ route_code: string; values_json: string }>(env.DB, `SELECT route_code, values_json FROM month_leaves WHERE month_id = ? AND dept_id = ? ORDER BY route_code`, monthId, tt);
+    expect(after2.map((l) => [l.route_code, JSON.parse(l.values_json).CSD_CANS150])).toEqual([['R1', 300], ['R2', 200]]);
+    expect((await one<{ sent_total: number }>(env.DB, `SELECT sent_total FROM head_approvals WHERE period = ? AND dept_id = ?`, P, tt))!.sent_total).toBe(528);
+    const ntDown = JSON.parse((await one<{ values_json: string }>(env.DB, `SELECT values_json FROM data_months WHERE ws = 'ops' AND kind = 'new_target' AND month = ?`, P))!.values_json);
+    expect(ntDown.byChannel['TT DMM'].CSD_CANS150 + ntDown.byChannel['TT Outer'].CSD_CANS150).toBe(380);
+    expect(ntDown.byPack.CSD_CANS150).toBe(380);
     if (ntBefore) await run(env.DB, `UPDATE data_months SET values_json = ? WHERE ws = 'ops' AND kind = 'new_target' AND month = ?`, ntBefore.values_json, P);
     else await run(env.DB, `DELETE FROM data_months WHERE ws = 'ops' AND kind = 'new_target' AND month = ?`, P);
 
