@@ -98,23 +98,62 @@ export async function deleteLoginImage(db: D1Database, actorId: number, id: stri
 // ---------- the portal's name (top bar, sign-in page, browser tab) ----------
 // Kept in the settings table, not in the code: empty falls back to the built-in name.
 const NAME_KEY = 'portal_name_json';
-export type PortalName = { en: string; ar: string };
+export type PortalName = { en: string; ar: string; logo?: string | null };
+const LOGO_PREFIX = 'portal_logo:';
+const MAX_LOGO = 400_000;
 
 export async function getPortalName(db: D1Database): Promise<PortalName> {
   const r = await one<{ value: string }>(db, `SELECT value FROM settings WHERE key = ?`, NAME_KEY);
   let v: Partial<PortalName> = {};
   try { v = r ? (JSON.parse(r.value) as Partial<PortalName>) : {}; } catch { /* default */ }
-  return { en: typeof v.en === 'string' ? v.en : '', ar: typeof v.ar === 'string' ? v.ar : '' };
+  return { en: typeof v.en === 'string' ? v.en : '', ar: typeof v.ar === 'string' ? v.ar : '', logo: validId(v.logo) ? v.logo : null };
 }
 
 /** body: {en, ar}; an empty name goes back to the built-in one. */
 export async function setPortalName(db: D1Database, actorId: number, body: Obj): Promise<PortalName> {
   const clean = (x: unknown) => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim() : '');
-  const name: PortalName = { en: clean(body.en), ar: clean(body.ar) };
+  const name: PortalName = { en: clean(body.en), ar: clean(body.ar), logo: (await getPortalName(db)).logo ?? null };
   if (name.en.length > 60 || name.ar.length > 60) throw bad('the name must be 60 characters or fewer');
   await batch(db, [
     db.prepare(`INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(NAME_KEY, JSON.stringify(name)),
     auditStatement(db, actorId, 'portal_name.set', {}, name),
   ]);
   return name;
+}
+
+// ---------- the logo next to the portal's name (uploaded by the admin, kept in the database) ----------
+
+/** The logo image (public: shown before sign-in too). */
+export async function portalLogoFile(db: D1Database, id: string): Promise<{ type: string; bytes: Uint8Array<ArrayBuffer> } | null> {
+  if (!validId(id)) return null;
+  const r = await one<{ value: string }>(db, `SELECT value FROM settings WHERE key = ?`, LOGO_PREFIX + id);
+  let data = '';
+  try { data = r ? String((JSON.parse(r.value) as { data?: string }).data ?? '') : ''; } catch { data = ''; }
+  const m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(data);
+  if (!m) return null;
+  const bin = atob(m[2]!);
+  const bytes = new Uint8Array(new ArrayBuffer(bin.length));
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return { type: m[1]!, bytes };
+}
+
+/** body: {data: a PNG, JPEG or WebP data URL} sets the logo; {data: null} removes it. */
+export async function setPortalLogo(db: D1Database, actorId: number, body: Obj): Promise<PortalName> {
+  const cur = await getPortalName(db);
+  const stmts: D1PreparedStatement[] = [];
+  if (cur.logo) stmts.push(db.prepare(`DELETE FROM settings WHERE key = ?`).bind(LOGO_PREFIX + cur.logo));
+  let logo: string | null = null;
+  if (body.data !== null) {
+    if (typeof body.data !== 'string' || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(body.data)) throw bad('the logo must be a PNG, JPEG or WebP image');
+    if (body.data.length > MAX_LOGO) throw bad('the logo is too large (at most about 300 KB)');
+    logo = (Date.now().toString(36) + Math.random().toString(36).slice(2, 8)).slice(0, 24);
+    stmts.push(db.prepare(`INSERT INTO settings(key, value) VALUES (?, ?)`).bind(LOGO_PREFIX + logo, JSON.stringify({ id: logo, data: body.data })));
+  }
+  const next: PortalName = { ...cur, logo };
+  stmts.push(
+    db.prepare(`INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(NAME_KEY, JSON.stringify(next)),
+    auditStatement(db, actorId, logo ? 'portal_logo.set' : 'portal_logo.delete', {}, { logo }),
+  );
+  await batch(db, stmts);
+  return next;
 }

@@ -19,7 +19,7 @@ import {
 } from '../auth';
 import { batch, one, run } from '../db';
 import { auditStatement } from '../services/audit';
-import { getLoginLook, getPortalName, loginImageFile } from '../services/loginLook';
+import { getLoginLook, getPortalName, portalLogoFile, loginImageFile } from '../services/loginLook';
 
 const MAX_USERNAME = 100;
 const MAX_PASSWORD = 1024;
@@ -146,6 +146,12 @@ auth.post('/api/auth/logout', async (c) => {
 auth.get('/api/login-look', async (c) => c.json(await getLoginLook(c.env.DB)));
 // Public: the portal's name the admin set (shown before sign-in too).
 auth.get('/api/portal-name', async (c) => c.json(await getPortalName(c.env.DB)));
+// Public: the logo next to the portal's name. Ids are new for every upload, so it can be cached long.
+auth.get('/api/portal-logo/:id', async (c) => {
+  const f = await portalLogoFile(c.env.DB, c.req.param('id'));
+  if (!f) return c.json({ error: 'not_found' }, 404);
+  return new Response(f.bytes, { headers: { 'content-type': f.type, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } });
+});
 // Public too: an uploaded background image. Ids are new for every upload, so it can be cached long.
 auth.get('/api/login-image/:id', async (c) => {
   const f = await loginImageFile(c.env.DB, c.req.param('id'));

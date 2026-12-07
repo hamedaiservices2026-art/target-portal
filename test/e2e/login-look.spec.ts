@@ -9,10 +9,10 @@ async function signIn(page: Page, user: { username: string; password: string }) 
   await page.getByRole('button', { name: 'Sign in' }).click();
 }
 
-test('the sign-in page shows the logo, the new name and background 1 by default', async ({ page }) => {
+test('the sign-in page shows the name and background 1 by default (no logo ships with the code)', async ({ page }) => {
   await page.goto('/login');
   await expect(page.getByTestId('login-bg-1')).toBeVisible();
-  await expect(page.locator('.login-badge img')).toHaveAttribute('src', '/login/logo.png');
+  await expect(page.locator('.login-badge')).toHaveCount(0);
   await expect(page.locator('.login-name')).toHaveText('Target Management');
   await expect(page).toHaveTitle('Target Management');
 });

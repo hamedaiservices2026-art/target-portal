@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useLocation } from 'preact-iso';
-import { t, useLang, type TextKey } from '../i18n';
+import { portalLogo, t, useLang, type TextKey } from '../i18n';
 import { loadSession, logout, useSession } from '../session';
 import { api } from '../api';
 import { tc } from '../cycle/i18n';
@@ -62,7 +62,7 @@ export function Layout({ children }: { children?: ComponentChildren }) {
         </div>
       )}
       <header class="topbar">
-        <a class="logo" href="/">{t('appName')}</a>
+        <a class="logo" href="/">{portalLogo() && <img class="logo-img" src={portalLogo()!} alt="" data-testid="portal-logo" />}{t('appName')}</a>
         <span class="user" data-testid="user-name">
           {user?.name}
           <span class="role">{isAdmin ? t('roleAdmin') : t('roleManager')}</span>

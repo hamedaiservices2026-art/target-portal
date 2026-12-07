@@ -1,9 +1,9 @@
 // The five sign-in page backgrounds. The admin picks one (Settings > Sign-in page);
 // every user then sees it. Pure SVG, so it scales to any screen and loads instantly.
 // The decoration sits on the left; the sign-in card sits on the right (see styles.css).
-import type { TextKey } from '../i18n';
+import { portalLogo, type TextKey } from '../i18n';
 
-export const LOGO_SRC = '/login/logo.png';
+// No logo ships with the code: the one the admin uploads (Settings › Sign-in page) is used.
 export const BACKGROUND_IDS = [1, 2, 3, 4, 5] as const;
 export type BackgroundId = (typeof BACKGROUND_IDS)[number];
 
@@ -24,7 +24,7 @@ function Badge({ cx, cy, r }: { cx: number; cy: number; r: number }) {
     <g>
       <circle cx={cx} cy={cy + 6} r={r} fill="rgba(0,0,0,.25)" />
       <circle cx={cx} cy={cy} r={r} fill="#fff" />
-      <image href={LOGO_SRC} x={cx - s / 2} y={cy - (s * 0.86) / 2} width={s} height={s * 0.86} preserveAspectRatio="xMidYMid meet" />
+      {portalLogo() && <image href={portalLogo()!} x={cx - s / 2} y={cy - (s * 0.86) / 2} width={s} height={s * 0.86} preserveAspectRatio="xMidYMid meet" />}
     </g>
   );
 }

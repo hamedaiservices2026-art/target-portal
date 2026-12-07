@@ -77,14 +77,20 @@ export function setLang(lang: Lang): void {
 
 /** The portal's name the admin set (Settings › Sign-in page); empty = the built-in name. */
 let portalName: Partial<Record<Lang, string>> = {};
-export function setPortalName(n: Partial<Record<Lang, string>>): void {
-  portalName = n;
+let logoId: string | null = null;
+/** The logo the admin uploaded (Settings › Sign-in page), as an image address; null: none. */
+export function portalLogo(): string | null {
+  return logoId ? `/api/portal-logo/${encodeURIComponent(logoId)}` : null;
+}
+export function setPortalName(n: Partial<Record<Lang, string>> & { logo?: string | null }): void {
+  portalName = { en: n.en, ar: n.ar };
+  logoId = typeof n.logo === 'string' && n.logo ? n.logo : null;
   const name = n[current]?.trim() || n.en?.trim();
   if (typeof document !== 'undefined') document.title = name || tables[current].appName;
   listeners.forEach((fn) => fn());
 }
 export function loadPortalName(): void {
-  void api<Partial<Record<Lang, string>>>('GET', '/api/portal-name').then(setPortalName).catch(() => undefined);
+  void api<Partial<Record<Lang, string>> & { logo?: string | null }>('GET', '/api/portal-name').then(setPortalName).catch(() => undefined);
 }
 
 export function t(key: TextKey): string {
