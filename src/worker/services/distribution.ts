@@ -62,6 +62,8 @@ export interface Workspace {
   byHead?: boolean;
   /** Key Account: where the target the Admin sent for this person's routes came from, by pack. */
   kaParts?: { ops: Grid; ratio: Grid; uplift: Grid; tt: Grid; ttMonths?: string[] };
+  /** Key Account: the TT cases in each team member's target by pack, and the TT months averaged. */
+  kaTt?: { months: string[]; byChild: Record<string, Grid> };
 }
 
 export type BranchNode = { nodeId: number; parentId: number | null; name: string; manager: string; status: NodeStatus; totals: Grid };
@@ -454,6 +456,7 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
   const rc = ruleContext(d, nodeId, childLabels(d, children.map((c) => c.key)));
   const wsRow = await one<{ workspace: string | null }>(db, `SELECT workspace FROM departments WHERE id = ?`, d.deptId);
   const kaParts = wsRow?.workspace === 'ka' ? await kaPartsOf(db, d, nodeId) : null;
+  const kaTt = wsRow?.workspace === 'ka' ? await kaTtByChild(db, d, nodeId) : null;
   return {
     month: d.month,
     node: { id: nodeId, name: node.name, status: node.status, deptCode: d.deptCode, deptId: d.deptId, level: rc.level, workspace: wsRow?.workspace === 'ka' ? 'ka' : 'ops' },
@@ -470,6 +473,7 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
     ...(node.parent_id === null && d.headTeam ? { team: { mode: node.team_mode === 'team' ? 'team' as const : 'managers' as const, mine: actsAs(user, node.manager_user_id) } } : {}),
     ...(node.parent_id !== null && d.headTeam && rootOf(d)?.team_mode === 'team' && !teamHead(d, user) ? { byHead: true } : {}),
     ...(kaParts ? { kaParts } : {}),
+    ...(kaTt ? { kaTt } : {}),
   };
 }
 
@@ -487,6 +491,9 @@ async function kaPartsOf(db: D1Database, d: Dept, nodeId: number): Promise<{ ops
     if (Array.isArray(n?.ttMonths)) ttMonths = n.ttMonths.filter((m): m is string => typeof m === 'string' && /^\d{4}-\d{2}$/.test(m));
   } catch { parts = null; }
   if (!parts || typeof parts !== 'object') return null;
+  // The TT the Head picked replaces the Admin's.
+  const head = await headTtOf(db, d);
+  if (head) ttMonths = head.months;
   const ids = [nodeId];
   for (let i = 0; i < ids.length && i < 5000; i++) ids.push(...(d.childNodes.get(ids[i]!) ?? []));
   const out = { ops: {} as Grid, ratio: {} as Grid, uplift: {} as Grid, tt: {} as Grid };
@@ -501,11 +508,55 @@ async function kaPartsOf(db: D1Database, d: Dept, nodeId: number): Promise<{ ops
         out.ops[p] = (out.ops[p] ?? 0) + (Number(v[0]) || 0);
         out.ratio[p] = (out.ratio[p] ?? 0) + (Number(v[1]) || 0);
         out.uplift[p] = (out.uplift[p] ?? 0) + (Number(v[2]) || 0);
-        if (v[3]) out.tt[p] = (out.tt[p] ?? 0) + (Number(v[3]) || 0);
+        if (!head && v[3]) out.tt[p] = (out.tt[p] ?? 0) + (Number(v[3]) || 0);
       }
+      if (head) for (const [p, n] of Object.entries(head.byRoute[l.route_code] ?? {})) { any = true; out.tt[p] = (out.tt[p] ?? 0) + Math.round(n); }
     }
   }
   return any ? { ...out, ...(ttMonths.length ? { ttMonths } : {}) } : null;
+}
+
+/** The TT months the Key Account Head picked and the cases they add per route (null: the Admin's stay). */
+async function headTtOf(db: D1Database, d: Dept): Promise<{ months: string[]; byRoute: Record<string, Grid> } | null> {
+  const r = await one<{ j: string | null }>(db, `SELECT head_tt_json AS j FROM head_approvals WHERE period = ? AND dept_id = ?`, d.month.period, d.deptId);
+  try {
+    const v = r?.j ? (JSON.parse(r.j) as { months?: unknown; byRoute?: unknown }) : null;
+    if (!v || !Array.isArray(v.months) || !v.byRoute || typeof v.byRoute !== 'object') return null;
+    return { months: v.months.filter((m): m is string => typeof m === 'string'), byRoute: v.byRoute as Record<string, Grid> };
+  } catch { return null; }
+}
+
+/** Key Account: the TT cases in each team member's target, by pack (the Head's TT months, else the Admin's). */
+async function kaTtByChild(db: D1Database, d: Dept, nodeId: number): Promise<{ months: string[]; byChild: Record<string, Grid> } | null> {
+  let src = await headTtOf(db, d);
+  if (!src) {
+    const row = await one<{ n: string | null }>(db, `SELECT calc_notes AS n FROM cycles WHERE ws = 'ka' AND period = ?`, d.month.period);
+    try {
+      const n = row?.n ? (JSON.parse(row.n) as { parts?: Record<string, Record<string, unknown>>; ttMonths?: unknown }) : null;
+      const byRoute: Record<string, Grid> = {};
+      for (const [r, g] of Object.entries(n?.parts ?? {})) if (g && typeof g === 'object') for (const [p, v] of Object.entries(g)) if (Array.isArray(v) && Number(v[3])) (byRoute[r] ??= {})[p] = Number(v[3]);
+      const months = Array.isArray(n?.ttMonths) ? n.ttMonths.filter((m): m is string => typeof m === 'string') : [];
+      src = Object.keys(byRoute).length || months.length ? { months, byRoute } : null;
+    } catch { src = null; }
+  }
+  if (!src) return null;
+  const sumLeaves = (ids: number[]) => {
+    const g: Grid = {};
+    for (const id of ids) for (const l of d.leavesByNode.get(id) ?? []) for (const [p, n] of Object.entries(src!.byRoute[l.route_code] ?? {})) g[p] = (g[p] ?? 0) + Math.round(n);
+    return g;
+  };
+  const byChild: Record<string, Grid> = {};
+  for (const id of d.childNodes.get(nodeId) ?? []) {
+    const ids = [id];
+    for (let i = 0; i < ids.length && i < 5000; i++) ids.push(...(d.childNodes.get(ids[i]!) ?? []));
+    byChild[`n:${id}`] = sumLeaves(ids);
+  }
+  for (const l of d.leavesByNode.get(nodeId) ?? []) {
+    const g: Grid = {};
+    for (const [p, n] of Object.entries(src.byRoute[l.route_code] ?? {})) g[p] = Math.round(n);
+    byChild[`l:${l.leaf_id}`] = g;
+  }
+  return { months: src.months, byChild };
 }
 
 export async function getBranch(db: D1Database, user: SessionUser, monthId: number, nodeId: number): Promise<BranchNode[]> {

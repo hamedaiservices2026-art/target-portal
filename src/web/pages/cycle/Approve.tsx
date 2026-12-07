@@ -13,7 +13,7 @@ import { fmtDateTime } from '../../format';
 import { fmtNum, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
 import { useAsync } from '../../cycle/load';
-import { fmtCases, Tabs, WS_LABEL } from '../../cycle/ui';
+import { fmtCases, MonthPicker, Tabs, WS_LABEL } from '../../cycle/ui';
 import { TableWrap } from '../../components/TableWrap';
 
 type Summary = {
@@ -261,9 +261,79 @@ export function Approve() {
   );
 }
 
-/** The Key Account Head's uplift box on their Distribute screen (before they send to the managers). */
+/** The Key Account Head's box on their Distribute screen (before they send to the managers): the % and the TT months. */
 export function KaUpliftOnDistribute({ nodeId, onDone }: { nodeId: number; onDone: () => void }) {
   const list = useAsync(() => api<{ approvals: Approval[] }>('GET', '/api/my/approvals'), []);
   const a = list.data?.approvals.find((x) => x.ws === 'ka' && x.rootNodeId === nodeId && x.rootStatus === 'in_progress' && (x.status === 'pending' || x.status === 'approved'));
-  return a ? <KaHeadUplift a={a} inline onDone={() => { list.reload(); onDone(); }} /> : null;
+  return a ? <KaHeadPanel key={`${a.period}${a.deptId}`} a={a} onDone={() => { list.reload(); onDone(); }} /> : null;
+}
+
+type TtInfo = { available: string[]; months: string[]; picked: boolean; kams: { name: string; total: number }[]; unmatched: string[]; total: number | null; floor: number | null; tt: number | null };
+
+/**
+ * Key Account Head: raise or lower the target the Admin sent (%), and pick the TT months whose average
+ * sales are added for each KAM by pack. The new total is shown before saving; it can never be below the
+ * Operation target.
+ */
+function KaHeadPanel({ a, onDone }: { a: Approval; onDone: () => void }) {
+  useLang();
+  const [pct, setPct] = useState(a.headPct != null ? String(a.headPct) : '0');
+  const [months, setMonths] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [ok, setOk] = useState(false);
+  const n = Number(pct.replace(',', '.'));
+  const valid = pct.trim() !== '' && Number.isFinite(n) && n >= -100 && n <= 1000;
+  const q = [months ? `months=${months.join(',')}` : '', valid ? `pct=${n}` : ''].filter(Boolean).join('&');
+  const info = useAsync(() => api<TtInfo>('GET', `/api/cycle/ka/${a.period}/heads/${a.deptId}/tt${q ? `?${q}` : ''}`), [q]);
+  const d = info.data;
+  const shown = months ?? d?.months ?? [];
+  const below = d?.total != null && d.floor != null && d.total < d.floor;
+  const hasTt = !!d && d.available.length > 0;
+  async function save() {
+    setBusy(true);
+    setErr(null);
+    setOk(false);
+    try {
+      if (hasTt) await api('POST', `/api/cycle/ka/${a.period}/heads/${a.deptId}/tt`, { months: shown, pct: n });
+      else await api('POST', `/api/cycle/ka/${a.period}/heads/${a.deptId}/uplift`, { pct: n });
+      setOk(true);
+      onDone();
+    } catch (x) {
+      setErr(errText(x));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section class="card cy-section" data-testid="ka-head-uplift">
+      <div class="cy-section-head"><h2>{tc('kaHeadPanelTitle')}</h2></div>
+      <div class="toolbar">
+        <label class="small">{tc('kaHeadUpliftPct')} <input type="number" step="0.1" value={pct} style={{ width: '6em' }} aria-label={tc('kaHeadUpliftPct')} data-testid="ka-head-pct" onInput={(e) => { setPct(e.currentTarget.value); setOk(false); }} /> %</label>
+        <span class="small">{tc('kaHeadSent')}: <b>{fmtNum(a.sentTotal ?? 0)}</b></span>
+        {d?.floor != null && <span class="small">{tc('kaOpsApproved')}: <b>{fmtNum(d.floor)}</b></span>}
+        {hasTt && d?.tt != null && <span class="small">{tc('kaFromTt')}: <b data-testid="ka-head-tt">{fmtNum(d.tt)}</b></span>}
+        {d?.total != null && <span class="small">{tc('kaHeadNew')}: <b class={below ? 'bad' : ''} data-testid="ka-head-new">{fmtNum(d.total)}</b></span>}
+        <button type="button" class="btn primary" disabled={busy || !valid || below || !d} data-testid="ka-head-save" onClick={() => void save()}>{tc('save')}</button>
+        {ok && <span class="small ok-text" role="status">{tc('saved')}</span>}
+      </div>
+      {below && <div class="banner warn small" data-testid="ka-head-below">{tc('kaHeadBelow')}</div>}
+      {hasTt && (
+        <>
+          <MonthPicker period={a.period} months={shown} onChange={(m) => { setMonths(m); setOk(false); }} available={new Set(d!.available)} title={tc('kaTtMonths')} testid="ka-head-tt-months" />
+          {d!.kams.length > 0 && (
+            <TableWrap><table class="ad-table cy-table" data-testid="ka-head-tt-kams">
+              <thead><tr><th>KAM</th><th class="num">{tc('kaTtAvg')}</th></tr></thead>
+              <tbody>{d!.kams.map((k) => <tr key={k.name}><td>{k.name}</td><td class="num">{fmtNum(k.total)}</td></tr>)}</tbody>
+              <tfoot><tr class="sub l1"><td>{tc('total')}</td><td class="num">{fmtNum(d!.kams.reduce((s, k) => s + k.total, 0))}</td></tr></tfoot>
+            </table></TableWrap>
+          )}
+          {d!.unmatched.length > 0 && <div class="banner warn small">{tc('kaTtNoKam', { names: d!.unmatched.join(', ') })}</div>}
+        </>
+      )}
+      <p class="muted small">{hasTt ? tc('kaHeadPanelHelp') : tc('kaHeadUpliftHelp')}</p>
+      {info.error && <div class="alert" role="alert">{info.error}</div>}
+      {err && <div class="alert" role="alert">{err}</div>}
+    </section>
+  );
 }

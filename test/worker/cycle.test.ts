@@ -280,6 +280,43 @@ describe('target cycle (handover flow)', () => {
     expect(await k1()).toBe(20);
   });
 
+  it('the Key Account Head picks the TT months: their average is added per KAM, replacing the Admin\'s TT', async () => {
+    await api('PUT', `/admin/cycle/ops/${P}/settings`, admin, {});
+    await run(env.DB, `UPDATE cycles SET cd_status = 'submitted', dept_json = ? WHERE ws = 'ops' AND period = ?`, JSON.stringify({ [tt]: { CSD_CANS150: 10 } }), P);
+    expect((await api('PUT', `/admin/cycle/ops/${P}/calc`, admin, { calc: { [tt]: { R1: { CSD_CANS150: 10 } } } })).status).toBe(200);
+    const ka = (await run(env.DB, `INSERT INTO departments(code, name, workspace) VALUES ('KA_TT', 'KA TT', 'ka')`)).lastRowId;
+    const kroot = (await run(env.DB, `INSERT INTO nodes(dept_id, parent_id, name) VALUES (?, NULL, 'KA Head')`, ka)).lastRowId;
+    const kam = (await run(env.DB, `INSERT INTO nodes(dept_id, parent_id, name) VALUES (?, ?, 'Kam One')`, ka, kroot)).lastRowId;
+    await run(env.DB, `INSERT INTO leaves(dept_id, delivery_system, route_code, node_id, label) VALUES (?, 'KA', 'K1', ?, 'K1')`, ka, kam);
+    expect((await api('PUT', `/admin/ka-links/${ka}`, admin, { opsDeptId: tt })).status).toBe(200);
+    await api('PUT', `/admin/cycle/ka/${P}/settings`, admin, {});
+    await run(env.DB, `UPDATE cycles SET dept_json = ? WHERE ws = 'ka' AND period = ?`, JSON.stringify({ [ka]: { CSD_CANS150: 20 } }), P);
+    // The Admin's calculation: 10 from Operation + 10 from TT.
+    expect((await api('PUT', `/admin/cycle/ka/${P}/calc`, admin, { calc: { [ka]: { K1: { CSD_CANS150: 20 } } }, notes: { ttMonths: ['2026-09'], parts: { K1: { CSD_CANS150: [10, 0, 0, 10] } } } })).status).toBe(200);
+    for (const [m, n] of [['2026-09', 10], ['2026-10', 30]] as const) {
+      expect((await api('POST', '/admin/data/ka/months', admin, { kind: 'ka_tt_sales', month: m, values: { byKam: { 'n:kamone': { id: null, name: 'Kam One', packs: { CSD_CANS150: n } } } } })).status).toBe(200);
+    }
+    expect((await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/send`, admin)).status).toBe(200);
+    const k1 = async () => JSON.parse((await one<{ v: string }>(env.DB, `SELECT values_json AS v FROM month_leaves WHERE dept_id = ?`, ka))!.v).CSD_CANS150;
+    expect(await k1()).toBe(20);
+    // The Head sees the TT months on offer, the Admin's months, and what other months would give.
+    const info = await json(await api('GET', `/cycle/ka/${P}/heads/${ka}/tt`, head));
+    expect([info.available, info.months, info.picked, info.kams, info.total, info.floor]).toEqual([['2026-09', '2026-10'], ['2026-09'], false, [{ name: 'Kam One', total: 10 }], 20, 10]);
+    const both = await json(await api('GET', `/cycle/ka/${P}/heads/${ka}/tt?months=2026-09,2026-10&pct=10`, head));
+    expect([both.total, both.tt]).toEqual([31, 20]);
+    expect((await api('POST', `/cycle/ka/${P}/heads/${ka}/tt`, other, { months: ['2026-10'] })).status).toBe(403);
+    expect(await json(await api('POST', `/cycle/ka/${P}/heads/${ka}/tt`, head, { months: ['2026-10'] }))).toEqual({ total: 40, floor: 10, tt: 30 });
+    expect(await k1()).toBe(40);
+    // The % moves the part from Operation only; the TT stays.
+    expect((await json(await api('POST', `/cycle/ka/${P}/heads/${ka}/uplift`, head, { pct: 10 }))).total).toBe(41);
+    expect(await k1()).toBe(41);
+    // The Distribute screen shows each KAM's TT, and where the target comes from uses the Head's months.
+    const month = (await one<{ id: number }>(env.DB, `SELECT id FROM months WHERE period = ?`, P))!.id;
+    const ws = await json(await api('GET', `/months/${month}/nodes/${kroot}`, head));
+    expect(ws.kaTt).toEqual({ months: ['2026-10'], byChild: { [`n:${kam}`]: { CSD_CANS150: 30 } } });
+    expect([ws.kaParts.tt, ws.kaParts.ttMonths]).toEqual([{ CSD_CANS150: 30 }, ['2026-10']]);
+  });
+
   it('a Key Account department made after the month opened is sent; approving Operation also approves it and the KAM gets the turn', async () => {
     await api('PUT', `/admin/cycle/ops/${P}/settings`, admin, {});
     await run(env.DB, `UPDATE cycles SET cd_status = 'submitted', dept_json = ? WHERE ws = 'ops' AND period = ?`, JSON.stringify({ [tt]: { CSD_CANS150: 10 }, [mt]: { CSD_CANS150: 5 } }), P);

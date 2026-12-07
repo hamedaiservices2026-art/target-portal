@@ -7,7 +7,7 @@ import { requireUser, type AppEnv } from '../auth';
 import { h, p, type Ctx } from './handler';
 import { benchmarks, salesMonths, setSalesman } from '../services/benchmarks';
 import {
-  addCases, applyCalc, deptPackCases, approveHeadAll, finalRoutes, getCalc, headUplift, getCycle, getProgress, headSummary, listCycles, myApprovals, recallFromCd, resendShifted, restartHead, shiftToCd, returnFromCd, revertCycle, returnHead,
+  addCases, applyCalc, deptPackCases, approveHeadAll, finalRoutes, getCalc, headUplift, headTt, headTtInfo, getCycle, getProgress, headSummary, listCycles, myApprovals, recallFromCd, resendShifted, restartHead, shiftToCd, returnFromCd, revertCycle, returnHead,
   saveCd, saveSettings, sendToCd, sendToHeadAll, setDeptTarget, submitCd,
 } from '../services/cycle';
 import {
@@ -148,6 +148,10 @@ cycle.post('/api/cycle/:ws/:period/cd/return', h(async (c, db, _me, body) => {
 }));
 cycle.post('/api/cycle/:ws/:period/heads/:deptId/approve', h(async (c, db) =>
   c.json({ ok: true, ...(await approveHeadAll(db, c.env, c.var.user, ws(c), per(c), parseId(p(c, 'deptId')))) })));
+cycle.get('/api/cycle/ka/:period/heads/:deptId/tt', h(async (c, db) =>
+  c.json(await headTtInfo(db, c.var.user, per(c), parseId(p(c, 'deptId')), c.req.query('months'), c.req.query('pct')))));
+cycle.post('/api/cycle/ka/:period/heads/:deptId/tt', h(async (c, db, _me, body) =>
+  c.json(await headTt(db, c.var.user, per(c), parseId(p(c, 'deptId')), await body()))));
 cycle.post('/api/cycle/ka/:period/heads/:deptId/uplift', h(async (c, db, _me, body) =>
   c.json(await headUplift(db, c.var.user, per(c), parseId(p(c, 'deptId')), await body()))));
 cycle.post('/api/cycle/:ws/:period/heads/:deptId/return', h(async (c, db, _me, body) => {

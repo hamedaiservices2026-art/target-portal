@@ -19,7 +19,7 @@ import { statusText } from '../components/StatusBadge';
 import { StatusPill } from '../components/StatusPill';
 import { fmtDeadline, fmtPeriod } from '../format';
 import { fmtNum, t, tf, useLang, type TextKey } from '../i18n';
-import { BenchControls, ByCategory, CommissionView, DownloadTables, type SplitMethod, SalesmanPanel, ShiftBar, SplitBar, useBench } from './cycle/DistributeExtras';
+import { BenchControls, BenchTt, ByCategory, CommissionView, DownloadTables, type SplitMethod, SalesmanPanel, ShiftBar, SplitBar, useBench } from './cycle/DistributeExtras';
 import { tc } from '../cycle/i18n';
 import { TeamModeBar } from './cycle/TeamMode';
 import { KaUpliftOnDistribute } from './cycle/Approve';
@@ -499,6 +499,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   const failedPacks = failed ? Object.entries(failed).filter(([, c]) => !c.ok) : [];
 
   return (
+    <BenchTt.Provider value={!!ws.kaTt && bench.on}>
     <section class="distribute">
       <div class="ds-head">
         <div>
@@ -657,5 +658,6 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       />
       {editable && <p class="foot">{t('dsFoot')}</p>}
     </section>
+    </BenchTt.Provider>
   );
 }

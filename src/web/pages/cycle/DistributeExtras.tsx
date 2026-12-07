@@ -2,7 +2,8 @@
 // category" (categories open to their sub categories), the "Show average
 // sales, YAGO and PAGO" benchmarks per team member, and the supervisor's
 // salesman corrections.
-import { useMemo, useState } from 'preact/hooks';
+import { createContext } from 'preact';
+import { useContext, useMemo, useState } from 'preact/hooks';
 import { largestRemainder } from '../../../shared/rounding';
 import { CATEGORIES, type Category } from '../../../shared/calc';
 import { subCategoryByName, subsOf } from '../../../shared/calc/packs';
@@ -22,7 +23,9 @@ import { writeXlsxSheets, type HeadKind } from '../../excel';
 import { TableWrap } from '../../components/TableWrap';
 
 type PackMeta = Record<string, { grp: string; sub: string | null; comm?: string | null }>;
-type Bench = { avg: number; pago: number; yago: number; prev?: number; sum?: number };
+type Bench = { avg: number; pago: number; yago: number; prev?: number; sum?: number; tt?: number };
+/** Key Account: a 4th benchmark column, the TT average sales in each member's target. */
+export const BenchTt = createContext(false);
 type BenchRow = [string, string, number | null, number | null, number | null, (number | null)?, (number | null)?];
 /** A member's sales benchmark for a pack (or undefined when the benchmarks are off). */
 export type BenchFn = (pack: string, i: number) => Bench | undefined;
@@ -60,7 +63,10 @@ export function useBench(ws: Workspace | null, mid: string, nid: string) {
       const i = idx.get(child);
       if (i !== undefined) m.set(`${p}|${i}`, { avg: avg ?? 0, pago: pago ?? 0, yago: yago ?? 0, prev: prev ?? 0, sum: sum ?? 0 });
     }
-    return (p, i) => m.get(`${p}|${i}`) ?? ZERO;
+    const tt = ws.kaTt?.byChild;
+    if (!tt) return (p, i) => m.get(`${p}|${i}`) ?? ZERO;
+    const keys = ws.children.map((c) => c.key);
+    return (p, i) => ({ ...(m.get(`${p}|${i}`) ?? ZERO), tt: tt[keys[i] ?? '']?.[p] ?? 0 });
   }, [on, data.data, ws]);
   return { on, setOn, months, setMonths, available: avail.data ? new Set(avail.data.months) : null, error: data.error, fn };
 }
@@ -83,19 +89,21 @@ export function BenchControls({ ws, b }: { ws: Workspace; b: BenchState }) {
 }
 
 export function sumBench(list: (Bench | undefined)[]): Bench {
-  const t = { avg: 0, pago: 0, yago: 0, sum: 0 };
-  for (const b of list) if (b) { t.avg += b.avg; t.pago += b.pago; t.yago += b.yago; t.sum += b.sum ?? 0; }
+  const t: Bench = { avg: 0, pago: 0, yago: 0, sum: 0 };
+  for (const b of list) if (b) { t.avg += b.avg; t.pago += b.pago; t.yago += b.yago; t.sum = (t.sum ?? 0) + (b.sum ?? 0); if (b.tt !== undefined) t.tt = (t.tt ?? 0) + b.tt; }
   return t;
 }
 
 /** The three benchmark column headers (after the target, and after each team member). */
 export function BenchHead({ team }: { team?: boolean }) {
   useLang();
+  const tt = useContext(BenchTt);
   return (
     <>
       <th scope="col" class={`bench${team ? '' : ' pb'}`}>{tc('avgSales')}</th>
       <th scope="col" class={`bench${team ? '' : ' pb'}`}>PAGO</th>
       <th scope="col" class={`bench${team ? '' : ' pb'}`}>YAGO</th>
+      {tt && <th scope="col" class={`bench tt${team ? '' : ' pb'}`} data-testid="bench-tt-head">{tc('benchTt')}</th>}
     </>
   );
 }
@@ -111,7 +119,8 @@ export function BenchCells({ v, b, team }: { v: number; b: Bench; team?: boolean
       </td>
     );
   };
-  return <>{cell(b.avg, 'a')}{cell(b.pago, 'p')}{cell(b.yago, 'y')}</>;
+  const tt = useContext(BenchTt);
+  return <>{cell(b.avg, 'a')}{cell(b.pago, 'p')}{cell(b.yago, 'y')}{tt && <td key="t" class={`num bench tt${team ? '' : ' pb'}`}>{fmtNum(Math.round(b.tt ?? 0))}</td>}</>;
 }
 
 /** "Avg · PAGO · YAGO" under a number, each with the gap of the target against it. */

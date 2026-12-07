@@ -578,9 +578,8 @@ export function parsePrevTargets(rows: unknown[][], idx: PackIndex): PrevTargets
   return { data, extra, checks };
 }
 
-/** TT sales for Key Accounts, one month: per KAM (key = KAM ID, else the KAM name squashed), the KAM's name and cases by pack. */
-export type KamTtMonth = { byKam: Record<string, { id: string | null; name: string; packs: Record<string, number> }> };
-export const kamKey = (id: string | null | undefined, name: string | null | undefined): string => (id && String(id).trim() ? `id:${String(id).trim()}` : `n:${squash(name)}`);
+import { kamKey, type KamTtMonth } from '../../shared/calc/kaTt';
+export type { KamTtMonth } from '../../shared/calc/kaTt';
 
 /** Year Month, KAM ID, KAM Name, Sales Target Category, Cases: the TT department's sales for each KAM. */
 export function parseKamTtSales(rows: unknown[][], idx: PackIndex): { byMonth: Record<Month, KamTtMonth>; checks: Check[] } {

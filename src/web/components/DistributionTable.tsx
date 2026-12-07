@@ -3,12 +3,13 @@
 // a component that only re-renders when its own props change, so typing in
 // one cell does not redraw the other 41 packs.
 import { Component, type ComponentChild } from 'preact';
+import { useContext } from 'preact/hooks';
 import type { PackCheck } from '../../shared/rules';
 import type { PackGroup } from '../../shared/types';
 import { fmtNum, t, tf, type Lang, type TextKey } from '../i18n';
 import { FilterRow, type FilterLabels, type FilterState } from './Filters';
 import { StatusBadge } from './StatusBadge';
-import { BenchCells, BenchHead, sumBench, type BenchFn } from '../pages/cycle/DistributeExtras';
+import { BenchCells, BenchHead, BenchTt, sumBench, type BenchFn } from '../pages/cycle/DistributeExtras';
 import { tc } from '../cycle/i18n';
 import { TableWrap } from './TableWrap';
 
@@ -162,7 +163,8 @@ export function DistributionTable(props: {
   bench?: BenchFn;
 }) {
   const { groups, members, vis, totals, starts, raw, info, collapsed, editable, lang } = props;
-  const nb = props.bench ? 3 : 0;
+  const benchTt = useContext(BenchTt);
+  const nb = props.bench ? (benchTt ? 4 : 3) : 0;
   const cols = vis.length * (1 + nb) + nb + 6;
   const rows = [];
   for (const g of groups) {

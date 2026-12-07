@@ -66,6 +66,8 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  /** Departments the last Apply skipped: their target is already with the Head. */
+  const [keptNames, setKeptNames] = useState<string[]>([]);
 
   const avail = useAsync(() => api<{ months: string[] }>('GET', '/api/data/ka/sales-months'), []);
   const data = useAsync(async () => {
@@ -300,6 +302,7 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
         ...(Object.keys(parts).length ? { parts } : {}) };
       const out = await api<{ applied: string[]; kept: string[] }>('PUT', `/api/admin/cycle/ka/${period}/calc`, { calc: routes, notes });
       setMsg(`${tc('calcApplied', { n: out.applied.length, kept: out.kept.length })} ${tc('calcAppliedNext')}`);
+      setKeptNames(out.kept.map((d) => org.depts.find((x) => String(x.id) === d)?.name ?? d));
       reload();
     } catch (x) {
       setErr(errText(x));
@@ -466,6 +469,7 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
         </Section>
       )}
       {msg && <div class="banner ok" role="status" data-testid="calc-applied">{msg} <a class="btn primary" data-testid="go-ops-send" href={`/admin/cycle/ops/${period}?tab=control`}>{tc('nsKaSendFromOpsGo')}</a>{onNext ? null : null}</div>}
+      {keptNames.length > 0 && <div class="banner warn" role="alert" data-testid="ka-kept">{tc('kaKeptWarn', { names: keptNames.join(', ') })} <a class="btn" href={`/admin/cycle/ka/${period}?tab=control`}>{tc('kaKeptGo')}</a></div>}
       {err && <div class="alert" role="alert">{err}</div>}
       {lines.length > 0 && (
         <div class="actions cy-end">

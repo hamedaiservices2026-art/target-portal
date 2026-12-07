@@ -13,7 +13,8 @@ import type { SessionUser, Workspace } from '../auth';
 import { all, one } from '../db';
 import type { Env } from '../index';
 import { auditStatement } from './audit';
-import { month as parseMonth } from './cycleData';
+import { month as parseMonth, readMonthData, readOrg } from './cycleData';
+import { ttAddByRoute, type KamTtMonth } from '../../shared/calc/kaTt';
 import { ApiError, bad, forbidden, notFound, writeBatch, type Obj } from './masters';
 import { createMonth, resetDept, startDept } from './months';
 import { submitNode } from './distribution';
@@ -730,6 +731,12 @@ export async function applyCalc(db: D1Database, actorId: number, ws: Workspace, 
   }
   const json = JSON.stringify(next);
   if (json.length > MAX_CALC_JSON) throw new ApiError(413, { error: 'too_many_rows', detail: 'the calculation is too large' });
+  // Key Account: the "where your target comes from" parts of a department kept (already with its Head) stay as sent.
+  if (kept.length && body.notes && typeof body.notes === 'object' && (body.notes as Obj).parts && typeof (body.notes as Obj).parts === 'object') {
+    const old = parseJson<{ parts?: Record<string, unknown> }>(c.calc_notes)?.parts ?? {};
+    const parts = (body.notes as Obj).parts as Record<string, unknown>;
+    for (const d of kept) for (const r of routesOf.get(d) ?? []) { if (old[r] !== undefined) parts[r] = old[r]; else delete parts[r]; }
+  }
   // Notes too long to keep whole are left out (a cut would not be JSON any more).
   const nj = body.notes === undefined ? null : JSON.stringify(body.notes);
   const notes = nj !== null && nj.length <= 1_500_000 ? nj : null;
@@ -844,7 +851,7 @@ export async function sendToHead(db: D1Database, actorId: number, ws: Workspace,
       `INSERT INTO head_approvals(period, dept_id, status, sent_total, sent_json, sent_at, decided_at, comment)
        VALUES (?, ?, 'pending', ?, ?, ?, NULL, NULL)
        ON CONFLICT(period, dept_id) DO UPDATE SET status = 'pending', sent_total = excluded.sent_total, sent_json = excluded.sent_json,
-         sent_at = excluded.sent_at, decided_at = NULL, comment = NULL`,
+         sent_at = excluded.sent_at, decided_at = NULL, comment = NULL, head_pct = NULL, head_total = NULL, head_tt_json = NULL`,
     ).bind(period, deptId, total, JSON.stringify(byCat), now),
     auditStatement(db, actorId, 'cycle.head_send', { monthId: m.id }, { ws, period, deptId, total }),
     notifySql(db, `SELECT manager_user_id FROM nodes WHERE dept_id = ? AND parent_id IS NULL`, [deptId], 'head_sent',
@@ -1007,50 +1014,157 @@ async function kaOpsFloor(db: D1Database, period: string, kaDeptId: number): Pro
   return g ? Object.values(g).reduce((a, n) => a + (Number(n) || 0), 0) : null;
 }
 
-/**
- * Key Account: the Head raises (or lowers) the target the Admin sent by a % on every pack and KAE, before
- * approving. Never below the linked Operation department's target. Recomputed from the target as sent,
- * so 0 % goes back to it. The Head's split starts again from the new numbers.
- */
-export async function headUplift(db: D1Database, user: SessionUser, periodRaw: string, deptId: number, body: Obj): Promise<{ pct: number; total: number; floor: number | null }> {
-  const period = parseMonth(periodRaw, 'period');
-  const pct = body.pct;
-  if (typeof pct !== 'number' || !Number.isFinite(pct) || pct < -100 || pct > 1000) throw bad('pct must be a % from -100 to 1000');
+type Grid = Record<string, number>;
+/** The TT the Head picked: the months and the cases they add per route and pack. */
+type HeadTt = { months: string[]; byRoute: Record<string, Grid> };
+
+/** The Head's month and root, checked: the target can change only before the Head distributes it. */
+async function kaHeadTurn(db: D1Database, user: SessionUser, period: string, deptId: number): Promise<{ monthId: number; rootId: number }> {
   const h = await headContext(db, user, 'ka', period, deptId);
   if (!h.month_id) throw conflict('the month is not open');
   const root = await one<{ node_id: number; status: string }>(db,
     `SELECT node_id, status FROM month_nodes WHERE month_id = ? AND dept_id = ? AND parent_id IS NULL`, h.month_id, deptId);
   if (!root || root.status !== 'in_progress') throw conflict('the target can be changed only before you distribute it');
+  return { monthId: h.month_id, rootId: root.node_id };
+}
+
+/** The Admin's calculation notes of the Key Account cycle: the TT per route and pack, the sales months, the TT months. */
+async function kaNotes(db: D1Database, period: string): Promise<{ adminTt: Record<string, Grid>; months: string[]; ttMonths: string[] }> {
+  const row = await one<{ n: string | null; s: string | null }>(db, `SELECT calc_notes AS n, settings_json AS s FROM cycles WHERE ws = 'ka' AND period = ?`, period);
+  const n = parseJson<{ parts?: Record<string, Record<string, unknown>>; months?: unknown; ttMonths?: unknown }>(row?.n ?? null) ?? {};
+  const st = parseJson<{ avgMonths?: unknown }>(row?.s ?? null) ?? {};
+  const adminTt: Record<string, Grid> = {};
+  for (const [r, g] of Object.entries(n.parts ?? {})) {
+    if (!g || typeof g !== 'object') continue;
+    for (const [p, v] of Object.entries(g)) if (Array.isArray(v) && Number(v[3])) (adminTt[r] ??= {})[p] = Number(v[3]);
+  }
+  const ms = (x: unknown) => (Array.isArray(x) ? x.filter((m): m is string => typeof m === 'string' && /^\d{4}-\d{2}$/.test(m)) : []);
+  const months = ms(n.months).length ? ms(n.months) : ms(st.avgMonths);
+  return { adminTt, months, ttMonths: ms(n.ttMonths) };
+}
+
+/** The TT average of the months for each KAM of the department, shared to the KAEs by their Key Account sales. */
+async function deptTt(db: D1Database, period: string, deptId: number, months: string[]): Promise<{ byRoute: Record<string, Grid>; kams: { name: string; total: number }[]; unmatched: string[] }> {
+  const org = await readOrg(db, 'ka');
+  const sub = { nodes: org.nodes.filter((x) => x.deptId === deptId), leaves: org.leaves.filter((x) => x.deptId === deptId) };
+  const tt = parseJson<Record<string, KamTtMonth>>(await readMonthData(db, 'ka', 'ka_tt_sales')) ?? {};
+  const { months: salesMonths } = await kaNotes(db, period);
+  const sales = new Map<string, Grid>();
+  if (salesMonths.length) {
+    for (const r of await all<{ route_code: string; values_json: string }>(db,
+      `SELECT route_code, values_json FROM data_routes WHERE ws = 'ka' AND kind = 'sales' AND month IN (SELECT value FROM json_each(?))
+         AND route_code IN (SELECT route_code FROM leaves WHERE dept_id = ?)`, JSON.stringify(salesMonths), deptId)) {
+      const g = sales.get(r.route_code) ?? {};
+      for (const [p, n] of Object.entries(parseJson<Grid>(r.values_json) ?? {})) g[p] = (g[p] ?? 0) + (Number(n) || 0);
+      sales.set(r.route_code, g);
+    }
+  }
+  const res = ttAddByRoute(sub, tt, months, (r) => sales.get(r) ?? {});
+  const tot = (g: Grid) => Object.values(g).reduce((a, b) => a + b, 0);
+  return { byRoute: res.byRoute, kams: res.kams.map((k) => ({ name: k.name, total: Math.round(tot(k.avg)) })), unmatched: res.unmatched.map((k) => k.name) };
+}
+
+/**
+ * The Key Account Head's target from the Admin's (as sent): the part before the TT goes up or down by
+ * `pct`, then the TT is added (the Head's TT months when picked, else the Admin's). Never below the
+ * linked Operation department's target. `write`: saved, and the Head's split starts again from it.
+ */
+async function kaHeadRecompute(db: D1Database, user: SessionUser, period: string, deptId: number, pct: number, headTt: HeadTt | null, write: boolean, audit: string): Promise<{ total: number; floor: number | null; tt: number }> {
+  const { monthId, rootId } = await kaHeadTurn(db, user, period, deptId);
   const calcRow = await one<{ j: string | null }>(db,
     `SELECT json_extract(calc_json, '$."' || ? || '"') AS j FROM cycles WHERE ws = 'ka' AND period = ?`, String(deptId), period);
-  const calc = parseJson<Record<string, Record<string, number>>>(calcRow?.j ?? null) ?? {};
+  const calc = parseJson<Record<string, Grid>>(calcRow?.j ?? null) ?? {};
+  const { adminTt } = await kaNotes(db, period);
   const leaves = await all<{ leaf_id: number; route_code: string; values_json: string }>(db,
-    `SELECT leaf_id, route_code, values_json FROM month_leaves WHERE month_id = ? AND dept_id = ?`, h.month_id, deptId);
+    `SELECT leaf_id, route_code, values_json FROM month_leaves WHERE month_id = ? AND dept_id = ?`, monthId, deptId);
   const f = 1 + pct / 100;
   let tot = 0;
+  let ttTot = 0;
   const rows = leaves.map((l) => {
-    const now = parseJson<Record<string, number>>(l.values_json) ?? {};
+    const now = parseJson<Grid>(l.values_json) ?? {};
     const sent = calc[l.route_code] ?? {};
-    const v: Record<string, number> = {};
-    for (const p of Object.keys(now)) { v[p] = Math.max(0, Math.round((sent[p] ?? 0) * f)); tot += v[p]!; }
+    const was = adminTt[l.route_code] ?? {};
+    const tt = headTt ? headTt.byRoute[l.route_code] ?? {} : was;
+    const v: Grid = {};
+    for (const p of Object.keys(now)) {
+      const base = Math.max(0, (sent[p] ?? 0) - (was[p] ?? 0));
+      const add = Math.max(0, Math.round(tt[p] ?? 0));
+      v[p] = Math.max(0, Math.round(base * f)) + add;
+      tot += v[p]!;
+      ttTot += add;
+    }
     return { id: l.leaf_id, v: JSON.stringify(v) };
   });
   const floor = await kaOpsFloor(db, period, deptId);
+  if (!write) return { total: tot, floor, tt: ttTot };
   if (floor !== null && tot < floor) {
     throw new ApiError(400, { error: 'invalid_request', detail: `The Key Account target (${tot.toLocaleString('en-US')}) cannot be less than the Operation target (${floor.toLocaleString('en-US')}).` });
   }
+  const changed = pct !== 0 || headTt !== null;
   await writeBatch(db, [
     db.prepare(
       `WITH j(id, v) AS MATERIALIZED (SELECT json_extract(value, '$.id'), json_extract(value, '$.v') FROM json_each(?))
        UPDATE month_leaves SET values_json = j.v FROM j WHERE month_leaves.month_id = ? AND month_leaves.leaf_id = j.id`,
-    ).bind(JSON.stringify(rows), h.month_id),
+    ).bind(JSON.stringify(rows), monthId),
     db.prepare(`UPDATE month_nodes SET baseline_json = NULL, draft_json = NULL, cats_json = NULL, split_json = NULL, version = version + 1
-                WHERE month_id = ? AND node_id = ? AND status = 'in_progress'`).bind(h.month_id, root.node_id),
-    db.prepare(`UPDATE head_approvals SET head_pct = ?, head_total = ? WHERE period = ? AND dept_id = ? AND status IN ('pending', 'approved')`)
-      .bind(pct === 0 ? null : pct, pct === 0 ? null : tot, period, deptId),
-    auditStatement(db, user.id, 'cycle.head_uplift', { monthId: h.month_id }, { period, deptId, pct, total: tot, floor }),
+                WHERE month_id = ? AND node_id = ? AND status = 'in_progress'`).bind(monthId, rootId),
+    db.prepare(`UPDATE head_approvals SET head_pct = ?, head_total = ?, head_tt_json = ? WHERE period = ? AND dept_id = ? AND status IN ('pending', 'approved')`)
+      .bind(pct === 0 ? null : pct, changed ? tot : null, headTt ? JSON.stringify(headTt) : null, period, deptId),
+    auditStatement(db, user.id, audit, { monthId }, { period, deptId, pct, total: tot, floor, ttMonths: headTt?.months ?? null }),
   ], 'conflict');
-  return { pct, total: tot, floor };
+  return { total: tot, floor, tt: ttTot };
+}
+
+async function headState(db: D1Database, period: string, deptId: number): Promise<{ pct: number; tt: HeadTt | null }> {
+  const r = await one<{ head_pct: number | null; head_tt_json: string | null }>(db, `SELECT head_pct, head_tt_json FROM head_approvals WHERE period = ? AND dept_id = ?`, period, deptId);
+  return { pct: r?.head_pct ?? 0, tt: parseJson<HeadTt>(r?.head_tt_json ?? null) };
+}
+
+/**
+ * Key Account: the Head raises (or lowers) the target the Admin sent by a % on every pack and KAE, before
+ * approving. Never below the linked Operation department's target. Recomputed from the target as sent,
+ * so 0 % goes back to it (the TT stays as added). The Head's split starts again from the new numbers.
+ */
+export async function headUplift(db: D1Database, user: SessionUser, periodRaw: string, deptId: number, body: Obj): Promise<{ pct: number; total: number; floor: number | null }> {
+  const period = parseMonth(periodRaw, 'period');
+  const pct = body.pct;
+  if (typeof pct !== 'number' || !Number.isFinite(pct) || pct < -100 || pct > 1000) throw bad('pct must be a % from -100 to 1000');
+  const { tt } = await headState(db, period, deptId);
+  const r = await kaHeadRecompute(db, user, period, deptId, pct, tt, true, 'cycle.head_uplift');
+  return { pct, total: r.total, floor: r.floor };
+}
+
+/** Key Account Head: the TT months on offer, the ones in use, and the TT each KAM adds for them. */
+export async function headTtInfo(db: D1Database, user: SessionUser, periodRaw: string, deptId: number, monthsRaw: string | undefined, pctRaw?: string): Promise<{
+  available: string[]; months: string[]; picked: boolean; kams: { name: string; total: number }[]; unmatched: string[]; total: number | null; floor: number | null; tt: number | null;
+}> {
+  const period = parseMonth(periodRaw, 'period');
+  await headContext(db, user, 'ka', period, deptId);
+  const available = (await all<{ month: string }>(db, `SELECT month FROM data_months WHERE ws = 'ka' AND kind = 'ka_tt_sales' ORDER BY month`)).map((r) => r.month);
+  const st = await headState(db, period, deptId);
+  const { ttMonths } = await kaNotes(db, period);
+  const months = monthsRaw !== undefined ? [...new Set(monthsRaw.split(',').filter(Boolean).map((m) => parseMonth(m, 'months')))].sort() : st.tt?.months ?? ttMonths;
+  const t = await deptTt(db, period, deptId, months);
+  // The target these months would give (null when the target cannot change any more).
+  let prev: { total: number; floor: number | null; tt: number } | null = null;
+  const pct = pctRaw !== undefined && pctRaw !== '' && Number.isFinite(Number(pctRaw)) ? Math.max(-100, Math.min(1000, Number(pctRaw))) : st.pct;
+  try { prev = await kaHeadRecompute(db, user, period, deptId, pct, { months, byRoute: t.byRoute }, false, ''); } catch { prev = null; }
+  return { available, months, picked: !!st.tt, kams: t.kams, unmatched: t.unmatched, total: prev?.total ?? null, floor: prev?.floor ?? null, tt: prev?.tt ?? null };
+}
+
+/** Key Account Head: picks the TT months (and the %); their average is added to the target (replacing the Admin's TT). */
+export async function headTt(db: D1Database, user: SessionUser, periodRaw: string, deptId: number, body: Obj): Promise<{ total: number; floor: number | null; tt: number }> {
+  const period = parseMonth(periodRaw, 'period');
+  if (!Array.isArray(body.months) || body.months.length > 36) throw bad('months must list up to 36 months');
+  const months = [...new Set(body.months.map((m) => parseMonth(m, 'months')))].sort();
+  const st = await headState(db, period, deptId);
+  let pct = st.pct;
+  if (body.pct !== undefined) {
+    if (typeof body.pct !== 'number' || !Number.isFinite(body.pct) || body.pct < -100 || body.pct > 1000) throw bad('pct must be a % from -100 to 1000');
+    pct = body.pct;
+  }
+  const t = await deptTt(db, period, deptId, months);
+  return kaHeadRecompute(db, user, period, deptId, pct, { months, byRoute: t.byRoute }, true, 'cycle.head_tt');
 }
 
 /** Head returns the target to Admin with a comment. */
