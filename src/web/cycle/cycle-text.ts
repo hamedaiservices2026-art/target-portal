@@ -1199,6 +1199,8 @@ export const CY = {
   kaUpliftOnlyHoreca: ["The uplift is used only for departments built as \"Ratio + uplift\" (HoReCa).", "تُستخدم الزيادة فقط للأقسام المبنية بطريقة \"النسبة + الزيادة\" (المطاعم والفنادق)."],
   ksTtAvgOf: ["avg of {months}", "متوسط {months}"],
   kaRatioMonths: ["Ratio = Key Account sales ÷ Operation sales of {months}.", "النسبة = مبيعات الحسابات الرئيسية ÷ مبيعات العمليات لـ {months}."],
+  mpYear: ["Year", "السنة"],
+  mpAllYears: ["All years", "كل السنوات"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],
