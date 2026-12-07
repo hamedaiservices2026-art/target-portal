@@ -1206,6 +1206,7 @@ export const CY = {
   kaHeadPanelTitle: ["Your Key Account target: increase or decrease, and add the TT sales", "هدف الحسابات الرئيسية: زيادة أو تخفيض، وإضافة مبيعات التجزئة"],
   kaHeadPanelHelp: ["Tick the TT months: each KAM's average TT sales of those months is added to their target, pack by pack, shared to their KAEs by sales. The % raises or lowers the rest of the target. The total can never be below the Operation target. Save before you distribute.", "حدد أشهر التجزئة: يُضاف متوسط مبيعات التجزئة لكل مدير حسابات في تلك الأشهر إلى هدفه حسب الصنف، ويُوزع على مسؤولي الحسابات حسب المبيعات. النسبة ترفع أو تخفض باقي الهدف. لا يمكن أن يكون المجموع أقل من هدف العمليات. احفظ قبل التوزيع."],
   benchTt: ["TT avg", "متوسط التجزئة"],
+  beforeTt: ["Before TT", "قبل التجزئة"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

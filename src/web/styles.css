@@ -591,3 +591,5 @@ table thead tr:has(+ tr:not(.h2)) th:not([rowspan="2"]) :is(.sub, .muted, .small
 .pn-row label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; flex: 1 1 240px; max-inline-size: 360px; }
 .ai-tools { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ks-card { margin-block: 12px; } .ks-card summary { cursor: pointer; }
+/* Key Account: the target before the TT sales, under each number. */
+.gsub.op { display: block; font-size: 11px; font-weight: 500; color: #6b4e00; white-space: nowrap; }
