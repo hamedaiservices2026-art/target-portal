@@ -5,6 +5,7 @@ import type { Workspace } from '../../../worker/services/distribution';
 import { TableWrap } from '../../components/TableWrap';
 import { fmtNum, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
+import { monthsLabel } from '../../cycle/ui';
 
 type Grid = Record<string, number>;
 const sum = (g: Grid, ps: string[]) => ps.reduce((a, p) => a + (g[p] ?? 0), 0);
@@ -22,6 +23,7 @@ export function KaSource({ ws }: { ws: Workspace }) {
   /** The ratio column only when a ratio was used; the TT column only when TT sales were added. */
   const showRatio = sum(k.ratio, all0) !== 0;
   const showTt = sum(ttOf, all0) !== 0;
+  const showUplift = sum(k.uplift, all0) !== 0 || !showTt;
   const row = (label: string, ps: string[], cls?: string, key?: string) => {
     const o = sum(k.ops, ps); const r = sum(k.ratio, ps); const u = sum(k.uplift, ps); const t2 = sum(ttOf, ps);
     const tot = o + r + u + t2;
@@ -30,7 +32,7 @@ export function KaSource({ ws }: { ws: Workspace }) {
         <td class="s">{cls ? <b>{label}</b> : <bdi>{label}</bdi>}</td>
         <td class="num">{fmtNum(o)}</td>
         {showRatio && <td class="num">{signed(r)}</td>}
-        <td class="num">{signed(u)}</td>
+        {showUplift && <td class="num">{signed(u)}</td>}
         {showTt && <td class="num" data-testid={cls ? undefined : 'ks-tt'}>{signed(t2)}</td>}
         <td class="num"><b>{fmtNum(tot)}</b></td>
         <td class="num">{o > 0 ? `${((tot / o - 1) * 100).toFixed(1)}%` : '—'}</td>
@@ -45,7 +47,7 @@ export function KaSource({ ws }: { ws: Workspace }) {
       <TableWrap class="cy-fit"><table class="cy-table">
         <thead><tr>
           <th class="s">{tc('ksPack')}</th><th class="num">{tc('ksOps')}</th>{showRatio && <th class="num">{tc('ksRatio')}</th>}
-          <th class="num">{tc('ksUplift')}</th>{showTt && <th class="num">{tc('kaFromTt')}</th>}<th class="num">{tc('ksTarget')}</th><th class="num">{tc('ksPct')}</th>
+          {showUplift && <th class="num">{tc('ksUplift')}</th>}{showTt && <th class="num" data-testid="ks-tt-head">{tc('kaFromTt')}{k.ttMonths?.length ? <div class="small">{tc('ksTtAvgOf', { months: monthsLabel(k.ttMonths) })}</div> : null}</th>}<th class="num">{tc('ksTarget')}</th><th class="num">{tc('ksPct')}</th>
         </tr></thead>
         <tbody>
           {cats.map((c) => {

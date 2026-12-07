@@ -61,7 +61,7 @@ export interface Workspace {
   /** The Head distributes this split for the team (whole-team mode). */
   byHead?: boolean;
   /** Key Account: where the target the Admin sent for this person's routes came from, by pack. */
-  kaParts?: { ops: Grid; ratio: Grid; uplift: Grid; tt: Grid };
+  kaParts?: { ops: Grid; ratio: Grid; uplift: Grid; tt: Grid; ttMonths?: string[] };
 }
 
 export type BranchNode = { nodeId: number; parentId: number | null; name: string; manager: string; status: NodeStatus; totals: Grid };
@@ -477,10 +477,15 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
  * Key Account: the parts of the Admin's target (saved with the calculation: per route and pack
  * [from Operation, added by the ratio, added by the uplift, added from the TT sales]) summed over the routes under the node.
  */
-async function kaPartsOf(db: D1Database, d: Dept, nodeId: number): Promise<{ ops: Grid; ratio: Grid; uplift: Grid; tt: Grid } | null> {
+async function kaPartsOf(db: D1Database, d: Dept, nodeId: number): Promise<{ ops: Grid; ratio: Grid; uplift: Grid; tt: Grid; ttMonths?: string[] } | null> {
   const row = await one<{ n: string | null }>(db, `SELECT calc_notes AS n FROM cycles WHERE ws = 'ka' AND period = ?`, d.month.period);
   let parts: Record<string, Record<string, number[]>> | null = null;
-  try { parts = row?.n ? (JSON.parse(row.n) as { parts?: Record<string, Record<string, number[]>> }).parts ?? null : null; } catch { parts = null; }
+  let ttMonths: string[] = [];
+  try {
+    const n = row?.n ? (JSON.parse(row.n) as { parts?: Record<string, Record<string, number[]>>; ttMonths?: unknown }) : null;
+    parts = n?.parts ?? null;
+    if (Array.isArray(n?.ttMonths)) ttMonths = n.ttMonths.filter((m): m is string => typeof m === 'string' && /^\d{4}-\d{2}$/.test(m));
+  } catch { parts = null; }
   if (!parts || typeof parts !== 'object') return null;
   const ids = [nodeId];
   for (let i = 0; i < ids.length && i < 5000; i++) ids.push(...(d.childNodes.get(ids[i]!) ?? []));
@@ -500,7 +505,7 @@ async function kaPartsOf(db: D1Database, d: Dept, nodeId: number): Promise<{ ops
       }
     }
   }
-  return any ? out : null;
+  return any ? { ...out, ...(ttMonths.length ? { ttMonths } : {}) } : null;
 }
 
 export async function getBranch(db: D1Database, user: SessionUser, monthId: number, nodeId: number): Promise<BranchNode[]> {

@@ -1061,10 +1061,10 @@ describe('Key Account shows the KAE name, not a salesman ID', () => {
     // Where the target comes from (saved by the Admin's Key Account calculation), summed over the routes.
     const per = (await one<{ period: string }>(env.DB, `SELECT period FROM months WHERE id = ?`, month))!.period;
     await run(env.DB, `INSERT OR REPLACE INTO cycles(ws, period, settings_json, updated_at, calc_notes) VALUES ('ka', ?, '{}', 'x', ?)`, per,
-      JSON.stringify({ parts: { R1: { CSD_CANS150: [100, 6, 2] }, R2: { CSD_CANS150: [50, 3, 0, 40], AquafinA_330: [10, 1, 1] }, ZZ: { CSD_CANS150: [999, 0, 0] } } }));
+      JSON.stringify({ ttMonths: ['2026-10', '2026-11'], parts: { R1: { CSD_CANS150: [100, 6, 2] }, R2: { CSD_CANS150: [50, 3, 0, 40], AquafinA_330: [10, 1, 1] }, ZZ: { CSD_CANS150: [999, 0, 0] } } }));
     try {
       const ws2 = await json(await getWs(supAS, month, supA));
-      expect(ws2.kaParts).toEqual({ ops: { CSD_CANS150: 150, AquafinA_330: 10 }, ratio: { CSD_CANS150: 9, AquafinA_330: 1 }, uplift: { CSD_CANS150: 2, AquafinA_330: 1 }, tt: { CSD_CANS150: 40 } });
+      expect(ws2.kaParts).toEqual({ ops: { CSD_CANS150: 150, AquafinA_330: 10 }, ratio: { CSD_CANS150: 9, AquafinA_330: 1 }, uplift: { CSD_CANS150: 2, AquafinA_330: 1 }, tt: { CSD_CANS150: 40 }, ttMonths: ['2026-10', '2026-11'] });
     } finally {
       await run(env.DB, `DELETE FROM cycles WHERE ws = 'ka' AND period = ?`, per);
     }

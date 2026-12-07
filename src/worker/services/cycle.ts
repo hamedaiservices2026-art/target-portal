@@ -64,6 +64,11 @@ export type CycleSettings = {
   kaUseRatio?: boolean;
   /** Key Accounts: the months of the TT sales whose average is added to each KAM. */
   kaTtMonths?: string[];
+  /**
+   * Key Accounts: how each department's target is built. 'tt': the Operation target plus the TT sales of its
+   * KAMs, no uplift (MT). 'uplift': the Operation target × the ratio, plus the uplift (HoReCa).
+   */
+  kaPlan?: Record<string, 'tt' | 'uplift'>;
   /** The Head may distribute for the whole team (Managers then Supervisors; KAMs then KAEs), not only to the Managers. */
   headTeam?: boolean;
 };
@@ -312,6 +317,17 @@ function parseSettings(body: Obj, period: string): CycleSettings {
   if (body.kaMethod !== undefined && body.kaMethod !== null) {
     if (body.kaMethod !== 'mix' && body.kaMethod !== 'avg' && body.kaMethod !== 'sum') throw bad('kaMethod must be mix, avg or sum');
     s.kaMethod = body.kaMethod;
+  }
+  if (body.kaPlan !== undefined && body.kaPlan !== null) {
+    const r = body.kaPlan as Obj;
+    if (typeof r !== 'object' || Array.isArray(r)) throw bad('kaPlan must be an object of department to plan');
+    const out: Record<string, 'tt' | 'uplift'> = {};
+    for (const [k, v] of Object.entries(r)) {
+      if (!/^\d+$/.test(k)) throw bad('kaPlan: unknown department');
+      if (v !== 'tt' && v !== 'uplift') throw bad('kaPlan values must be tt or uplift');
+      out[k] = v;
+    }
+    s.kaPlan = out;
   }
   if (body.kaUseRatio !== undefined) {
     if (typeof body.kaUseRatio !== 'boolean') throw bad('kaUseRatio must be true or false');

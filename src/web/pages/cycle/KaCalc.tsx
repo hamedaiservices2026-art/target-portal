@@ -33,7 +33,10 @@ type Line = {
   key: string; dept: string; kam: string; kae: string; route: string | null; level: 'dept' | 'kam' | 'kae';
   /** base: from the MT Operation target; tt: added from the TT sales (not uplifted); target = base + uplift + tt. */
   base: Grid; target: Grid; tt: Grid; sales: Grid; prev: Grid; avg: Grid; pct: number | null;
+  /** How the department's target is built: Operation + TT sales (no uplift), or ratio + uplift. */
+  plan: Plan;
 };
+type Plan = 'tt' | 'uplift';
 
 const sumInto = (into: Grid, g: Grid) => { for (const [p, n] of Object.entries(g)) into[p] = (into[p] ?? 0) + n; };
 
@@ -52,6 +55,8 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
   const [useRatio, setUseRatio] = useState(cycle.settings.kaUseRatio ?? false);
   /** The months of TT sales whose average is added to each KAM. */
   const [ttMonths, setTtMonths] = useState<string[]>(cycle.settings.kaTtMonths ?? []);
+  /** How each department's target is built (typed by the Admin; else HoReCa: ratio + uplift, the others: Operation + TT). */
+  const [planOv, setPlanOv] = useState<Record<string, Plan>>(cycle.settings.kaPlan ?? {});
   const [ratioOv, setRatioOv] = useState<Record<string, number>>(cycle.settings.kaRatio ?? {});
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [method, setMethodState] = useState<SplitMethod>(() => { if (cycle.settings.kaMethod) return cycle.settings.kaMethod; try { return (['avg', 'sum'] as const).find((x) => x === localStorage.getItem('split-method')) ?? 'mix'; } catch { return 'mix'; } });
@@ -74,6 +79,14 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
     return { sales: sales.data, prev: prev.data, upload: nt[period] ?? null, opsOrg, opsSales, tt };
   }, [period, months.join(',')]);
 
+  const planOf = (kaD: string): Plan => {
+    if (planOv[kaD]) return planOv[kaD]!;
+    const d = org.depts.find((x) => String(x.id) === kaD);
+    const lk = (l.links ?? []).find((x) => String(x.kaDeptId) === kaD);
+    const od = lk && data.data?.opsOrg ? data.data.opsOrg.depts.find((x) => x.id === lk.opsDeptId) : undefined;
+    return [d?.name, d?.code, od?.name, od?.code].some((x) => /horeca/i.test(x ?? '')) ? 'uplift' : 'tt';
+  };
+
   // ---------- Operation target × (Key Account sales ÷ Operation sales), per linked department ----------
   const fromOps = useMemo(() => {
     if (!data.data?.opsOrg || !data.data.opsSales) return [];
@@ -88,12 +101,13 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
       const opsSalesT = opsTot.get(lk.opsDeptId!) ?? 0;
       const kaSalesT = org.leaves.filter((x) => String(x.deptId) === kaD).reduce((s, x) => s + both.reduce((a, m) => a + total(sales[m]?.[x.routeCode]), 0), 0);
       const auto = opsSalesT > 0 && kaSalesT > 0 ? kaSalesT / opsSalesT : null;
-      const ratio = !useRatio ? 1 : ratioOv[kaD] !== undefined ? ratioOv[kaD]! / 100 : auto ?? 1;
+      const plan = planOf(kaD);
+      const ratio = plan === 'tt' && !useRatio ? 1 : ratioOv[kaD] !== undefined ? ratioOv[kaD]! / 100 : auto ?? 1;
       const opsDept = opsOrg.depts.find((x) => x.id === lk.opsDeptId);
       const headName = opsOrg.nodes.find((x) => x.deptId === lk.opsDeptId && x.parentId === null)?.name ?? '';
-      return { kaD, kaName: org.depts.find((x) => String(x.id) === kaD)?.name ?? kaD, opsName: opsDept?.name ?? '', headName, opsTarget, opsSalesT, kaSalesT, auto, ratio, months: both };
+      return { kaD, kaName: org.depts.find((x) => String(x.id) === kaD)?.name ?? kaD, opsName: opsDept?.name ?? '', headName, opsTarget, opsSalesT, kaSalesT, auto, ratio, plan, months: both };
     });
-  }, [data.data, l.links, l.ops, org, ratioOv, useRatio, months.join(',')]);
+  }, [data.data, l.links, l.ops, org, ratioOv, useRatio, planOv, months.join(',')]);
 
   // ---------- the starting target per Key Account department ----------
   const mode = cycle.settings.ntMode;
@@ -149,8 +163,11 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
       for (const m of months) for (const [p, n] of Object.entries(sales[m]?.[r] ?? {})) g[p] = (g[p] ?? 0) + n;
       return g;
     };
-    return ttAddByRoute(org, data.data.tt, ttMonths, avgOf);
-  }, [data.data, org, ttMonths.join(','), months.join(',')]);
+    // Only the departments built on Operation + TT (MT).
+    const keep = new Set(org.depts.filter((d) => planOf(String(d.id)) === 'tt').map((d) => d.id));
+    const sub = { ...org, depts: org.depts.filter((d) => keep.has(d.id)), nodes: org.nodes.filter((n) => keep.has(n.deptId)), leaves: org.leaves.filter((x) => keep.has(x.deptId)) };
+    return ttAddByRoute(sub, data.data.tt, ttMonths, avgOf);
+  }, [data.data, org, planOv, ttMonths.join(','), months.join(',')]);
 
   const lines = useMemo<Line[]>(() => {
     if (!calc || !data.data) return [];
@@ -160,7 +177,8 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
     for (const dc of calc.depts) {
       const d = String(dc.deptId);
       const deptName = org.depts.find((x) => x.id === dc.deptId)?.name ?? d;
-      const dl: Line = { key: `d:${d}`, dept: deptName, kam: '', kae: '', route: null, level: 'dept', base: {}, target: {}, tt: {}, sales: {}, prev: {}, avg: {}, pct: null };
+      const plan = planOf(d);
+      const dl: Line = { key: `d:${d}`, dept: deptName, kam: '', kae: '', route: null, level: 'dept', base: {}, target: {}, tt: {}, sales: {}, prev: {}, avg: {}, pct: null, plan };
       const kams = new Map<number, Line>();
       const kaes: Line[] = [];
       for (const leaf of org.leaves.filter((x) => x.deptId === dc.deptId)) {
@@ -171,7 +189,8 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
         const avg: Grid = {};
         for (const m of months) for (const [p, n] of Object.entries(data.data.sales[m]?.[r] ?? {})) avg[p] = (avg[p] ?? 0) + n / Math.max(1, months.length);
         const target: Grid = {};
-        for (const [p, n] of Object.entries(share)) target[p] = Math.round(n * (1 + (override[r] ?? upliftPct(a, p, min, max)) / 100));
+        // MT (Operation + TT): no uplift. HoReCa: the uplift.
+        for (const [p, n] of Object.entries(share)) target[p] = plan === 'tt' ? Math.round(n) : Math.round(n * (1 + (override[r] ?? upliftPct(a, p, min, max)) / 100));
         const ttG = tt?.byRoute[r] ?? {};
         for (const [p, n] of Object.entries(ttG)) target[p] = (target[p] ?? 0) + n;
         // KAM = the node right under the MDM; KAE = the node under the KAM (or the KAM when the KAM is also the KAE).
@@ -180,9 +199,9 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
         const kaeNode = byId.get(leaf.nodeId);
         const kamId = kamNode?.id ?? leaf.nodeId;
         const kam = kamNode?.name ?? '';
-        const line: Line = { key: `r:${r}`, dept: deptName, kam, kae: kaeNode && depthOf(kaeNode.id) >= 2 ? kaeNode.name : (leaf.label && leaf.label !== r ? leaf.label : kam), route: r, level: 'kae', base: share, target, tt: ttG, sales: a.s, prev: a.t, avg, pct: override[r] ?? null };
+        const line: Line = { key: `r:${r}`, dept: deptName, kam, kae: kaeNode && depthOf(kaeNode.id) >= 2 ? kaeNode.name : (leaf.label && leaf.label !== r ? leaf.label : kam), route: r, level: 'kae', base: share, target, tt: ttG, sales: a.s, prev: a.t, avg, pct: plan === 'tt' ? null : override[r] ?? null, plan };
         kaes.push(line);
-        if (!kams.has(kamId)) kams.set(kamId, { key: `n:${kamId}`, dept: deptName, kam, kae: '', route: null, level: 'kam', base: {}, target: {}, tt: {}, sales: {}, prev: {}, avg: {}, pct: null });
+        if (!kams.has(kamId)) kams.set(kamId, { key: `n:${kamId}`, dept: deptName, kam, kae: '', route: null, level: 'kam', base: {}, target: {}, tt: {}, sales: {}, prev: {}, avg: {}, pct: null, plan });
         const kl = kams.get(kamId)!;
         for (const x of [kl, dl]) { sumInto(x.base, share); sumInto(x.target, target); sumInto(x.tt, ttG); sumInto(x.sales, a.s); sumInto(x.prev, a.t); sumInto(x.avg, avg); }
       }
@@ -193,7 +212,7 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
       }
     }
     return out;
-  }, [calc, data.data, override, min, max, org, tt]);
+  }, [calc, data.data, override, min, max, org, tt, planOv]);
 
   const picker = <SourcePicker ws="ka" value={source} onChange={(v) => { setSource(v); setMsg(null); setErr(null); }} />;
   if (source === 'upload') return <>{picker}<RouteUpload ws="ka" period={period} org={org} deptTarget={null} reload={reload} /></>;
@@ -222,12 +241,14 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
   const avgTot = (x: Line) => Math.round(total(x.avg));
 
   /** Saves the calculator's choices (ratios typed, split basis, months, uplift range) with the cycle. */
+  /** Every department's plan as used now (saved, so the next visit shows the same). */
+  const planNow = () => Object.fromEntries(org.depts.map((d) => [String(d.id), planOf(String(d.id))]));
   async function saveCalc() {
     setBusy(true);
     setErr(null);
     setSavedMsg(null);
     try {
-      await api('PUT', `/api/admin/cycle/ka/${period}/settings`, { kaRatio: ratioOv, kaUseRatio: useRatio, kaTtMonths: ttMonths, kaMethod: method, avgMonths: months, uplift: { min, max } });
+      await api('PUT', `/api/admin/cycle/ka/${period}/settings`, { kaRatio: ratioOv, kaUseRatio: useRatio, kaTtMonths: ttMonths, kaPlan: planNow(), kaMethod: method, avgMonths: months, uplift: { min, max } });
       setSavedMsg(tc('saved'));
       reload();
     } catch (x) {
@@ -272,9 +293,9 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
         sumInto(dept[d] ??= {}, g);
         (routes[d] ??= {})[x.route] = g;
       }
-      await api('PUT', `/api/admin/cycle/ka/${period}/settings`, { avgMonths: months, uplift: { min, max }, kaUseRatio: useRatio, kaTtMonths: ttMonths });
+      await api('PUT', `/api/admin/cycle/ka/${period}/settings`, { avgMonths: months, uplift: { min, max }, kaUseRatio: useRatio, kaTtMonths: ttMonths, kaPlan: planNow() });
       await api('PUT', `/api/admin/cycle/ka/${period}/dept-target`, { dept });
-      const notes = { at: new Date().toISOString(), months, ttMonths, useRatio, uplift: { min, max }, override, from: mode, method,
+      const notes = { at: new Date().toISOString(), months, ttMonths, useRatio, plan: planNow(), uplift: { min, max }, override, from: mode, method,
         ratio: Object.fromEntries(fromOps.map((f) => [f.kaD, { ops: f.opsSalesT, ka: f.kaSalesT, ratio: f.ratio, typed: ratioOv[f.kaD] !== undefined }])),
         ...(Object.keys(parts).length ? { parts } : {}) };
       const out = await api<{ applied: string[]; kept: string[] }>('PUT', `/api/admin/cycle/ka/${period}/calc`, { calc: routes, notes });
@@ -309,18 +330,21 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
         <span class="muted small">{tc(methodNote(method))}</span>
       </div>
       {fromOps.length > 0 && (
-        <Section title={useRatio ? tc('kaFromOpsTitle') : tc('kaFromOpsTitleNoRatio')}>
+        <Section title={tc('kaFromOpsTitleNoRatio')}>
           <label class="small toolbar" data-testid="ka-use-ratio-row"><input type="checkbox" data-testid="ka-use-ratio" checked={useRatio} onChange={(e) => setUseRatio(e.currentTarget.checked)} /> <b>{tc('kaUseRatio')}</b> <span class="muted">{tc('kaUseRatioHelp')}</span></label>
           <TableWrap><table class="ad-table cy-table" data-testid="ka-from-ops">
-            <thead><tr><th>{tc('kaDept')}</th><th>{tc('kaOpsDept')}</th><th class="num">{tc('kaOpsApproved')}</th><th class="num">{tc('kaOpsSales')}</th><th class="num">{tc('kaKaSales')}</th><th class="num">{tc('kaRatio')}</th><th class="num">{tc('kaNewTarget')}</th></tr></thead>
+            <thead><tr><th>{tc('kaDept')}</th><th>{tc('kaOpsDept')}</th><th>{tc('kaPlan')}</th><th class="num">{tc('kaOpsApproved')}</th><th class="num">{tc('kaOpsSales')}</th><th class="num">{tc('kaKaSales')}</th><th class="num">{tc('kaRatio')}</th><th class="num">{tc('kaNewTarget')}</th></tr></thead>
             <tbody>{fromOps.map((f) => (
               <tr key={f.kaD} data-testid="ka-from-ops-row">
                 <td><b>{f.kaName}</b></td>
                 <td>{f.opsName}{f.headName && <span class="muted small"> · {f.headName}</span>}</td>
+                <td><select data-testid={`ka-plan-${f.kaD}`} aria-label={`${tc('kaPlan')} ${f.kaName}`} value={f.plan} onChange={(e) => { const v = e.currentTarget.value as Plan; setPlanOv((o) => ({ ...o, [f.kaD]: v })); }}>
+                  <option value="tt">{tc('kaPlanTt')}</option><option value="uplift">{tc('kaPlanUplift')}</option>
+                </select></td>
                 <td class="num">{f.opsTarget ? fmtNum(total(f.opsTarget)) : <span class="muted small">{tc('kaOpsNotReady')}</span>}</td>
                 <td class="num">{fmtNum(Math.round(f.opsSalesT))}</td>
                 <td class="num">{fmtNum(Math.round(f.kaSalesT))}</td>
-                <td class="num">{!useRatio ? <span class="muted small" data-testid="ka-ratio-off">{tc('kaRatioOff')}</span> : <>
+                <td class="num">{f.plan === 'tt' && !useRatio ? <span class="muted small" data-testid="ka-ratio-off">{tc('kaRatioOff')}</span> : <>
                   <input type="number" step="0.1" class="cy-num" style={{ width: '6em' }} aria-label={`${tc('kaRatio')} ${f.kaName}`} data-testid={`ka-ratio-${f.kaD}`}
                     key={`r${f.kaD}${f.ratio.toFixed(6)}`} defaultValue={(f.ratio * 100).toFixed(2)}
                     onChange={(e) => { const v = e.currentTarget.value.trim(); setRatioOv((o) => { const n = { ...o }; if (v === '' || !Number.isFinite(Number(v))) delete n[f.kaD]; else n[f.kaD] = Number(v); return n; }); }} /> %
@@ -330,7 +354,7 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
               </tr>
             ))}</tbody>
           </table></TableWrap>
-          <p class="muted small">{useRatio ? tc('kaFromOpsHelp2', { months: monthsLabel(fromOps[0]?.months ?? months) }) : tc('kaFromOpsHelpNoRatio')}</p>
+          <p class="muted small">{tc('kaFromOpsHelpNoRatio')} {tc('kaRatioMonths', { months: monthsLabel(fromOps[0]?.months ?? months) })}</p>
           {saveBtn('ratio')}
         </Section>
       )}
@@ -360,7 +384,7 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
           <label class="small">{tc('kaUpliftMax')} <input type="number" step="0.5" min={0} max={100} value={max} data-testid="uplift-max" style={{ width: '5em' }} onInput={(e) => setMax(Math.max(0, Number(e.currentTarget.value) || 0))} /> %</label>
           {Object.keys(override).length > 0 && <button type="button" class="btn" onClick={() => setOverride({})}>{tc('resetAllEdits')}</button>}
         </div>
-        <p class="muted small">{tc('kaUpliftHelp', { months: monthsLabel(months) })}</p>
+        <p class="muted small">{tc('kaUpliftHelp', { months: monthsLabel(months) })} {tc('kaUpliftOnlyHoreca')}</p>
         {min > max && <div class="alert">{tc('kaMinMax')}</div>}
         {saveBtn('uplift')}
       </Section>
@@ -396,14 +420,14 @@ export function KaCalcTab({ period, l, reload, onNext }: { period: string; l: Lo
                   <td class="small">{x.level === 'dept' ? 'MDM' : x.level === 'kam' ? 'KAM' : 'KAE'}</td>
                   <td class="num">{fmtNum(avgTot(x))}</td>
                   <td class="num">{fmtNum(total(x.base))}</td>
-                  <td class="num">
+                  <td class="num">{x.plan === 'tt' ? <span class="muted small" data-testid="ka-no-uplift">{tc('kaNoUplift')}</span> : 
                     <input type="number" step="0.1" class="cy-num" style={{ width: '5.5em' }} aria-label={`${tc('kaUpliftPct')} ${x.level === 'dept' ? x.dept : x.level === 'kam' ? x.kam : x.kae}`}
                       key={`u${x.key}${(pct(x) ?? 0).toFixed(4)}`} defaultValue={x.level === 'kae' && x.route && override[x.route] !== undefined ? String(override[x.route]) : (pct(x) === null ? '' : (pct(x)! * 100).toFixed(2))}
-                      onChange={(e) => setUplift(x, e.currentTarget.value)} />
+                      onChange={(e) => setUplift(x, e.currentTarget.value)} />}
                   </td>
                   <td class="num">{fmtNum(added(x))}</td>
                   <td class="num" data-testid={x.level === 'kae' ? 'ka-kae-tt' : undefined}>{fmtNum(total(x.tt))}</td>
-                  <td class="num tot"><NumCell value={total(x.target)} label={`${tc('kaKaTarget')} ${x.level === 'dept' ? x.dept : x.level === 'kam' ? x.kam : x.kae}`} onChange={(n) => setTarget(x, n)} /></td>
+                  <td class="num tot">{x.plan === 'tt' ? <b>{fmtNum(total(x.target))}</b> : <NumCell value={total(x.target)} label={`${tc('kaKaTarget')} ${x.level === 'dept' ? x.dept : x.level === 'kam' ? x.kam : x.kae}`} onChange={(n) => setTarget(x, n)} />}</td>
                   <td>{kaesOf(x).some((y) => y.route && override[y.route] !== undefined) && (
                     <button type="button" class="btn small" data-testid="ka-reset-row" title={tc('kaResetRowHelp')}
                       aria-label={`${tc('kaResetRow')} ${x.level === 'dept' ? x.dept : x.level === 'kam' ? x.kam : x.kae}`}
