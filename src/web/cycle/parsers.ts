@@ -579,13 +579,13 @@ export function parsePrevTargets(rows: unknown[][], idx: PackIndex): PrevTargets
 }
 
 /** TT sales for Key Accounts, one month: per KAM (key = KAM ID, else the KAM name squashed), the KAM's name and cases by pack. */
-export type KamTtMonth = { byKam: Record<string, { id: string | null; name: string; packs: Record<string, number>; byKae?: Record<string, Record<string, number>> }> };
+export type KamTtMonth = { byKam: Record<string, { id: string | null; name: string; packs: Record<string, number> }> };
 export const kamKey = (id: string | null | undefined, name: string | null | undefined): string => (id && String(id).trim() ? `id:${String(id).trim()}` : `n:${squash(name)}`);
 
-/** Year Month, KAM ID, KAM Name, (KAE ID), Sales Target Category, Cases: the TT department's sales for each KAM (and KAE when given). */
+/** Year Month, KAM ID, KAM Name, Sales Target Category, Cases: the TT department's sales for each KAM. */
 export function parseKamTtSales(rows: unknown[][], idx: PackIndex): { byMonth: Record<Month, KamTtMonth>; checks: Check[] } {
   const h = findHeader(rows, {
-    period: ['Year Month', 'Period', 'Month'], kamId: ['KAM ID', 'KAM Code'], kamName: ['KAM Name', 'KAM'], kaeId: ['KAE ID', 'KAE Code'],
+    period: ['Year Month', 'Period', 'Month'], kamId: ['KAM ID', 'KAM Code'], kamName: ['KAM Name', 'KAM'],
     pack: PACK_NAMES, cases: ['Cases', 'Total Invoiced Cases', 'Sales Cases', 'Sales', 'TT Sales'],
   }, ['period', 'pack', 'cases']);
   const byMonth: Record<Month, KamTtMonth> = {};
@@ -607,8 +607,6 @@ export function parseKamTtSales(rows: unknown[][], idx: PackIndex): { byMonth: R
     const e = ((byMonth[m] ??= { byKam: {} }).byKam[k] ??= { id, name: kam, packs: {} });
     if (!e.name && kam) e.name = kam;
     e.packs[code] = (e.packs[code] ?? 0) + n;
-    const kae = h.col.kaeId !== undefined ? cellText(r[h.col.kaeId]) : '';
-    if (kae) { const g = ((e.byKae ??= {})[kae] ??= {}); g[code] = (g[code] ?? 0) + n; }
   }
   const checks: Check[] = [...shiftedCheck(h.row), ...unknownPacksCheck(unknown)];
   if (noKam) checks.push({ level: 'warning', text: `${noKam} row(s) have no KAM ID or name and were skipped.` });

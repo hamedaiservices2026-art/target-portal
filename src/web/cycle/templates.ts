@@ -200,19 +200,17 @@ export function kaSales(org: Org, period: string): Promise<void> {
   return save('key_account_sales_by_month.xlsx', [{ sheet: 'Sheet1', data: [[null], head.map(bold), ...rows] }]);
 }
 
-/** Key Accounts TT sales (the layout of "Key Account Sales By month Form TT"): one row per month, KAE and pack. */
+/** Key Accounts TT sales: Year Month, KAM ID, KAM Name, Sales Target Category, Cases: every KAM x every pack. */
 export function kaTtSales(org: Org, period: string): Promise<void> {
   const months = [-3, -2, -1].map((k) => addMonths(period, k));
   const packs = templatePacks(org);
-  const kamOf = new Map(kamNodes(org).flatMap((k) => k.routes.map((r) => [r, k] as const)));
-  const lines = kaLines(org);
+  const kams = kamNodes(org);
   const rows: Cell[][] = [];
-  for (const m of months) for (const l of lines.length ? lines : [{ mdm: '', kam: '', kae: '', id: '' }]) {
-    const k = kamOf.get(l.id);
-    for (const p of packs) rows.push([str(m), str(l.mdm), str(l.kam), str(k?.empId ?? ''), str(l.kae), str(l.id), str(p.code), num(0)]);
+  for (const m of months) for (const k of kams.length ? kams : [{ empId: '', name: '' }]) {
+    for (const p of packs) rows.push([str(m), str(k.empId ?? ''), str(k.name), str(p.code), num(0)]);
   }
-  const head = ['Year Month', 'HOD Name', 'KAM Name', 'KAM ID', 'KAE Name', 'KAE ID', 'Sales Target Category', 'Total Invoiced Cases'];
-  return save('key_account_sales_by_month_from_tt.xlsx', [{ sheet: 'Sheet1', data: [[null], head.map(bold), ...rows] }]);
+  const head = ['Year Month', 'KAM ID', 'KAM Name', 'Sales Target Category', 'Cases'];
+  return save('key_account_tt_sales_by_kam.xlsx', [{ sheet: 'TT sales', data: [head.map(bold), ...rows] }]);
 }
 
 /** Key Accounts previous targets (the layout of "Key Account Target By month"): one row per month, KAE and pack. */
