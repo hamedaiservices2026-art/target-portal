@@ -274,3 +274,14 @@ describe('small-quantity exception (minCases)', () => {
     expect(c.ok).toBe(true);
   });
 });
+
+describe('freeTotal (Key Account Head)', () => {
+  it('over / short is shown but passes; the threshold rules still fail', () => {
+    const over = checkPack(1000, [600, 400], [620, 400], 5, { freeTotal: true });
+    expect([over.ok, over.status, over.diff]).toEqual([true, 'over', 20]);
+    const short = checkPack(1000, [600, 400], [600, 390], 5, { freeTotal: true });
+    expect([short.ok, short.status]).toEqual([true, 'short']);
+    expect(checkPack(1000, [600, 400], [700, 400], 5, { freeTotal: true }).status).toBe('moved_too_much');
+    expect(checkPack(1000, [600, 400], [620, 400], 5).ok).toBe(false);
+  });
+});

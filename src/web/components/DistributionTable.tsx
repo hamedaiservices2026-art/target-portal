@@ -125,7 +125,7 @@ class PackRow extends Component<RowProps> {
         })}
         {(() => { const rem = total - info.nums.reduce((a, n) => a + (Number.isFinite(n) ? n : 0), 0); return <td class={`cd-rem${rem ? ' bad' : ''}`} data-testid={`rem-${pack}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>; })()}
         <td>
-          <span class={`moved${check.moved > check.cap ? ' bad' : ''}`} data-testid={`moved-${pack}`}>
+          <span class={`moved${check.moved > check.cap && !check.ok ? ' bad' : ''}`} data-testid={`moved-${pack}`}>
             {ltr(`${fmtNum(check.moved)} / ${fmtNum(check.cap)}`)}
           </span>
         </td>

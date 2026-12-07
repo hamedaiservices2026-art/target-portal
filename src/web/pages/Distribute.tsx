@@ -191,7 +191,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
 
   const ruleOpts = useMemo(() => (ws ? {
     rule2: ws.rules.rule2, rule3: ws.rules.rule3, personCapPct: ws.rules.personCapPct.map((x) => x ?? undefined), personBase: ws.rules.base,
-    minCases: ws.rules.minCases ?? 0,
+    minCases: ws.rules.minCases ?? 0, freeTotal: !!ws.rules.freeTotal,
   } : {}), [ws]);
 
   // Each person's start resized to their category totals (the ones typed on the category table, else the
@@ -320,6 +320,8 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
     }
   }
   const grandTotal = codes.reduce((a, p) => a + (totals[p] ?? 0), 0);
+  // Key Account Head: the team's total may differ from the target received.
+  const teamSum = codes.reduce((a, p) => a + info(p).nums.reduce((x, n) => x + (Number.isFinite(n) ? n : 0), 0), 0);
   const leafTeam = ws.children.length > 0 && ws.children.every((c) => c.key.startsWith('l:'));
 
   // ---- search and filters ----
@@ -523,7 +525,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         </div>
         <div class="card">
           <div class="k">{t('dsCap')}</div>
-          <div class="v">{ws.rules.capOn === false ? <small data-testid="cap-off">{tc('capOffShort')}</small> : <><bdi>{ws.capPct}%</bdi> <small>{t('dsCapSub')}</small></>}</div>
+          <div class="v">{ws.rules.capOn === false || ws.rules.freeTotal ? <small data-testid="cap-off">{tc('capOffShort')}</small> : <><bdi>{ws.capPct}%</bdi> <small>{t('dsCapSub')}</small></>}</div>
         </div>
         <div class="card">
           <div class="k">{t('dsPassing')}</div>
@@ -535,8 +537,14 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         </div>
       </div>
 
+      {ws.rules.freeTotal && (
+        <div class={`banner ${teamSum === grandTotal ? 'info' : 'warn'}`} data-testid="ka-free-total">
+          {tc('kaFreeTotal', { sent: fmtNum(grandTotal), now: fmtNum(teamSum), diff: `${teamSum - grandTotal > 0 ? '+' : ''}${fmtNum(teamSum - grandTotal)}` })}
+        </div>
+      )}
+
       <p class="legend">
-        <span><b>{t('dsRule1h')}</b> {t('dsRule1')}</span>
+        {!ws.rules.freeTotal && <span><b>{t('dsRule1h')}</b> {t('dsRule1')}</span>}
         {ws.rules.rule2 && <span><b>{t('dsRule2h')}</b> {t('dsRule2')}</span>}
         {ws.rules.rule3 && <span><b>{t('dsRule3h')}</b> {t('dsRule3')}</span>}
       </p>

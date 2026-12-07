@@ -42,6 +42,11 @@ export interface RuleOptions {
    * and the team as many in total (the cap is the bigger of the two). 0 / undefined = off.
    */
   minCases?: number;
+  /**
+   * Key Account Head: the team's total of a pack may differ from the target received (over or short is
+   * shown, not a failure). The other rules still apply.
+   */
+  freeTotal?: boolean;
 }
 
 export interface PackCheck {
@@ -102,18 +107,12 @@ export function checkPack(total: number, starts: number[], values: number[], cap
     if (Math.abs(delta) > personCap) personOver = true;
   }
   const diff = sum - safeTotal;
-  const status: PackStatus = !valid
-    ? 'invalid'
-    : diff > 0
-      ? 'over'
-      : diff < 0
-        ? 'short'
-        : rule3 && moved > cap
-          ? 'moved_too_much'
-          : rule2 && personOver
-            ? 'person_over_cap'
-            : 'ok';
-  return { ok: status === 'ok', status, total: safeTotal, sum, diff, moved, cap, caps };
+  const ruled: PackStatus = rule3 && moved > cap ? 'moved_too_much' : rule2 && personOver ? 'person_over_cap' : 'ok';
+  const off: PackStatus | null = diff > 0 ? 'over' : diff < 0 ? 'short' : null;
+  const status: PackStatus = !valid ? 'invalid' : opts.freeTotal ? (ruled !== 'ok' ? ruled : off ?? 'ok') : off ?? ruled;
+  // Free total: over / short is shown but passes.
+  const ok = status === 'ok' || (!!opts.freeTotal && (status === 'over' || status === 'short'));
+  return { ok, status, total: safeTotal, sum, diff, moved, cap, caps };
 }
 
 export function checkAll(

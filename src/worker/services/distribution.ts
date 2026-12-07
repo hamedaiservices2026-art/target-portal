@@ -46,7 +46,7 @@ export interface Workspace {
   /** The cap % of this node's level (rule 3, and rule 2 for people without an exception). */
   capPct: number;
   /** Rules 2 and 3 on/off and each team member's own cap % (null = the level cap). */
-  rules: { rule2: boolean; rule3: boolean; personCapPct: (number | null)[]; capOn?: boolean; base?: 'own' | 'group'; minCases?: number };
+  rules: { rule2: boolean; rule3: boolean; personCapPct: (number | null)[]; capOn?: boolean; base?: 'own' | 'group'; minCases?: number; freeTotal?: boolean };
   packs: MonthPack[];
   totals: Grid;
   children: { key: ChildKey; label: string; sub: string; starts: Grid; values: Grid }[];
@@ -126,6 +126,8 @@ export function ruleContext(d: Dept, nodeId: number, labels: string[]): { capPct
     opts: {
       rule2: on && d.rules.rule2, rule3: on && d.rules.rule3, personCapPct: caps, personBase: d.rules.base,
       minCases: (level === 'manager' && d.ws === 'ka' ? d.rules.minCases.kam ?? d.rules.minCases.manager : d.rules.minCases[level]) ?? 0,
+      // Key Account Head: raises or lowers the target as they like (any total, no threshold).
+      ...(d.ws === 'ka' && d.nodes.get(nodeId)?.parent_id === null ? { freeTotal: true, rule2: false, rule3: false } : {}),
     },
     personCapPct: caps.map((c) => c ?? null),
   };
@@ -461,7 +463,7 @@ export async function getWorkspace(db: D1Database, user: SessionUser, monthId: n
     month: d.month,
     node: { id: nodeId, name: node.name, status: node.status, deptCode: d.deptCode, deptId: d.deptId, level: rc.level, workspace: wsRow?.workspace === 'ka' ? 'ka' : 'ops' },
     capPct: rc.capPct,
-    rules: { rule2: rc.opts.rule2 ?? true, rule3: rc.opts.rule3 ?? true, personCapPct: rc.personCapPct, capOn: d.rules.enabled, base: d.rules.base, minCases: rc.opts.minCases ?? 0 },
+    rules: { rule2: rc.opts.rule2 ?? true, rule3: rc.opts.rule3 ?? true, personCapPct: rc.personCapPct, capOn: d.rules.enabled, base: d.rules.base, minCases: rc.opts.minCases ?? 0, ...(rc.opts.freeTotal ? { freeTotal: true } : {}) },
     packs: d.packs,
     totals: gridOf(totals.get(nodeId)!, d.codes),
     children,
@@ -789,7 +791,7 @@ export async function submitWith(
       throw new ApiError(400, { error: 'rules_failed', detail: 'some packs or categories do not pass the rules', byPack });
     }
     try {
-      return { valueList, plan: planSubmit(d, nodeId, keys, valueList.map((g) => vecOf(g, codes)), totals) };
+      return { valueList, plan: planSubmit(d, nodeId, keys, valueList.map((g) => vecOf(g, codes)), totals, !!rc.opts.freeTotal) };
     } catch (e) {
       if (e instanceof NoRoutesError) throw new ApiError(400, { error: 'no_routes', detail: e.message, node: e.nodeName });
       throw e;

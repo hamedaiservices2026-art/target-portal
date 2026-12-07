@@ -1070,3 +1070,41 @@ describe('Key Account shows the KAE name, not a salesman ID', () => {
     }
   });
 });
+
+describe('Key Account Head may submit a total different from the one received', () => {
+  async function headTries(pet: number) {
+    const ws = await json(await getWs(headS, month, head));
+    const v = valuesOf(ws);
+    v[`n:${area}`]![PET] = pet;
+    const d = await putDraft(headS, month, head, v, ws.version);
+    expect(d.status).toBe(200);
+    return { ws, res: await submit(headS, month, head, (await json(d)).version) };
+  }
+
+  it('Operation: over the target received fails the rules', async () => {
+    const { ws, res } = await headTries(2050);
+    expect(ws.rules.freeTotal).toBeUndefined();
+    expect(res.status).toBe(400);
+    expect(await grandTotals(month, tt)).toEqual(start);
+  });
+
+  it('Key Account: the Head submits more (or less) and the team gets it', async () => {
+    await run(env.DB, `UPDATE departments SET workspace = 'ka' WHERE id = ?`, tt);
+    const { ws, res } = await headTries(2050);
+    expect(ws.rules.freeTotal).toBe(true);
+    expect(res.status).toBe(200);
+    expect(await grandTotals(month, tt)).toEqual({ ...start, [PET]: 2050 });
+    // The Area's turn opens on the new total; below the Head there is no free total.
+    const a = await json(await getWs(areaS, month, area));
+    expect(a.totals[PET]).toBe(2050);
+    expect(a.rules.freeTotal).toBeUndefined();
+  });
+
+  it('Key Account: no threshold for the Head either', async () => {
+    await run(env.DB, `UPDATE departments SET workspace = 'ka' WHERE id = ?`, tt);
+    const { ws, res } = await headTries(1200);
+    expect([ws.rules.rule2, ws.rules.rule3]).toEqual([false, false]);
+    expect(res.status).toBe(200);
+    expect((await grandTotals(month, tt))[PET]).toBe(1200);
+  });
+});

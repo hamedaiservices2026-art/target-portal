@@ -189,9 +189,9 @@ export interface SubmitPlan {
  * NoRoutesError, or Error when an invariant fails (nothing has been written:
  * the caller writes only after this returns):
  *   every child node's new subtree total = its submitted values,
- *   the subtree's per-pack total is unchanged, every value is whole and >= 0.
+ *   the subtree's per-pack total is unchanged (unless `freeTotal`), every value is whole and >= 0.
  */
-export function planSubmit(t: Tree, nodeId: number, keys: ChildKey[], values: Vec[], totals: Map<number, Sums>): SubmitPlan {
+export function planSubmit(t: Tree, nodeId: number, keys: ChildKey[], values: Vec[], totals: Map<number, Sums>, freeTotal = false): SubmitPlan {
   const P = t.codes.length;
   const next = new Map<number, Row>();
   const ownLeaves = new Map((t.leavesByNode.get(nodeId) ?? []).map((l) => [l.leaf_id, l]));
@@ -258,6 +258,8 @@ export function planSubmit(t: Tree, nodeId: number, keys: ChildKey[], values: Ve
       throw new Error(`submit invariant: ${key} does not add up to the submitted values`);
     }
   }
+  // Key Account Head: the total may differ from the one received.
+  if (freeTotal) return { next, newTotals };
   const before = totals.get(nodeId)!;
   const after = newTotals.get(nodeId)!;
   for (let p = 0; p < P; p++) {
