@@ -58,4 +58,16 @@ describe('Key Account TT sales', () => {
     expect(r.unmatched.map((k) => k.name)).toEqual(['Nobody']);
     expect(ttAddByRoute(org, tt, [], () => ({})).byRoute).toEqual({});
   });
+
+  it('a KAE named in the file gets their own TT cases; the rest of the KAM is shared', () => {
+    const r0 = parseKamTtSales([
+      ['Year Month', 'HOD Name', 'KAM Name', 'KAM ID', 'KAE Name', 'KAE ID', 'Sales Target Category', 'Total Invoiced Cases'],
+      ['2026-10', 'H', 'Ali Kam', '900', 'K2', 'E2', 'CSD_CANS150', 60],
+      ['2026-10', 'H', 'Ali Kam', '900', 'X', 'NOT_HERE', 'CSD_CANS150', 40],
+    ], idx);
+    expect(r0.byMonth['2026-10']!.byKam['id:900']!.byKae).toEqual({ E2: { CSD_CANS150: 60 }, NOT_HERE: { CSD_CANS150: 40 } });
+    const r = ttAddByRoute(org, r0.byMonth, ['2026-10'], (x) => (x === 'E1' ? { CSD_CANS150: 10 } : { CSD_CANS150: 30 }));
+    // E2 gets its own 60; the 40 of a KAE not under the KAM is shared 10:30.
+    expect(r.byRoute).toEqual({ E2: { CSD_CANS150: 90 }, E1: { CSD_CANS150: 10 } });
+  });
 });

@@ -1275,7 +1275,7 @@ function StartTab({ ws, period, l, reload, part }: { ws: Workspace; period: stri
                 const r = parseKamTtSales(rows!, idx);
                 const kams = kamNodes(org);
                 const names = new Map<string, string>();
-                for (const mo of Object.values(r.byMonth)) for (const e of Object.values(mo.byKam)) if (!matchKam(kams, e.id, e.name)) names.set(e.id ?? e.name, e.id ? `${e.name} (${e.id})` : e.name);
+                for (const mo of Object.values(r.byMonth)) for (const e of Object.values(mo.byKam)) if (!matchKam(kams, e.id, e.name) && !kams.some((k) => Object.keys(e.byKae ?? {}).some((r) => k.routes.includes(r)))) names.set(e.id ?? e.name, e.id ? `${e.name} (${e.id})` : e.name);
                 const checks = names.size ? [...r.checks, { level: 'warning' as const, text: tc('kaTtNoKam', { names: [...names.values()].join(', ') }) }] : r.checks;
                 return { checks, summary: tc('sumMonths', { n: Object.keys(r.byMonth).length }), payload: r.byMonth };
               }}

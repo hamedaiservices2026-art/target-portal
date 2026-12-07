@@ -1,7 +1,8 @@
 // Key Accounts: the TT department's sales for each KAM. The average of the
 // months picked is added to the Key Account target (it is not taken from TT):
 // each KAM's average is shared to the KAEs under the KAM by their Key Account
-// sales of the pack (else their total sales, else equally).
+// sales of the pack (else their total sales, else equally). When the file gives the KAE ID, a KAE of the
+// KAM gets their own TT average directly; only the rest of the KAM's cases are shared.
 import type { Org, Grid } from './compute';
 import { kamKey, type KamTtMonth } from './parsers';
 
@@ -46,7 +47,7 @@ function shareOut(n: number, keys: string[], w: number[]): Record<string, number
   return out;
 }
 
-export type KamTt = { nodeId: number | null; name: string; id: string | null; avg: Grid };
+export type KamTt = { nodeId: number | null; name: string; id: string | null; avg: Grid; byKae: Record<string, Grid> };
 export type TtResult = { byRoute: Record<string, Grid>; kams: KamTt[]; unmatched: KamTt[] };
 
 /**
@@ -59,10 +60,12 @@ export function ttAddByRoute(org: Org, tt: Record<string, KamTtMonth>, months: s
   const kams = kamNodes(org);
   const sum = new Map<string, KamTt>();
   for (const m of months) for (const e of Object.values(tt[m]?.byKam ?? {})) {
-    const node = matchKam(kams, e.id, e.name);
+    // By KAM ID, else name, else the KAM that has the file's KAE IDs.
+    const node = matchKam(kams, e.id, e.name) ?? kams.find((k) => Object.keys(e.byKae ?? {}).some((r) => k.routes.includes(r))) ?? null;
     const key = node ? `n${node.nodeId}` : kamKey(e.id, e.name);
-    const x = sum.get(key) ?? { nodeId: node?.nodeId ?? null, name: node?.name ?? e.name, id: e.id, avg: {} };
+    const x = sum.get(key) ?? { nodeId: node?.nodeId ?? null, name: node?.name ?? e.name, id: e.id, avg: {}, byKae: {} };
     for (const [p, n] of Object.entries(e.packs)) x.avg[p] = (x.avg[p] ?? 0) + n / months.length;
+    for (const [kae, g] of Object.entries(e.byKae ?? {})) for (const [p, n] of Object.entries(g)) { const t = (x.byKae[kae] ??= {}); t[p] = (t[p] ?? 0) + n / months.length; }
     sum.set(key, x);
   }
   for (const x of sum.values()) {
@@ -71,8 +74,17 @@ export function ttAddByRoute(org: Org, tt: Record<string, KamTtMonth>, months: s
     const routes = kams.find((k) => k.nodeId === x.nodeId)!.routes;
     const sales = routes.map(salesOf);
     const tot = sales.map((g) => Object.values(g).reduce((a, b) => a + b, 0));
-    for (const [p, n] of Object.entries(x.avg)) {
-      if (Math.round(n) === 0) continue;
+    // KAEs named in the file and under this KAM: their own cases; the rest is shared below.
+    const own = new Map(Object.entries(x.byKae).filter(([kae]) => routes.includes(kae)));
+    const left: Grid = { ...x.avg };
+    for (const [kae, g] of own) for (const [p, n] of Object.entries(g)) {
+      const v = Math.round(n);
+      if (!v) continue;
+      (res.byRoute[kae] ??= {})[p] = (res.byRoute[kae]![p] ?? 0) + v;
+      left[p] = (left[p] ?? 0) - n;
+    }
+    for (const [p, n] of Object.entries(left)) {
+      if (Math.round(n) <= 0) continue;
       let w = sales.map((g) => Math.max(0, g[p] ?? 0));
       if (!w.some((v) => v > 0)) w = tot.map((v) => Math.max(0, v));
       if (!w.some((v) => v > 0)) w = routes.map(() => 1);
