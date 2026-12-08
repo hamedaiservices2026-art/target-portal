@@ -13,7 +13,7 @@ export type PackIndex = Map<string, string>;
 /** Maps packKey(name) -> the pack master code (CSD_CANS150 = CSD CANS150 = csd_cans150). */
 export function packIndex(codes: string[]): PackIndex {
   const idx = new Map(codes.map((c) => [packKey(c), c]));
-  // Merged packs (e.g. LIT_CANS320 -> LIT_CANS310) count as the pack they were merged into.
+  // Merged packs (e.g. LIT_CANS310 -> LIT_CANS320) count as the pack they were merged into.
   for (const [alias, to] of Object.entries(PACK_ALIASES)) {
     const target = idx.get(packKey(to));
     if (target) idx.set(packKey(alias), target);
@@ -330,6 +330,38 @@ export function parsePackMapping(rows: unknown[][], idx: PackIndex): { map: Reco
   return { map, checks };
 }
 
+/**
+ * The pack mapping file, every sheet: the sub category ("Pacage" / "Package" on a sheet without a
+ * "Package Size" column, there Package is the pack type: PET, CAN…) and the commission category
+ * ("OIC Target Based Category"). Either can be missing.
+ */
+export function parsePackMappingSheets(sheets: { sheet: string; data: unknown[][] }[], idx: PackIndex): { map: Record<string, string>; comm: Record<string, string>; checks: Check[] } {
+  const map: Record<string, string> = {};
+  const comm: Record<string, string> = {};
+  const unknown = new Set<string>();
+  for (const s of sheets) {
+    const h = findHeader(s.data, { pack: ['Sales Target Category', 'Pack', 'Pack Code'], sub: ['Pacage', 'Package', 'Sub Category', 'Subcategory', 'Sub'], size: ['Package Size'], comm: ['OIC Target Based Category', 'Target Based Category', 'Commission Category', 'OIC Category'] }, ['pack']);
+    if (!h) continue;
+    const useSub = h.col.sub !== undefined && h.col.size === undefined;
+    for (const r of s.data.slice(h.row + 1)) {
+      if (!Array.isArray(r)) continue;
+      const name = cellText(r[h.col.pack!]);
+      if (!name) continue;
+      const code = idx.get(packKey(name));
+      if (!code) { unknown.add(name); continue; }
+      const sub = useSub ? cellText(r[h.col.sub!]) : '';
+      if (sub) map[code] = sub.slice(0, 40);
+      const c = h.col.comm !== undefined ? cellText(r[h.col.comm]) : '';
+      if (c) comm[code] = c.slice(0, 60);
+    }
+  }
+  const checks: Check[] = [];
+  if (unknown.size) checks.push({ level: 'info', text: `${unknown.size} pack(s) are not in the pack master and were left out: ${[...unknown].slice(0, 15).join(', ')}` });
+  if (!Object.keys(map).length && !Object.keys(comm).length) checks.push({ level: 'error', text: 'Columns "Sales Target Category" with "Pacage" (sub category) or "OIC Target Based Category" were not found.' });
+  else checks.push({ level: 'info', text: `${Object.keys(map).length} pack(s) with a sub category, ${Object.keys(comm).length} with a commission category.` });
+  return { map, comm, checks };
+}
+
 /** Step 7: one sheet per month; the month is in the sheet name (like "Oct-26") or in the first row. */
 export function sheetMonth(sheet: { sheet: string; data: unknown[][] }): Month | null {
   const byName = parseMonth(sheet.sheet);
@@ -544,6 +576,42 @@ export function parsePrevTargets(rows: unknown[][], idx: PackIndex): PrevTargets
   if (blankSalesman) checks.push({ level: 'warning', text: `${blankSalesman} route-month(s) have no Salesman ID.` });
   checks.push({ level: 'info', text: `${Object.keys(data).length} month(s) of previous targets read.` });
   return { data, extra, checks };
+}
+
+import { kamKey, type KamTtMonth } from '../../shared/calc/kaTt';
+export type { KamTtMonth } from '../../shared/calc/kaTt';
+
+/** Year Month, KAM ID, KAM Name, Sales Target Category, Cases: the TT department's sales for each KAM. */
+export function parseKamTtSales(rows: unknown[][], idx: PackIndex): { byMonth: Record<Month, KamTtMonth>; checks: Check[] } {
+  const h = findHeader(rows, {
+    period: ['Year Month', 'Period', 'Month'], kamId: ['KAM ID', 'KAM Code'], kamName: ['KAM Name', 'KAM'],
+    pack: PACK_NAMES, cases: ['Cases', 'Total Invoiced Cases', 'Sales Cases', 'Sales', 'TT Sales'],
+  }, ['period', 'pack', 'cases']);
+  const byMonth: Record<Month, KamTtMonth> = {};
+  if (!h || (h.col.kamId === undefined && h.col.kamName === undefined)) return { byMonth, checks: [{ level: 'error', text: 'Columns Year Month, KAM ID or KAM Name, Sales Target Category and Cases were not found.' }] };
+  const unknown = new Set<string>();
+  let noKam = 0;
+  for (const r of rows.slice(h.row + 1)) {
+    if (!Array.isArray(r)) continue;
+    const m = parseMonth(r[h.col.period!]);
+    const name = cellText(r[h.col.pack!]);
+    const n = cellNumber(r[h.col.cases!]);
+    if (!m || !name || n === null) continue;
+    const id = h.col.kamId !== undefined ? cellText(r[h.col.kamId]) || null : null;
+    const kam = h.col.kamName !== undefined ? cellText(r[h.col.kamName]) : '';
+    if (!id && !kam) { noKam++; continue; }
+    const code = resolvePack(idx, name, unknown);
+    if (!code) continue;
+    const k = kamKey(id, kam);
+    const e = ((byMonth[m] ??= { byKam: {} }).byKam[k] ??= { id, name: kam, packs: {} });
+    if (!e.name && kam) e.name = kam;
+    e.packs[code] = (e.packs[code] ?? 0) + n;
+  }
+  const checks: Check[] = [...shiftedCheck(h.row), ...unknownPacksCheck(unknown)];
+  if (noKam) checks.push({ level: 'warning', text: `${noKam} row(s) have no KAM ID or name and were skipped.` });
+  const kams = new Set(Object.values(byMonth).flatMap((x) => Object.keys(x.byKam)));
+  checks.push({ level: 'info', text: `${Object.keys(byMonth).length} month(s), ${kams.size} KAM(s) of TT sales read.` });
+  return { byMonth, checks };
 }
 
 // ---------- templates ("Download template") ----------

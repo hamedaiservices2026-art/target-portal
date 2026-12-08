@@ -12,7 +12,7 @@ import { ApiError, bad, writeBatch, type Obj } from './masters';
 
 export const ROUTE_KINDS = ['sales', 'prev_target'] as const;
 export type RouteKind = (typeof ROUTE_KINDS)[number];
-export const MONTH_KINDS = ['new_target', 'aop', 'fy_target', 'dept_channel', 'aop_dept', 'target_upload'] as const;
+export const MONTH_KINDS = ['new_target', 'aop', 'fy_target', 'dept_channel', 'aop_dept', 'target_upload', 'ka_tt_sales'] as const;
 export type MonthKind = (typeof MONTH_KINDS)[number];
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -170,7 +170,7 @@ export async function dataStatus(db: D1Database, ws: Workspace): Promise<DataSta
 
 export type OrgDto = {
   depts: { id: number; code: string; name: string; sort: number; channels: { channel: string; grp: string }[] }[];
-  nodes: { id: number; deptId: number; parentId: number | null; name: string; managerUserId: number | null; managerName: string | null }[];
+  nodes: { id: number; deptId: number; parentId: number | null; name: string; managerUserId: number | null; managerName: string | null; managerEmpId?: string | null }[];
   leaves: { id: number; deptId: number; nodeId: number; routeCode: string; deliverySystem: string; label: string }[];
   packs: { code: string; grp: string; active: boolean; sort: number; sub?: string | null }[];
 };
@@ -180,7 +180,7 @@ export async function readOrg(db: D1Database, ws: Workspace): Promise<OrgDto> {
   const res = await db.batch([
     db.prepare(`SELECT id, code, name, sort FROM departments WHERE workspace = ? ORDER BY sort, code`).bind(ws),
     db.prepare(`SELECT c.dept_id, c.channel, c.grp FROM dept_channels c JOIN departments d ON d.id = c.dept_id WHERE d.workspace = ? ORDER BY c.dept_id, c.sort, c.channel`).bind(ws),
-    db.prepare(`SELECT n.id, n.dept_id, n.parent_id, n.name, n.manager_user_id, u.name AS manager_name FROM nodes n
+    db.prepare(`SELECT n.id, n.dept_id, n.parent_id, n.name, n.manager_user_id, u.name AS manager_name, u.employee_id AS manager_emp FROM nodes n
                 JOIN departments d ON d.id = n.dept_id LEFT JOIN users u ON u.id = n.manager_user_id
                 WHERE d.workspace = ? ORDER BY n.name, n.id`).bind(ws),
     db.prepare(`SELECT l.id, l.dept_id, l.node_id, l.route_code, l.delivery_system, l.label FROM leaves l
@@ -195,7 +195,7 @@ export async function readOrg(db: D1Database, ws: Workspace): Promise<OrgDto> {
     })),
     nodes: nodes!.map((n) => ({
       id: n.id as number, deptId: n.dept_id as number, parentId: n.parent_id as number | null, name: n.name as string,
-      managerUserId: n.manager_user_id as number | null, managerName: n.manager_name as string | null,
+      managerUserId: n.manager_user_id as number | null, managerName: n.manager_name as string | null, managerEmpId: (n.manager_emp as string | null) ?? null,
     })),
     leaves: leaves!.map((l) => ({
       id: l.id as number, deptId: l.dept_id as number, nodeId: l.node_id as number, routeCode: l.route_code as string,
@@ -336,22 +336,44 @@ export async function listCdRoles(db: D1Database): Promise<{ userId: number; wor
 // ---------- pack sub categories (pack mapping file) ----------
 
 /** Pack -> {grp, sub} for every signed-in user (the distribution and summary screens group by them). */
-export async function packSubs(db: D1Database): Promise<Record<string, { grp: string; sub: string | null }>> {
-  const rows = await all<{ code: string; grp: string; sub: string | null }>(db, `SELECT code, grp, sub FROM packs ORDER BY sort, code`);
-  return Object.fromEntries(rows.map((r) => [r.code, { grp: r.grp, sub: r.sub }]));
+export async function packSubs(db: D1Database): Promise<Record<string, { grp: string; sub: string | null; comm: string | null }>> {
+  const rows = await all<{ code: string; grp: string; sub: string | null; comm: string | null }>(db, `SELECT code, grp, sub, comm FROM packs ORDER BY sort, code`);
+  return Object.fromEntries(rows.map((r) => [r.code, { grp: r.grp, sub: r.sub, comm: r.comm }]));
 }
 
-/** Sets the sub category of the packs listed (`{map: {code: sub}}`); packs not listed keep theirs. */
+/**
+ * Sets the sub category (`{map: {code: sub}}`) and/or the commission category (`{comm: {code: category}}`)
+ * of the packs listed; packs not listed keep theirs.
+ */
 export async function setPackSubs(db: D1Database, actorId: number, body: Obj): Promise<{ updated: number }> {
-  const raw = body.map;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw bad('map must be an object of pack to sub category');
+  const raw = body.map ?? {};
+  if (typeof raw !== 'object' || Array.isArray(raw) || raw === null) throw bad('map must be an object of pack to sub category');
+  const rawC = body.comm ?? {};
+  if (typeof rawC !== 'object' || Array.isArray(rawC) || rawC === null) throw bad('comm must be an object of pack to commission category');
+  const comm = Object.entries(rawC as Obj).map(([code, c]) => {
+    if (!code || code.length > 100) throw bad('bad pack code');
+    if (c !== null && (typeof c !== 'string' || c.trim().length > 60)) throw bad(`commission category of ${code} must be a text of at most 60 characters`);
+    return { code, comm: typeof c === 'string' && c.trim() ? c.trim() : null };
+  });
+  if (comm.length > 2000) throw bad('at most 2000 packs at once');
+  let commChanged = 0;
+  if (comm.length) {
+    const r = await writeBatch(db, [
+      db.prepare(
+        `UPDATE packs SET comm = (SELECT json_extract(value, '$.comm') FROM json_each(?1) WHERE json_extract(value, '$.code') = packs.code)
+         WHERE code IN (SELECT json_extract(value, '$.code') FROM json_each(?1))`,
+      ).bind(JSON.stringify(comm)),
+      auditStatement(db, actorId, 'packs.comm', {}, { count: comm.length }),
+    ], 'conflict');
+    commChanged = r[0]!.meta.changes ?? 0;
+  }
   const list = Object.entries(raw as Obj).map(([code, sub]) => {
     if (!code || code.length > 100) throw bad('bad pack code');
     if (sub !== null && (typeof sub !== 'string' || sub.trim().length > 40)) throw bad(`sub category of ${code} must be a text of at most 40 characters`);
     return { code, sub: typeof sub === 'string' && sub.trim() ? sub.trim() : null };
   });
   if (list.length > 2000) throw bad('at most 2000 packs at once');
-  if (!list.length) return { updated: 0 };
+  if (!list.length) return { updated: commChanged };
   const res = await writeBatch(db, [
     db.prepare(
       `UPDATE packs SET sub = (SELECT json_extract(value, '$.sub') FROM json_each(?1) WHERE json_extract(value, '$.code') = packs.code)
@@ -359,5 +381,5 @@ export async function setPackSubs(db: D1Database, actorId: number, body: Obj): P
     ).bind(JSON.stringify(list)),
     auditStatement(db, actorId, 'packs.sub', {}, { count: list.length }),
   ], 'conflict');
-  return { updated: res[0]!.meta.changes ?? 0 };
+  return { updated: Math.max(res[0]!.meta.changes ?? 0, commChanged) };
 }

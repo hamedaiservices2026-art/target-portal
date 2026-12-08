@@ -13,6 +13,7 @@ import { useLang } from '../../i18n';
 import { deptColumns, fileHeads, matchHeads, orderedDeptCols, STANDARD_CHANNELS } from '../../cycle/deptOrder';
 import { NO_CHANNEL } from '../../cycle/compute';
 import { tc } from '../../cycle/i18n';
+import { TableWrap } from '../../components/TableWrap';
 
 type Draft = Record<string, string[]>;
 
@@ -97,7 +98,7 @@ export function DeptColumnsStep({ org, onSaved }: { org: OrgDto; onSaved: () => 
       </div>
       <div class="cy-step-body">
         {!done && <div class="banner warn" data-testid="dc-missing">{tc('dcMissing')}</div>}
-        <div class="tablewrap"><table class="ad-table cy-table">
+        <TableWrap><table class="ad-table cy-table">
           <thead><tr><th>{tc('head')}</th>{all.map((c) => <th key={c} class="num">{c}</th>)}</tr></thead>
           <tbody>{orderedDeptCols(org.depts.map((x) => ({ ...x, channels: (d[String(x.id)] ?? []).map((channel) => ({ channel })) })), NO_CHANNEL).map((x) => (
             <tr key={x.id}>
@@ -112,7 +113,7 @@ export function DeptColumnsStep({ org, onSaved }: { org: OrgDto; onSaved: () => 
               })}
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></TableWrap>
         <p class="small">{tc('dcOrder')}: <b data-testid="dc-order">{[...preview, 'ABC'].join(' · ')}</b></p>
         {notMatched.length > 0 && <div class="banner warn small">{tc('dcNotMatched', { list: notMatched.join('; ') })}</div>}
         <div class="toolbar">

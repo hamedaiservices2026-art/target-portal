@@ -223,13 +223,15 @@ describe('workspace', () => {
       month: { id: month, period: '2026-10', deadline: '2026-10-25' },
       node: { id: head, name: 'Head', status: 'in_progress', deptCode: 'TT', deptId: expect.any(Number), level: 'head', workspace: 'ops' },
       capPct: 5,
-      rules: { rule2: true, rule3: true, personCapPct: [null], capOn: true, base: 'group' },
+      rules: { rule2: true, rule3: true, personCapPct: [null], capOn: true, base: 'group', minCases: 0 },
       packs: [
         { code: PET, grp: 'CSD', sort: 0 }, { code: CAN, grp: 'CSD', sort: 1 },
         { code: WATER, grp: 'Water', sort: 2 }, { code: JUICE, grp: 'LRB-Others', sort: 3 },
       ],
       totals: start,
       children: [{ key: `n:${area}`, label: 'Area', sub: 'Name area', starts: start, values: start }],
+      cats: null,
+      split: null,
       version: 1,
       editable: true,
     });
@@ -679,8 +681,8 @@ describe('my tasks and branch', () => {
     const res = await api('GET', '/my/tasks', areaS);
     expect(res.status).toBe(200);
     expect(await json(res)).toEqual([
-      { monthId: nov, period: '2026-11', nodeId: area, nodeName: 'Area', deptCode: 'TT', status: 'waiting', deadline: '2026-11-20' },
-      { monthId: month, period: '2026-10', nodeId: area, nodeName: 'Area', deptCode: 'TT', status: 'in_progress', deadline: '2026-10-25' },
+      { monthId: nov, period: '2026-11', nodeId: area, nodeName: 'Area', deptCode: 'TT', status: 'waiting', deadline: '2026-11-20', team: 1 },
+      { monthId: month, period: '2026-10', nodeId: area, nodeName: 'Area', deptCode: 'TT', status: 'in_progress', deadline: '2026-10-25', team: 1 },
     ]);
     expect(await json(await api('GET', '/my/tasks', admin))).toEqual([]);
     expect((await api('GET', '/my/tasks', null)).status).toBe(401);
@@ -829,5 +831,305 @@ describe('salesman IDs before a supervisor submits', () => {
     await run(env.DB, `UPDATE month_leaves SET salesman_id = 'S2' WHERE month_id = ? AND leaf_id = ?`, month, r2);
     ws = await json(await getWs(supAS, month, supA));
     expect((await submit(supAS, month, supA, ws.version)).status).toBe(200);
+  });
+});
+
+describe('team reports', () => {
+  it('a manager sees only their own team: routes, target of the month, and their routes\' sales', async () => {
+    const all = await json(await api('GET', '/my/report/ops/2026-10', headS));
+    expect(all.top).toBe(0);
+    expect(all.org.leaves.map((l: Json) => l.routeCode).sort()).toEqual(['R1', 'R2', 'R3', 'R4']);
+    const a = await json(await api('GET', '/my/report/ops/2026-10', supAS));
+    expect(a.top).toBe(2);
+    expect(a.org.leaves.map((l: Json) => l.routeCode).sort()).toEqual(['R1', 'R2']);
+    expect(Object.keys(a.routes[String(tt)]).sort()).toEqual(['R1', 'R2']);
+    expect(a.dept[String(tt)][PET]).toBe(VALUES.r1![PET]! + VALUES.r2![PET]!);
+    for (const r of ['R1', 'R3']) {
+      await env.DB.prepare(`INSERT INTO data_routes(ws, kind, month, route_code, values_json) VALUES ('ops', 'sales', '2026-09', ?, ?)`).bind(r, JSON.stringify({ [PET]: 5 })).run();
+    }
+    const sales = await json(await api('GET', '/my/report/ops/sales?months=2026-09', supAS));
+    expect(Object.keys(sales['2026-09'])).toEqual(['R1']);
+  });
+});
+
+describe('Assign Target (delegation)', () => {
+  const getDel = (cookie: string) => api('GET', '/my/delegation', cookie);
+  const putDel = (cookie: string, userIds: number[]) => api('PUT', '/my/delegation', cookie, { userIds });
+
+  it('a Head sees the team, assigns a supervisor, who then sees, saves and submits the head\'s node; taking it back removes access', async () => {
+    const d0 = await json(await getDel(headS));
+    expect(d0.canAssign).toBe(true);
+    expect(d0.team.map((m: Json) => m.username).sort()).toEqual(['area', 'supa', 'supb']);
+    expect(d0.assigned).toEqual([]);
+
+    // Before: Sup A cannot touch the head's node.
+    const ws0 = await json(await getWs(headS, month, head));
+    expect((await submit(supAS, month, head, ws0.version)).status).toBe(403);
+
+    const put = await putDel(headS, [supAU]);
+    expect(put.status).toBe(200);
+    expect((await json(put)).assigned.map((a: Json) => a.id)).toEqual([supAU]);
+    const notes = await all<{ user_id: number }>(env.DB, `SELECT user_id FROM notifications WHERE kind = 'delegated'`);
+    expect(notes.map((n) => n.user_id)).toEqual([supAU]);
+
+    // Sup A acts for the head: it is on their Home page with the head's name.
+    const tasks = await json(await api('GET', '/my/tasks', supAS));
+    const t = (tasks as unknown as Json[]).find((x) => x.nodeId === head)!;
+    expect(t.forName).toBe('Name head');
+    expect((await json(await getDel(supAS))).actingFor.map((a: Json) => a.id)).toEqual([headU]);
+    const ws = await json(await getWs(supAS, month, head));
+    expect(ws.editable).toBe(true);
+    const d = await putDraft(supAS, month, head, valuesOf(ws), ws.version);
+    expect(d.status).toBe(200);
+    // The head still can open it too.
+    expect((await json(await getWs(headS, month, head))).editable).toBe(true);
+    const s = await submit(supAS, month, head, (await json(d)).version);
+    expect(s.status).toBe(200);
+    expect((await nodeRow(month, head)).status).toBe('submitted');
+
+    // Take it back: Sup A loses access to the head's nodes.
+    expect((await putDel(headS, [])).status).toBe(200);
+    const after = await json(await api('GET', '/my/tasks', supAS));
+    expect((after as unknown as Json[]).some((x) => x.nodeId === head)).toBe(false);
+  });
+
+  it('only team members can be assigned, and a supervisor cannot assign', async () => {
+    const other = await addUser('other');
+    expect((await putDel(headS, [other])).status).toBe(400);
+    expect((await putDel(headS, [headU])).status).toBe(400);
+    expect((await json(await getDel(supAS))).canAssign).toBe(false);
+    expect((await putDel(supAS, [supBU])).status).toBe(403);
+    // A manager (depth 1) can assign their supervisors.
+    const a = await json(await getDel(areaS));
+    expect(a.canAssign).toBe(true);
+    expect(a.team.map((m: Json) => m.username).sort()).toEqual(['supa', 'supb']);
+    expect((await putDel(areaS, [supBU])).status).toBe(200);
+  });
+
+  it('by position: a held position is assigned (both act); an empty one is covered by the person, then taken back', async () => {
+    const getA = async (cookie: string) => json(await api('GET', '/my/assign', cookie));
+    const setA = (cookie: string, nodeId: number, toUserId: number) => api('POST', '/my/assign', cookie, { nodeId, toUserId });
+    const a0 = await getA(headS);
+    expect(a0.canAssign).toBe(true);
+    expect(a0.positions.map((p: Json) => p.nodeId)).toEqual(expect.arrayContaining([area, supA, supB]));
+    expect((await setA(supAS, supB, supAU)).status).toBe(400); // a supervisor has no team
+
+    // Held: Sup A's target goes to Sup B; both can open it.
+    expect((await setA(headS, supA, supBU)).status).toBe(200);
+    const a1 = await getA(headS);
+    expect(a1.assigned).toEqual([expect.objectContaining({ kind: 'person', fromUserId: supAU, toUserId: supBU })]);
+    expect((await getWs(supBS, month, supA)).status).toBe(200); // Sup B can open Sup A's node
+    expect((await api('POST', '/my/assign/remove', headS, { fromUserId: supAU, toUserId: supBU })).status).toBe(200);
+    expect((await getA(headS)).assigned).toEqual([]);
+
+    // Empty (Sup B left): the manager covers it; the running month follows.
+    await env.DB.prepare(`UPDATE nodes SET manager_user_id = NULL WHERE id = ?`).bind(supB).run();
+    await env.DB.prepare(`UPDATE month_nodes SET manager_user_id = NULL WHERE node_id = ?`).bind(supB).run();
+    expect((await getA(headS)).positions.find((p: Json) => p.nodeId === supB).userId).toBeNull();
+    expect((await setA(headS, supB, areaU)).status).toBe(200);
+    const a2 = await getA(headS);
+    expect(a2.positions.find((p: Json) => p.nodeId === supB)).toEqual(expect.objectContaining({ userId: areaU, covered: true }));
+    expect(a2.assigned).toEqual([expect.objectContaining({ kind: 'position', nodeId: supB, toUserId: areaU })]);
+    expect((await one<{ m: number }>(env.DB, `SELECT manager_user_id AS m FROM month_nodes WHERE node_id = ?`, supB))!.m).toBe(areaU);
+    const tasks = await json(await api('GET', '/my/tasks', areaS));
+    expect((tasks as unknown as Json[]).some((x) => x.nodeId === supB)).toBe(true);
+    // Take it back: empty again.
+    expect((await api('POST', '/my/assign/remove', headS, { nodeId: supB })).status).toBe(200);
+    expect((await getA(headS)).positions.find((p: Json) => p.nodeId === supB)).toEqual(expect.objectContaining({ userId: null, covered: false }));
+  });
+});
+
+describe('approval chain (Manager -> Head -> Admin)', () => {
+  const review = async (cookie: string, node: number) => json(await api('GET', `/months/${month}/nodes/${node}/review`, cookie));
+  const approve = (cookie: string, node: number) => api('POST', `/months/${month}/nodes/${node}/approve`, cookie);
+  async function supSubmits(cookie: string, node: number) {
+    const ws = await json(await getWs(cookie, month, node));
+    expect((await submit(cookie, month, node, ws.version)).status).toBe(200);
+  }
+
+  it('the Manager approves once every Supervisor submitted, then the Head, then Admin completes', async () => {
+    await areaMoves50();
+    // Not ready while a supervisor has not submitted.
+    expect((await review(areaS, area)).canApprove).toBe(false);
+    expect((await approve(areaS, area)).status).toBe(409);
+    await supSubmits(supAS, supA);
+    await supSubmits(supBS, supB);
+    const notes = await all<{ user_id: number }>(env.DB, `SELECT user_id FROM notifications WHERE kind = 'review_ready'`);
+    expect(notes.map((n) => n.user_id)).toContain(areaU);
+    // The head cannot approve before the manager.
+    expect((await review(headS, head)).canApprove).toBe(false);
+    expect((await approve(supAS, area)).status).toBe(403);
+    const r = await review(areaS, area);
+    expect(r.canApprove).toBe(true);
+    expect(r.canReturn.sort()).toEqual([supA, supB].sort());
+    expect((await approve(areaS, area)).status).toBe(200);
+    expect((await review(headS, head)).canApprove).toBe(true);
+    // Admin cannot complete before the head approved.
+    expect((await api('POST', `/admin/months/${month}/depts/${tt}/close`, admin)).status).toBe(409);
+    expect((await approve(headS, head)).status).toBe(200);
+    expect((await one<{ approved_at: string | null }>(env.DB, `SELECT approved_at FROM month_depts WHERE month_id = ? AND dept_id = ?`, month, tt))!.approved_at).not.toBeNull();
+    expect((await api('POST', `/admin/months/${month}/depts/${tt}/close`, admin)).status).toBe(200);
+    const list = await json(await api('GET', '/admin/months', admin));
+    const dept = list.months.find((m: Json) => m.id === month).depts.find((d: Json) => d.deptId === tt);
+    expect(dept.closedAt).not.toBeNull();
+    expect(dept.rootId).toBe(head);
+    // By route: every route with its targets.
+    const routes = await json(await api('GET', `/months/${month}/nodes/${head}/routes`, admin));
+    expect(routes.routes.map((x: Json) => x.route).sort()).toEqual(['R1', 'R2', 'R3', 'R4']);
+  });
+
+  it('the Manager returns a Supervisor: they open again and the approval waits for the resubmit', async () => {
+    await areaMoves50();
+    await supSubmits(supAS, supA);
+    await supSubmits(supBS, supB);
+    const res = await api('POST', `/months/${month}/nodes/${area}/return/${supA}`, areaS);
+    expect(res.status).toBe(200);
+    expect((await nodeRow(month, supA)).status).toBe('in_progress');
+    expect((await json(res)).canApprove).toBe(false);
+    await supSubmits(supAS, supA);
+    expect((await review(areaS, area)).canApprove).toBe(true);
+    // A reopen above clears approvals.
+    expect((await approve(areaS, area)).status).toBe(200);
+    expect((await api('POST', `/admin/months/${month}/nodes/${supB}/reopen`, admin)).status).toBe(200);
+    expect((await nodeRow(month, area)).review_status).toBeNull();
+  });
+});
+
+describe('the Head distributes for the whole team', () => {
+  const teamMode = (cookie: string, mode: string) => api('PUT', `/months/${month}/nodes/${head}/team-mode`, cookie, { mode });
+  const allow = (on: boolean) => run(env.DB,
+    `INSERT INTO cycles(ws, period, settings_json, updated_at) VALUES ('ops', '2026-10', ?, 'x')
+     ON CONFLICT(ws, period) DO UPDATE SET settings_json = excluded.settings_json`, JSON.stringify({ headTeam: on }));
+
+  it('only when the Admin allows it; then the Head fills every split below, sees them on Home and approves the department', async () => {
+    try {
+      await allow(false);
+      expect((await json(await getWs(headS, month, head))).team).toBeUndefined();
+      expect((await teamMode(headS, 'team')).status).toBe(409);
+      await allow(true);
+      expect((await json(await getWs(headS, month, head))).team).toEqual({ mode: 'managers', mine: true });
+      expect((await teamMode(areaS, 'team')).status).toBe(403); // not the Head
+      await headSubmits();
+      // Managers only: the head cannot touch the area's split.
+      let ws = await json(await getWs(headS, month, area));
+      expect(ws.editable).toBe(false);
+      expect((await teamMode(headS, 'team')).status).toBe(200);
+      expect((await json(await getWs(headS, month, head))).team.mode).toBe('team');
+      // Whole team: the area, then each supervisor, from the head's Home page.
+      const tasks = (await json(await api('GET', '/my/tasks', headS))) as unknown as Json[];
+      expect(tasks.filter((x) => x.forName).map((x) => x.nodeId).sort()).toEqual([area, supA, supB].sort());
+      ws = await json(await getWs(headS, month, area));
+      expect(ws.editable).toBe(true);
+      expect(ws.byHead).toBeUndefined();
+      expect((await json(await getWs(areaS, month, area))).byHead).toBe(true);
+      expect((await submit(headS, month, area, ws.version)).status).toBe(200);
+      for (const s of [supA, supB]) {
+        const w = await json(await getWs(headS, month, s));
+        expect((await submit(headS, month, s, w.version)).status).toBe(200);
+      }
+      expect(await grandTotals(month, tt)).toEqual(start);
+      // One approval for the whole department.
+      const r = await json(await api('GET', `/months/${month}/nodes/${head}/review`, headS));
+      expect(r.canApprove).toBe(true);
+      expect((await api('POST', `/months/${month}/nodes/${head}/approve`, headS)).status).toBe(200);
+      expect((await nodeRow(month, area)).review_status).toBe('approved');
+      expect((await one<{ approved_at: string | null }>(env.DB, `SELECT approved_at FROM month_depts WHERE month_id = ? AND dept_id = ?`, month, tt))!.approved_at).not.toBeNull();
+      // Back to Managers only: the head loses the area's tasks.
+      expect((await teamMode(headS, 'managers')).status).toBe(200);
+      const after = (await json(await api('GET', '/my/tasks', headS))) as unknown as Json[];
+      expect(after.some((x) => x.nodeId === area)).toBe(false);
+    } finally {
+      await run(env.DB, `DELETE FROM cycles WHERE ws = 'ops' AND period = '2026-10'`);
+    }
+  });
+});
+
+describe('Key Account shows the KAE name, not a salesman ID', () => {
+  it('the KAE IDs of a team carry the KAE name in the workspace and the by-route view', async () => {
+    await run(env.DB, `UPDATE departments SET workspace = 'ka' WHERE id = ?`, tt);
+    await run(env.DB, `UPDATE leaves SET label = 'Kae One' WHERE id = ?`, r1);
+    await run(env.DB, `UPDATE leaves SET label = route_code WHERE id = ?`, r2);
+    await headSubmits();
+    const area0 = await json(await getWs(areaS, month, area));
+    await submit(areaS, month, area, area0.version);
+    const ws = await json(await getWs(supAS, month, supA));
+    const subs = Object.fromEntries(ws.children.map((c: Json) => [c.label, c.sub]));
+    expect(subs).toEqual({ R1: 'Kae One', R2: 'Sup A' });
+    const routes = await json(await api('GET', `/months/${month}/nodes/${head}/routes`, headS));
+    expect(routes.ka).toBe(true);
+    expect(routes.routes.find((x: Json) => x.route === 'R1').salesman).toBe('Kae One');
+    // Where the target comes from (saved by the Admin's Key Account calculation), summed over the routes.
+    const per = (await one<{ period: string }>(env.DB, `SELECT period FROM months WHERE id = ?`, month))!.period;
+    await run(env.DB, `INSERT OR REPLACE INTO cycles(ws, period, settings_json, updated_at, calc_notes) VALUES ('ka', ?, '{}', 'x', ?)`, per,
+      JSON.stringify({ ttMonths: ['2026-10', '2026-11'], parts: { R1: { CSD_CANS150: [100, 6, 2] }, R2: { CSD_CANS150: [50, 3, 0, 40], AquafinA_330: [10, 1, 1] }, ZZ: { CSD_CANS150: [999, 0, 0] } } }));
+    try {
+      const ws2 = await json(await getWs(supAS, month, supA));
+      expect(ws2.kaParts).toEqual({ ops: { CSD_CANS150: 150, AquafinA_330: 10 }, ratio: { CSD_CANS150: 9, AquafinA_330: 1 }, uplift: { CSD_CANS150: 2, AquafinA_330: 1 }, tt: { CSD_CANS150: 40 }, ttMonths: ['2026-10', '2026-11'] });
+    } finally {
+      await run(env.DB, `DELETE FROM cycles WHERE ws = 'ka' AND period = ?`, per);
+    }
+  });
+});
+
+describe('Key Account Head may submit a total different from the one received', () => {
+  async function headTries(pet: number) {
+    const ws = await json(await getWs(headS, month, head));
+    const v = valuesOf(ws);
+    v[`n:${area}`]![PET] = pet;
+    const d = await putDraft(headS, month, head, v, ws.version);
+    expect(d.status).toBe(200);
+    return { ws, res: await submit(headS, month, head, (await json(d)).version) };
+  }
+
+  it('Operation: over the target received fails the rules', async () => {
+    const { ws, res } = await headTries(2050);
+    expect(ws.rules.freeTotal).toBeUndefined();
+    expect(res.status).toBe(400);
+    expect(await grandTotals(month, tt)).toEqual(start);
+  });
+
+  it('Key Account: the Head submits more (or less) and the team gets it', async () => {
+    await run(env.DB, `UPDATE departments SET workspace = 'ka' WHERE id = ?`, tt);
+    const { ws, res } = await headTries(2050);
+    expect(ws.rules.freeTotal).toBe(true);
+    expect(res.status).toBe(200);
+    expect(await grandTotals(month, tt)).toEqual({ ...start, [PET]: 2050 });
+    // The Area's turn opens on the new total; below the Head there is no free total.
+    const a = await json(await getWs(areaS, month, area));
+    expect(a.totals[PET]).toBe(2050);
+    expect(a.rules.freeTotal).toBeUndefined();
+  });
+
+  it('Key Account: no threshold for the Head either', async () => {
+    await run(env.DB, `UPDATE departments SET workspace = 'ka' WHERE id = ?`, tt);
+    const { ws, res } = await headTries(1200);
+    expect([ws.rules.rule2, ws.rules.rule3]).toEqual([false, false]);
+    expect(res.status).toBe(200);
+    expect((await grandTotals(month, tt))[PET]).toBe(1200);
+  });
+});
+
+describe('each person sees the variance report of their own team only', () => {
+  it('Sup A sees R1 and R2, the Head every route, Sup B is refused on Sup A', async () => {
+    const per = (await one<{ period: string }>(env.DB, `SELECT period FROM months WHERE id = ?`, month))!.period;
+    await run(env.DB, `INSERT OR REPLACE INTO cycles(ws, period, settings_json, updated_at, calc_json) VALUES ('ops', ?, '{}', 'x', ?)`, per,
+      JSON.stringify({ [String(tt)]: { R1: { [PET]: 680 }, R2: { [PET]: 320 }, R3: { [PET]: 600 }, R4: { [PET]: 400 } } }));
+    try {
+      await areaMoves50();
+      const a = await json(await api('GET', `/months/${month}/nodes/${supA}/variance`, supAS));
+      expect(a.org.leaves.map((l: Json) => l.routeCode).sort()).toEqual(['R1', 'R2']);
+      expect(Object.keys(a.calc[String(tt)]).sort()).toEqual(['R1', 'R2']);
+      expect(Object.keys(a.final).sort()).toEqual(['R1', 'R2']);
+      expect(a.org.nodes.map((n: Json) => n.name)).toEqual(['Head', 'Area', 'Sup A']);
+      // What the Area was handed for Sup A when the turn opened (the move to 950 shows as the difference).
+      expect(a.base[String(area)][`n:${supA}`][PET]).toBe(1000);
+      expect(a.final.R1[PET] + a.final.R2[PET]).toBe(950);
+      expect(a.base[String(area)][`n:${supB}`]).toBeUndefined();
+      const h = await json(await api('GET', `/months/${month}/nodes/${head}/variance`, headS));
+      expect(h.org.leaves.length).toBe(4);
+      expect((await api('GET', `/months/${month}/nodes/${supA}/variance`, supBS)).status).toBe(403);
+    } finally {
+      await run(env.DB, `DELETE FROM cycles WHERE ws = 'ops' AND period = ?`, per);
+    }
   });
 });

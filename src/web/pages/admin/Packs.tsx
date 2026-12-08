@@ -8,6 +8,7 @@ import { tc } from '../../cycle/i18n';
 import { ImportPanel } from '../../components/ImportPanel';
 import { PackMappingCard } from './PackMapping';
 import { t, useLang } from '../../i18n';
+import { TableWrap } from '../../components/TableWrap';
 
 export const PACK_GROUPS = ['CSD', 'Water', 'LRB-Others'] as const;
 
@@ -33,8 +34,37 @@ function useTotals(): string[] {
   return out;
 }
 
-function PackRow({ p, added, totals, under, onUnder, onChanged, onError }: {
-  p: PackDto; added: boolean; totals: string[]; under: string; onUnder: (v: string) => void; onChanged: () => void; onError: (m: string) => void;
+/** A sub or commission category cell: pick an existing category or type a new one; saves on change (empty clears it). */
+function CatCell({ code, field, value, list, testId, label, onSaved, onError }: {
+  code: string; field: 'map' | 'comm'; value: string | null; list: string; testId: string; label: string; onSaved: () => void; onError: (m: string) => void;
+}) {
+  const [v, setV] = useState(value ?? '');
+  const [busy, setBusy] = useState(false);
+  async function save(next: string) {
+    const to = next.trim();
+    if (to === (value ?? '')) return;
+    setBusy(true);
+    try {
+      await api('PUT', '/api/admin/packs-sub', { [field]: { [code]: to || null } });
+      onSaved();
+    } catch (x) {
+      onError(errText(x));
+      setV(value ?? '');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <td class="s">
+      <input class="cat-in" list={list} data-testid={testId} aria-label={`${label} ${code}`} value={v} disabled={busy} placeholder="—"
+        onInput={(e) => setV(e.currentTarget.value)} onChange={(e) => void save(e.currentTarget.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+    </td>
+  );
+}
+
+function PackRow({ p, added, totals, under, onUnder, onChanged, onError, meta, onMeta }: {
+  onMeta: () => void; meta?: { sub: string | null; comm: string | null }; p: PackDto; added: boolean; totals: string[]; under: string; onUnder: (v: string) => void; onChanged: () => void; onError: (m: string) => void;
 }) {
   useLang();
   const [busy, setBusy] = useState(false);
@@ -78,6 +108,8 @@ function PackRow({ p, added, totals, under, onUnder, onChanged, onError }: {
           {[...new Set([...totals, ...(under ? [under] : [])])].map((x) => <option key={x} value={x}>{x}</option>)}
         </select>
       </td>
+      <CatCell key={`s-${meta?.sub ?? ''}`} code={p.code} field="map" value={meta?.sub ?? null} list="pk-sub-opts" testId="pack-sub" label={tc('subCategory')} onSaved={onMeta} onError={onError} />
+      <CatCell key={`c-${meta?.comm ?? ''}`} code={p.code} field="comm" value={meta?.comm ?? null} list="pk-comm-opts" testId="pack-comm" label={tc('pkComm')} onSaved={onMeta} onError={onError} />
       <td class="s">
         <label class="check">
           <input type="checkbox" checked={p.active} disabled={busy} onChange={(e) => patch({ active: e.currentTarget.checked })} />
@@ -108,6 +140,7 @@ export function Packs() {
   const addedRes = useResource<{ packs: string[] }>('/api/admin/packs-added');
   const totals = useTotals();
   const placeRes = useResource<{ place: Record<string, string> }>('/api/data/ops/pack-place');
+  const metaRes = useResource<Record<string, { sub: string | null; comm: string | null }>>('/api/data/packs-sub');
   async function setUnder(code: string, under: string) {
     setErr(null);
     try {
@@ -154,7 +187,7 @@ export function Packs() {
         </button>
       </PageHead>
       {importing && <ImportPanel kind="packs" onApplied={res.reload} />}
-      <PackMappingCard onSaved={res.reload} />
+      <PackMappingCard onSaved={() => { res.reload(); metaRes.reload(); }} />
       <form class="card ad-form" onSubmit={add} noValidate>
         <h2>{t('adPackAdd')}</h2>
         <div class="grid">
@@ -177,19 +210,22 @@ export function Packs() {
         <>
           <p class="muted">{t('adPacksNote')}</p>
           <p class="muted small">{tc('pkUnderHelp')}</p>
-          <div class="tablewrap">
+          <p class="muted small">{tc('pkCatHelp')}</p>
+          <datalist id="pk-sub-opts">{[...new Set(Object.values(metaRes.data ?? {}).map((m) => m.sub).filter(Boolean))].sort().map((x) => <option key={x} value={x!} />)}</datalist>
+          <datalist id="pk-comm-opts">{[...new Set(Object.values(metaRes.data ?? {}).map((m) => m.comm).filter(Boolean))].sort().map((x) => <option key={x} value={x!} />)}</datalist>
+          <TableWrap>
             <table class="ad-table">
               <thead>
-                <tr><th class="s">{t('adPackCode')}</th><th class="s">{t('adGroup')}</th><th class="s" title={tc('pkUnderHelp')}>{tc('pkUnder')}</th><th class="s">{t('adStatus')}</th><th class="s" /></tr>
+                <tr><th class="s">{t('adPackCode')}</th><th class="s">{t('adGroup')}</th><th class="s" title={tc('pkUnderHelp')}>{tc('pkUnder')}</th><th class="s">{tc('subCategory')}</th><th class="s">{tc('pkComm')}</th><th class="s">{t('adStatus')}</th><th class="s" /></tr>
               </thead>
               <tbody>
-                {res.data.packs.length === 0 && <tr><td class="empty" colSpan={5}>{t('adPackEmpty')}</td></tr>}
+                {res.data.packs.length === 0 && <tr><td class="empty" colSpan={7}>{t('adPackEmpty')}</td></tr>}
                 {res.data.packs.map((p) => (
-                  <PackRow key={`${p.code}-${p.grp}-${p.active}`} p={p} added={(addedRes.data?.packs ?? []).includes(p.code)} totals={totals} under={placeRes.data?.place[p.code] ?? ''} onUnder={(v) => void setUnder(p.code, v)} onChanged={() => { res.reload(); addedRes.reload(); }} onError={setErr} />
+                  <PackRow key={`${p.code}-${p.grp}-${p.active}`} p={p} added={(addedRes.data?.packs ?? []).includes(p.code)} totals={totals} under={placeRes.data?.place[p.code] ?? ''} onUnder={(v) => void setUnder(p.code, v)} meta={metaRes.data?.[p.code]} onMeta={() => { setFlash(tc('pkCatSaved', { code: p.code })); metaRes.reload(); }} onChanged={() => { res.reload(); addedRes.reload(); }} onError={setErr} />
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         </>
       )}
     </section>

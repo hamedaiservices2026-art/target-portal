@@ -109,7 +109,7 @@ export async function reopenNode(
     // node resubmits); otherwise they are held and restored when the node resubmits unchanged.
     db.prepare(opts.team
       ? `${SUBTREE}
-       UPDATE month_nodes SET held_status = NULL, status = 'waiting', draft_json = NULL, opened_at = NULL, submitted_at = NULL, version = version + 1
+       UPDATE month_nodes SET held_status = NULL, status = 'waiting', draft_json = NULL, cats_json = NULL, split_json = NULL, opened_at = NULL, submitted_at = NULL, version = version + 1
        WHERE month_id = ? AND node_id IN (SELECT id FROM sub) AND held_status IS NULL AND ${reopened.sql}`
       : `${SUBTREE}
        UPDATE month_nodes SET held_status = status, status = 'waiting', version = version + 1
@@ -118,9 +118,49 @@ export async function reopenNode(
     db.prepare(
       `UPDATE month_depts SET state = 'running' WHERE month_id = ? AND dept_id = ? AND state = 'complete' AND ${reopened.sql}`,
     ).bind(monthId, node.dept_id, ...reopened.args),
+    // Approvals (team review) of the node, everyone above it and everyone below it are void again.
+    db.prepare(
+      `WITH RECURSIVE up(id) AS (
+         SELECT node_id FROM month_nodes WHERE month_id = ? AND node_id = ?
+         UNION SELECT mn.parent_id FROM month_nodes mn JOIN up ON mn.node_id = up.id WHERE mn.month_id = ? AND mn.parent_id IS NOT NULL),
+       sub(id) AS (
+         SELECT node_id FROM month_nodes WHERE month_id = ? AND parent_id = ?
+         UNION SELECT mn.node_id FROM month_nodes mn JOIN sub ON mn.parent_id = sub.id WHERE mn.month_id = ?)
+       UPDATE month_nodes SET review_status = NULL, reviewed_at = NULL, reviewed_by = NULL
+       WHERE month_id = ? AND (node_id IN (SELECT id FROM up) OR node_id IN (SELECT id FROM sub)) AND ${reopened.sql}`,
+    ).bind(monthId, nodeId, monthId, monthId, nodeId, monthId, monthId, ...reopened.args),
+    db.prepare(
+      `UPDATE month_depts SET approved_at = NULL, closed_at = NULL, closed_by = NULL WHERE month_id = ? AND dept_id = ? AND ${reopened.sql}`,
+    ).bind(monthId, node.dept_id, ...reopened.args),
   ]);
   if ((res[1]!.meta.changes ?? 0) !== 1) throw stale();
   await notifyTurnOpened(env, monthId, [nodeId]);
+  return { status: 'in_progress', version: v + 1 };
+}
+
+/**
+ * Admin reset of an in_progress node: its saved work is cleared (back to the starting numbers it received),
+ * so the manager starts again. Nobody below has a turn yet (they are waiting), so nothing else changes.
+ */
+export async function resetNode(
+  db: D1Database, actorId: number, monthId: number, nodeId: number,
+): Promise<{ status: 'in_progress'; version: number }> {
+  const [r] = await batch(db, [
+    db.prepare(`SELECT status, version FROM month_nodes WHERE month_id = ? AND node_id = ?`).bind(monthId, nodeId),
+  ]);
+  const node = r!.results[0] as { status: string; version: number } | undefined;
+  if (!node) throw notFound();
+  if (node.status !== 'in_progress') throw conflict('not_in_progress');
+  const now = new Date().toISOString();
+  const v = node.version;
+  const res = await batch(db, [
+    auditIf(db, guard(monthId, nodeId, v, 'in_progress'), actorId, 'node.reset', monthId, nodeId, { version: v + 1 }, now),
+    db.prepare(
+      `UPDATE month_nodes SET draft_json = NULL, cats_json = NULL, split_json = NULL, opened_at = ?, version = version + 1
+       WHERE month_id = ? AND node_id = ? AND version = ? AND status = 'in_progress'`,
+    ).bind(now, monthId, nodeId, v),
+  ]);
+  if ((res[1]!.meta.changes ?? 0) !== 1) throw stale();
   return { status: 'in_progress', version: v + 1 };
 }
 

@@ -9,6 +9,7 @@
  * where cap = floor(capPct * total / 100).
  */
 import type { Grid, PackCode } from './types';
+import { largestRemainder } from './rounding';
 
 /** Cap in whole cases: floor(capPct * total / 100), guarded against float error. */
 export function capFor(total: number, capPct: number): number {
@@ -36,6 +37,16 @@ export interface RuleOptions {
    * split; 'own' = the threshold % of each person's own starting value.
    */
   personBase?: 'group' | 'own';
+  /**
+   * Small-quantity exception: whatever the %, a person may always move up to this many cases of a pack,
+   * and the team as many in total (the cap is the bigger of the two). 0 / undefined = off.
+   */
+  minCases?: number;
+  /**
+   * Key Account Head: the team's total of a pack may differ from the target received (over or short is
+   * shown, not a failure). The other rules still apply.
+   */
+  freeTotal?: boolean;
 }
 
 export interface PackCheck {
@@ -75,7 +86,8 @@ export function checkPack(total: number, starts: number[], values: number[], cap
     capPct >= 0;
 
   const safeTotal = finiteOrZero(total);
-  const cap = valid ? capFor(total, capPct) : finiteOrZero(Number.isFinite(capPct) && capPct >= 0 ? capFor(safeTotal, capPct) : 0);
+  const minCases = opts.minCases !== undefined && Number.isFinite(opts.minCases) && opts.minCases > 0 ? Math.floor(opts.minCases) : 0;
+  const cap = Math.max(minCases, valid ? capFor(total, capPct) : finiteOrZero(Number.isFinite(capPct) && capPct >= 0 ? capFor(safeTotal, capPct) : 0));
   const rule2 = opts.rule2 ?? true;
   const rule3 = opts.rule3 ?? true;
   let sum = 0;
@@ -90,23 +102,17 @@ export function checkPack(total: number, starts: number[], values: number[], cap
     if (delta > 0) moved += delta;
     const pp = opts.personCapPct?.[i];
     const pct = pp !== undefined && Number.isFinite(pp) && pp >= 0 ? pp : Number.isFinite(capPct) && capPct >= 0 ? capPct : 0;
-    const personCap = own ? capFor(finiteOrZero(starts[i]), pct) : pp !== undefined && Number.isFinite(pp) && pp >= 0 ? capFor(safeTotal, pp) : cap;
+    const personCap = Math.max(minCases, own ? capFor(finiteOrZero(starts[i]), pct) : pp !== undefined && Number.isFinite(pp) && pp >= 0 ? capFor(safeTotal, pp) : cap);
     caps.push(personCap);
     if (Math.abs(delta) > personCap) personOver = true;
   }
   const diff = sum - safeTotal;
-  const status: PackStatus = !valid
-    ? 'invalid'
-    : diff > 0
-      ? 'over'
-      : diff < 0
-        ? 'short'
-        : rule3 && moved > cap
-          ? 'moved_too_much'
-          : rule2 && personOver
-            ? 'person_over_cap'
-            : 'ok';
-  return { ok: status === 'ok', status, total: safeTotal, sum, diff, moved, cap, caps };
+  const ruled: PackStatus = rule3 && moved > cap ? 'moved_too_much' : rule2 && personOver ? 'person_over_cap' : 'ok';
+  const off: PackStatus | null = diff > 0 ? 'over' : diff < 0 ? 'short' : null;
+  const status: PackStatus = !valid ? 'invalid' : opts.freeTotal ? (ruled !== 'ok' ? ruled : off ?? 'ok') : off ?? ruled;
+  // Free total: over / short is shown but passes.
+  const ok = status === 'ok' || (!!opts.freeTotal && (status === 'over' || status === 'short'));
+  return { ok, status, total: safeTotal, sum, diff, moved, cap, caps };
 }
 
 export function checkAll(
@@ -155,4 +161,53 @@ export function parseCaseInput(raw: string): number | null {
   if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(s)) return null;
   const n = Number(s.replace(/,/g, ''));
   return Number.isSafeInteger(n) ? n : null;
+}
+
+/**
+ * The starting split each person is measured against (the moved cases and the threshold): in a category
+ * with a total set on the category table, the person's starting cases resized to that total (whole cases,
+ * largest remainder); elsewhere their starting cases. So a category total set on purpose is not counted as
+ * cases moved; a shift of a pack between people, or a change of the pack mix, is. A person who started
+ * with nothing in a category that has a total set is measured from what they have now.
+ */
+export function categoryBaseline(
+  starts: Grid[], values: Grid[], packs: PackCode[], catOf: (p: PackCode) => string,
+  typed: (person: number, category: string) => number | undefined = () => undefined,
+): Grid[] {
+  const byCat = new Map<string, PackCode[]>();
+  for (const p of packs) { const c = catOf(p); byCat.set(c, [...(byCat.get(c) ?? []), p]); }
+  const whole = (n: number | undefined) => { const v = Math.round(Number(n)); return Number.isFinite(v) && v > 0 ? v : 0; };
+  return starts.map((st, i) => {
+    const out: Grid = { ...st };
+    const val = values[i] ?? {};
+    for (const [c, list] of byCat) {
+      const t = typed(i, c);
+      if (t === undefined) continue;
+      const s = list.reduce((a, p) => a + whole(st[p]), 0);
+      const v = whole(t);
+      if (s === v) continue;
+      if (s === 0) { for (const p of list) out[p] = whole(val[p]); continue; }
+      const per = largestRemainder(list.map((p) => ({ key: p, value: whole(st[p]) })), v);
+      for (const p of list) out[p] = per[p] ?? 0;
+    }
+    return out;
+  });
+}
+
+/**
+ * The threshold on the category table: per category with totals set, each person's category total
+ * (typed, else their packs) against their starting category total, with the same rules as a pack
+ * (the category's target, its cap). Keyed by category.
+ */
+export function checkCategories(
+  totals: Grid, starts: Grid[], values: Grid[], packs: PackCode[], catOf: (p: PackCode) => string,
+  typed: (person: number, category: string) => number | undefined, capPct: number, opts: RuleOptions = {},
+): { ok: boolean; byCat: Record<string, PackCheck> } {
+  const cats = [...new Set(packs.map(catOf))].filter((c) => starts.some((_s, i) => typed(i, c) !== undefined));
+  const sum = (g: Grid, c: string) => packs.filter((p) => catOf(p) === c).reduce((a, p) => a + (Number.isFinite(g[p]) ? g[p]! : 0), 0);
+  const catTotals: Grid = Object.fromEntries(cats.map((c) => [c, sum(totals, c)]));
+  const st = starts.map((g) => Object.fromEntries(cats.map((c) => [c, sum(g, c)])));
+  const val = values.map((g, i) => Object.fromEntries(cats.map((c) => [c, typed(i, c) ?? sum(g, c)])));
+  const r = checkAll(catTotals, st, val, cats, capPct, opts);
+  return { ok: r.ok, byCat: r.byPack };
 }

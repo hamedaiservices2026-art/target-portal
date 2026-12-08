@@ -5,7 +5,7 @@ import { api, ApiError } from '../../api';
 import { LoadError, PageHead, useResource } from '../../components/AdminBits';
 import { asLook, BACKGROUND_IDS, BACKGROUND_NAME, BACKGROUND_TAGLINE, LookArt, type LookBg } from '../../components/LoginBackdrop';
 import { fmtDateTime } from '../../format';
-import { t, tf, useLang } from '../../i18n';
+import { portalLogo, setPortalName, t, tf, useLang } from '../../i18n';
 
 type Img = { id: string; name: string; uploadedAt: string };
 const MAX_W = 1920;
@@ -36,6 +36,111 @@ function shrink(file: File): Promise<string> {
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('type')); };
     img.src = url;
   });
+}
+
+/** The portal's name in both languages (kept in the database, so a change applies to everyone at once). */
+function PortalNameCard() {
+  useLang();
+  const res = useResource<{ en: string; ar: string }>('/api/portal-name');
+  const [en, setEn] = useState<string | null>(null);
+  const [ar, setAr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const vEn = en ?? res.data?.en ?? '';
+  const vAr = ar ?? res.data?.ar ?? '';
+  async function save(e: Event) {
+    e.preventDefault();
+    setBusy(true); setMsg(null);
+    try {
+      const n = await api<{ en: string; ar: string }>('PUT', '/api/admin/portal-name', { en: vEn, ar: vAr });
+      setPortalName(n);
+      setMsg({ ok: true, text: t('pnSaved') });
+    } catch (x) {
+      setMsg({ ok: false, text: x instanceof ApiError && x.body.detail ? x.body.detail : t('errGeneric') });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form class="card pn-card" data-testid="portal-name" onSubmit={save}>
+      <h3>{t('pnTitle')}</h3>
+      <p class="muted small">{t('pnHelp')}</p>
+      <div class="pn-row">
+        <label>{t('pnEn')}<input data-testid="pn-en" maxLength={60} value={vEn} placeholder={t('appName')} onInput={(e) => setEn(e.currentTarget.value)} /></label>
+        <label>{t('pnAr')}<input data-testid="pn-ar" dir="rtl" maxLength={60} value={vAr} onInput={(e) => setAr(e.currentTarget.value)} /></label>
+        <button type="submit" class="btn primary" data-testid="pn-save" disabled={busy || !res.data}>{t('pnSave')}</button>
+      </div>
+      {msg && <p class={msg.ok ? 'ok-text' : 'alert'} role="status">{msg.text}</p>}
+    </form>
+  );
+}
+
+/** Shrinks a logo to at most 160 px high, as PNG (transparency kept). */
+function shrinkLogo(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, 160 / img.naturalHeight, 640 / img.naturalWidth);
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const g = c.getContext('2d');
+      if (!g) { reject(new Error('canvas')); return; }
+      g.drawImage(img, 0, 0, c.width, c.height);
+      const data = c.toDataURL('image/png');
+      if (data.length > 390_000) { reject(new Error('too_large')); return; }
+      resolve(data);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('type')); };
+    img.src = url;
+  });
+}
+
+/** The logo next to the portal's name (top bar and sign-in page): upload or remove. Kept in the database. */
+function PortalLogoCard() {
+  useLang();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [, bump] = useState(0);
+  async function send(data: string | null) {
+    setBusy(true); setMsg(null);
+    try {
+      const n = await api<{ en: string; ar: string; logo: string | null }>('PUT', '/api/admin/portal-logo', { data });
+      setPortalName(n);
+      bump((x) => x + 1);
+      setMsg({ ok: true, text: data ? t('plSaved') : t('plRemoved') });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error && e.message === 'type' ? t('loginImgType') : e instanceof Error && e.message === 'too_large' ? t('plTooLarge') : e instanceof ApiError && e.body.detail ? e.body.detail : t('errGeneric') });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const upload = (file: File | undefined) => {
+    if (!file) return;
+    void (async () => {
+      try {
+        if (!/^image\//.test(file.type)) throw new Error('type');
+        await send(await shrinkLogo(file));
+      } catch (e) {
+        setMsg({ ok: false, text: e instanceof Error && e.message === 'type' ? t('loginImgType') : t('plTooLarge') });
+      }
+    })();
+  };
+  const logo = portalLogo();
+  return (
+    <div class="card pn-card" data-testid="portal-logo-card">
+      <h3>{t('plTitle')}</h3>
+      <p class="muted small">{t('plHelp')}</p>
+      <div class="pn-row">
+        {logo ? <img src={logo} alt="" class="pl-preview" data-testid="pl-preview" /> : <span class="muted small">{t('plNone')}</span>}
+        <label class="btn">{t('plUpload')}<input type="file" accept="image/png,image/jpeg,image/webp" data-testid="pl-file" class="visually-hidden" disabled={busy} onChange={(e) => { upload(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} /></label>
+        {logo && <button type="button" class="btn danger" data-testid="pl-remove" disabled={busy} onClick={() => void send(null)}>{t('plRemove')}</button>}
+      </div>
+      {msg && <p class={msg.ok ? 'ok-text' : 'alert'} role="status">{msg.text}</p>}
+    </div>
+  );
 }
 
 export function LoginLook() {
@@ -106,6 +211,8 @@ export function LoginLook() {
   return (
     <section data-testid="login-look">
       <PageHead title={t('navLoginLook')} intro={t('loginLookIntro')} />
+      <PortalNameCard />
+      <PortalLogoCard />
       {(res.error || imgs.error) && <LoadError message={(res.error ?? imgs.error)!} onRetry={() => { res.reload(); imgs.reload(); }} />}
       {pick !== null && (
         <>

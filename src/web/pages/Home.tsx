@@ -64,13 +64,17 @@ export function Home() {
                 <div class="who">
                   <b>{task.nodeName}</b>
                   <span class="muted"><bdi>{task.deptCode}</bdi></span>
+                  {task.forName && <span class="pill" data-testid="task-for">{tc('asgOnBehalf')} {task.forName}</span>}
                 </div>
                 <StatusPill status={task.status} testId="task-status" />
                 <span class="muted">
                   {t('dsDeadline')}: <span data-testid="task-deadline">{fmtDeadline(task.deadline, lang)}</span>
                 </span>
                 <span class="spacer" />
-                <a class="btn" href={`/m/${task.monthId}/n/${task.nodeId}/branch`}>{t('viewBranch')}</a>
+                {task.team && task.review === 'approved' && <span class="pill ok" data-testid="task-approved">{tc('rvApproved')}</span>}
+                {task.team && task.status === 'submitted' && task.review !== 'approved'
+                  ? <a class="btn primary" data-testid="task-review" href={`/m/${task.monthId}/n/${task.nodeId}/branch`}>{tc('rvReviewTeam')}</a>
+                  : <a class="btn" href={`/m/${task.monthId}/n/${task.nodeId}/branch`}>{t('viewBranch')}</a>}
                 <a class="btn primary" href={`/m/${task.monthId}/n/${task.nodeId}`}>{t('open')}</a>
               </li>
             ))}

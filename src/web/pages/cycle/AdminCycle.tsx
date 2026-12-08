@@ -8,10 +8,13 @@ import { CATEGORIES, packKey } from '../../../shared/calc/packs';
 import { PACK_GROUPS } from '../../../shared/imports';
 import { pago as pagoOf, yago as yagoOf } from '../../../shared/calc/periods';
 import { CalcTab } from './AdminCalc';
+import { TargetVariance } from './TargetVariance';
+import { AddCases } from './AddCases';
 import { downloadApprovalFor } from './CdPage';
 import { PagoForecast, usePagoFc } from './PagoForecast';
 import { WorkflowTab } from './AdminWorkflow';
 import * as T from '../../cycle/templates';
+import { kamNodes, matchKam } from '../../cycle/kaTt';
 import type { Workspace } from '../../../worker/auth';
 import type { CycleDto, CycleSettings } from '../../../worker/services/cycle';
 import type { DataStatus, OrgDto } from '../../../worker/services/cycleData';
@@ -31,10 +34,11 @@ import { hasLayout } from '../../../shared/calc/packOrder';
 import { tc } from '../../cycle/i18n';
 import { clearRouteCache, getCycle, getOrg, loadMonthData, loadRouteData, useAsync } from '../../cycle/load';
 import {
-  fileLayout, packIndex, parseAop, parsePeopleIds, parseChannelGrid, parseNewTargetByLeaf, parseNewTargetByPack, parsePrevTargets, parseAopByDept, parseSales, sheetMonth,
+  fileLayout, packIndex, parseAop, parsePeopleIds, parseChannelGrid, parseNewTargetByLeaf, parseNewTargetByPack, parsePrevTargets, parseKamTtSales, parseAopByDept, parseSales, sheetMonth,
   type Check, type FileRow, type RouteMonthData,
 } from '../../cycle/parsers';
 import { Checks, defaultPeriod, rowColour, PacksAdded, PacksVersion, downloadCsv, fmtCases, NumCell, Section, Tabs, writeWorkbook, WsPeriod } from '../../cycle/ui';
+import { TableWrap } from '../../components/TableWrap';
 
 export type Loaded = { cycle: CycleDto; org: OrgDto; status: DataStatus; ops?: CycleDto; links?: KaLink[]; ka?: CycleDto };
 type NtUpload = { mode: 'pack' | 'dept' | 'leaf' | 'aop'; byPack: Grid; byChannel?: Record<string, Grid>; byLeaf?: Record<string, Grid>; byKam?: Record<string, Grid>; file?: string; layout?: FileRow[] };
@@ -79,7 +83,7 @@ async function uploadRoutes(ws: Workspace, kind: 'sales' | 'prev_target', data: 
   return rows.length;
 }
 
-export async function uploadMonths(ws: Workspace, kind: 'new_target' | 'aop' | 'fy_target' | 'dept_channel' | 'aop_dept' | 'target_upload', byMonth: Record<string, unknown>): Promise<number> {
+export async function uploadMonths(ws: Workspace, kind: 'new_target' | 'aop' | 'fy_target' | 'dept_channel' | 'aop_dept' | 'target_upload' | 'ka_tt_sales', byMonth: Record<string, unknown>): Promise<number> {
   const months = Object.keys(byMonth).sort();
   for (const m of months) await api('POST', `/api/admin/data/${ws}/months`, { kind, month: m, values: byMonth[m] });
   return months.length;
@@ -209,10 +213,10 @@ function SettingsStep({ ws, period, cycle, exists, onSaved }: { ws: Workspace; p
     setBusy(true);
     setErr(null);
     try {
-      await api('PUT', `/api/admin/cycle/${ws}/${period}/settings`, { deadlines: s.deadlines });
-      // One step for both: the deadlines apply to Operation and Key Account.
+      await api('PUT', `/api/admin/cycle/${ws}/${period}/settings`, { deadlines: s.deadlines, headTeam: !!s.headTeam });
+      // One step for both: the deadlines and the Head's whole-team option apply to Operation and Key Account.
       const other: Workspace = ws === 'ops' ? 'ka' : 'ops';
-      await api('PUT', `/api/admin/cycle/${other}/${period}/settings`, { deadlines: s.deadlines });
+      await api('PUT', `/api/admin/cycle/${other}/${period}/settings`, { deadlines: s.deadlines, headTeam: !!s.headTeam });
       onSaved();
     } catch (x) {
       setErr(errText(x));
@@ -238,6 +242,11 @@ function SettingsStep({ ws, period, cycle, exists, onSaved }: { ws: Workspace; p
         {dl('manager', tc('dlManager'))}
         {dl('supervisor', tc('dlSupervisor'))}
       </div>
+      <label class="small" style={{ display: 'block', margin: '8px 0' }}>
+        <input type="checkbox" checked={!!s.headTeam} onChange={(e) => setS({ ...s, headTeam: e.currentTarget.checked })} data-testid="head-team" />{' '}
+        <b>{tc('headTeamOpt')}</b>
+        <span class="muted small" style={{ display: 'block' }}>{tc('headTeamOptHelp')}</span>
+      </label>
       <p class="muted small">{tc('capInSetup')} <a href="/admin/cycle-setup">{tc('navSetup')}</a></p>
       <div class="actions">
         <button type="button" class="btn primary" disabled={busy} onClick={() => void save()}>{exists ? tc('save') : tc('openCycle')}</button>
@@ -459,7 +468,7 @@ function SendStep({ ws, period, l, onDone, missing }: { ws: Workspace; period: s
               <p>{tc('ntSource')}: <b>{srcLabel[preview.source]}</b> · {tc('ntTotal')}: <b>{fmtNum(total(preview.nt))}</b>
                 {' · '}{CATEGORIES.map((c) => `${c} ${fmtNum(sumCat(preview.nt, cats, c))}`).join(' · ')}</p>
               <div class="banner info small" data-testid="preview-split">{preview.upload?.mode === 'dept' ? tc('previewSplitUploaded') : `${preview.splitBasis ?? ''} ${tc('previewSplitCd')}`}</div>
-              <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="nt-preview">
+              <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="nt-preview">
                 <thead>
                   {grid && <tr><th /><th />{grid.heads.map((h) => (h.kind === 'dept' ? <th key={`h${h.d.id}`} colSpan={h.span} class="grp">{h.d.name}</th> : <th key={`t${h.label}`} />))}<th /></tr>}
                   <tr><th>{tc('pack')}</th><th>{tc('subCategory')}</th>{deptCols.map((d) => <th key={d.id} class={`num${d.tot ? ' tot' : ''}`}>{d.name}</th>)}<th class="num">{grid ? 'ABC' : tc('newTarget')}</th></tr>
@@ -475,7 +484,7 @@ function SendStep({ ws, period, l, onDone, missing }: { ws: Workspace; period: s
                     </tr>
                   );
                 })}</tbody>
-              </table></div>
+              </table></TableWrap>
               <div class="banner info cy-approval" data-testid="admin-forecast">
                 <b>{tc('pfAdminTitle')}</b> <span class="small">{tc('pfAdminHelp')}</span>
                 <PagoForecast ws={ws} period={period} fc={fc} onChange={setFc} />
@@ -580,6 +589,7 @@ function UploadedTargetStep({ ws, period, org, saved, by, modePicker, onSaved }:
               : tc('upTargetHelp', { file: up.file ?? '', how: up.by === 'dept' ? tc('byPackDept') : tc('byPackOnly'), cats: CATEGORIES.map((c) => `${c} ${fmtNum(sumCat(up.byPack, cats, c))}`).join(' · ') })}</p></div></div>
         <div class="cy-step-body">
           {up && by === 'dept' && canDept && !used && <FileTargetTable org={org} g={up.byChannel!} layout={up.layout ?? []} />}
+          {up && by === 'pack' && canDept && <div class="banner warn small" data-testid="up-target-has-dept">{tc('upTargetHasDept')}</div>}
           <button type="button" class="btn primary" data-testid="up-target-use-btn" disabled={busy || !up || (by === 'dept' && !canDept)} onClick={() => void use()}>{used ? tc('aopDeptUseAgain') : tc('upTargetUse')}</button>
           {err && <div class="alert" role="alert">{err}</div>}
         </div>
@@ -692,7 +702,7 @@ function FileTargetTable({ org, g, layout: layoutRaw, base, onChange }: {
         {heads.map((h) => <span key={h.name} class="ft-chip"><span>{h.name}</span><b>{fmtNum(h.n)}</b><i>{grand ? `${((h.n / grand) * 100).toFixed(1)}%` : ''}</i></span>)}
         <span class="ft-chip total"><span>{tc('total')}</span><b>{fmtNum(grand)}</b></span>
       </div>
-      <div class="tablewrap cy-tall"><table class="ad-table cy-table ft-table" data-testid="file-target-table">
+      <TableWrap class="cy-tall"><table class="ad-table cy-table ft-table" data-testid="file-target-table">
         <thead>
           <tr><th class="ft-pack" />{grid.heads.map((h) => (h.kind === 'dept' ? <th key={`h${h.d.id}`} colSpan={h.span} class="grp">{h.d.name}</th> : <th key={`t${h.label}`} />))}<th /></tr>
           <tr><th class="ft-pack">{tc('pack')}</th>{grid.flat.map((x) => (x.kind === 'cell' ? <th key={`${x.d.id}${x.c}`} class="num">{x.c}</th> : <th key={`t${x.label}`} class="num tot">{x.label}</th>))}<th class="num ft-sum">{tc('total')}</th></tr>
@@ -724,7 +734,7 @@ function FileTargetTable({ org, g, layout: layoutRaw, base, onChange }: {
             </tr>
           )}
         </tbody>
-      </table></div>
+      </table></TableWrap>
     </div>
   );
 }
@@ -883,7 +893,7 @@ function AopTargetStep({ ws, period, org, saved, locked, modePicker, onSaved, on
         <>
           <p class="small">{tc('ntTotal')}: <b data-testid="aop-total">{fmtNum(total(g))}</b> · {CATEGORIES.map((c) => `${c} ${fmtNum(sumCat(g, cats, c))}`).join(' · ')}
             {done && !edited && <span class="pill ok">{tc('aopSavedPill')}</span>}{edited && <span class="pill warn">{tc('notSavedYet')}</span>}</p>
-          <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="aop-table">
+          <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="aop-table">
             <thead><tr><th>{tc('pack')}</th><th class="num">{tc('aopCol')}</th><th class="num">{tc('newTarget')}</th><th /></tr></thead>
             <tbody>{packs.map((r) => {
               if (r.kind === 'sub') {
@@ -898,7 +908,7 @@ function AopTargetStep({ ws, period, org, saved, locked, modePicker, onSaved, on
                 </tr>
               );
             })}</tbody>
-          </table></div>
+          </table></TableWrap>
           {!locked && (
             <div class="toolbar">
               <select aria-label={tc('addPack')} value={add} onChange={(e) => setAdd(e.currentTarget.value)}>
@@ -964,7 +974,7 @@ function KaFromOpsStep({ period, l, modePicker, onChanged }: { period: string; l
       </div>
       {modePicker}
       {org.depts.length === 0 ? <div class="banner warn">{tc('kaNoDepts')}</div> : (
-        <div class="tablewrap"><table class="ad-table cy-table" data-testid="ka-links">
+        <TableWrap><table class="ad-table cy-table" data-testid="ka-links">
           <thead><tr><th>{tc('kaDept')}</th><th>{tc('kaOpsDept')}</th><th class="num">{tc('kaOpsTarget', { period })}</th></tr></thead>
           <tbody>{org.depts.map((d) => {
             const lk = links.find((x) => x.kaDeptId === d.id);
@@ -982,7 +992,7 @@ function KaFromOpsStep({ period, l, modePicker, onChanged }: { period: string; l
               </tr>
             );
           })}</tbody>
-        </table></div>
+        </table></TableWrap>
       )}
       {!opsDept && linked.length > 0 && <p class="banner warn small">{tc('kaOpsWaiting', { period })}</p>}
       <p class="muted small">{tc('kaLinkHelp')}</p>
@@ -1246,6 +1256,7 @@ function StartTab({ ws, period, l, reload, part }: { ws: Workspace; period: stri
               return after(tc('savedRows', { n: fmtNum(n) }));
             }} />
           {ka ? (
+            <>
             <UploadStep ws={ws} clearKind={{ table: 'routes', kind: 'prev_target' }} n={2} title={tc('stepPrevKa')} help={tc('stepPrevKaHelp')} template={() => T.kaPrevTargets(org, period)} done={prevDone} locked={false}
               loaded={prevLoaded(status, 'prev_target')}
               parse={({ rows }) => {
@@ -1258,6 +1269,18 @@ function StartTab({ ws, period, l, reload, part }: { ws: Workspace; period: stri
               }}>
               <KaNote period={period} cycle={cycle} onSaved={reload} />
             </UploadStep>
+            <UploadStep ws={ws} clearKind={{ table: 'months', kind: 'ka_tt_sales' }} n={3} title={tc('stepKaTt')} help={tc('stepKaTtHelp')} template={() => T.kaTtSales(org, period)} done={status.some((s) => s.kind === 'ka_tt_sales')} locked={false}
+              loaded={prevLoaded(status, 'ka_tt_sales')}
+              parse={({ rows }) => {
+                const r = parseKamTtSales(rows!, idx);
+                const kams = kamNodes(org);
+                const names = new Map<string, string>();
+                for (const mo of Object.values(r.byMonth)) for (const e of Object.values(mo.byKam)) if (!matchKam(kams, e.id, e.name)) names.set(e.id ?? e.name, e.id ? `${e.name} (${e.id})` : e.name);
+                const checks = names.size ? [...r.checks, { level: 'warning' as const, text: tc('kaTtNoKam', { names: [...names.values()].join(', ') }) }] : r.checks;
+                return { checks, summary: tc('sumMonths', { n: Object.keys(r.byMonth).length }), payload: r.byMonth };
+              }}
+              upload={async (p) => after(tc('savedMonths', { n: await uploadMonths(ws, 'ka_tt_sales', p as Record<string, unknown>) }))} />
+            </>
           ) : (
             <>
             {targetUp === 'pack' ? (
@@ -1338,6 +1361,8 @@ function ControlTab({ ws, period, l, reload }: { ws: Workspace; period: string; 
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [kaNote, setKaNote] = useState<string | null>(null);
+  const [adding, setAdding] = useState<number | null>(null);
+  const [addMsg, setAddMsg] = useState<string | null>(null);
   const isKa = ws === 'ka';
 
   async function send(deptId: number) {
@@ -1395,8 +1420,9 @@ function ControlTab({ ws, period, l, reload }: { ws: Workspace; period: string; 
       {!isKa && <p class="muted small" data-testid="ops-sends-ka">{tc('opsSendsKa')}</p>}
       {!ready && <p class="muted">{tc('controlNotReady')}</p>}
       {kaNote && <div class="banner" role="status" data-testid="ka-send-note">{kaNote}</div>}
+      {addMsg && <div class="banner ok" role="status" data-testid="ac-done">{addMsg}</div>}
       {err && <div class="alert" role="alert">{err}</div>}
-      <div class="tablewrap"><table class="ad-table cy-table">
+      <TableWrap><table class="ad-table cy-table">
         <thead><tr>
           <th><span class="visually-hidden">{tc('select')}</span></th>
           <th>{tc('head')}</th><th>{tc('status')}</th><th class="num">{tc('sentTotal')}</th><th>{tc('sentAt')}</th><th>{tc('progress')}</th><th>{tc('comment')}</th><th />
@@ -1404,13 +1430,19 @@ function ControlTab({ ws, period, l, reload }: { ws: Workspace; period: string; 
         <tbody>{cycle.heads.map((h) => {
           const pr = cycle.progress[String(h.deptId)];
           const canSend = ready && cycle.calcDepts.includes(String(h.deptId)) && (h.status === 'draft' || h.status === 'returned');
-          return (
+          return [
             <tr key={h.deptId} data-testid="head-row">
               <td>{canSend && !isKa && <input type="checkbox" aria-label={`${tc('select')} ${h.name}`} checked={picked.has(h.deptId)}
                 onChange={(e) => { const next = new Set(picked); if (e.currentTarget.checked) next.add(h.deptId); else next.delete(h.deptId); setPicked(next); }} />}</td>
               <td><b>{h.name}</b><div class="muted small">{h.headName ?? tc('noHeadUser')}</div></td>
               <td><span class={`pill ${h.status}`}>{tc(`hs_${h.status}` as 'hs_draft')}</span>{h.monthState === 'complete' && <span class="pill ok">{tc('final')}</span>}</td>
-              <td class="num">{fmtCases(h.sentTotal)}</td>
+              <td class="num">{(() => {
+                // Not sent yet (or restarted): the target that goes out on the next send, and the last send under it.
+                const g = h.status === 'draft' ? cycle.dept?.[String(h.deptId)] : undefined;
+                const next = g ? Math.round(Object.values(g).reduce((a, b) => a + (b || 0), 0)) : null;
+                if (next === null) return fmtCases(h.sentTotal);
+                return <><span data-testid="to-send">{fmtCases(next)}</span><div class="muted small">{tc('toSend')}{h.sentTotal !== null && Math.round(h.sentTotal) !== next ? ` · ${tc('lastSent', { n: fmtCases(h.sentTotal) })}` : ''}</div></>;
+              })()}</td>
               <td class="small">{fmtDateTime(h.sentAt, lang)}</td>
               <td class="small">{pr ? tc('progressText', { s: pr.submitted, o: pr.in_progress, w: pr.waiting }) : '—'}</td>
               <td class="small">{h.comment ?? ''}</td>
@@ -1418,11 +1450,18 @@ function ControlTab({ ws, period, l, reload }: { ws: Workspace; period: string; 
                 {canSend && <button type="button" class={isKa ? 'btn' : 'btn primary'} disabled={busy === h.deptId} onClick={() => void send(h.deptId)}>{tc(isKa ? 'sendKaLate' : 'sendToHead')}</button>}
                 {h.status === 'pending' && <ConfirmButton label={tc('recall')} question={tc('recallHeadQ')} yesLabel={tc('recall')} onConfirm={() => restart(h.deptId)} />}
                 {(h.status === 'approved' || h.status === 'returned') && <ConfirmButton label={tc('restart')} question={tc('restartQ')} yesLabel={tc('restart')} onConfirm={() => restart(h.deptId)} />}
+                {(h.status === 'pending' || h.status === 'approved') && <button type="button" class="btn" data-testid="ac-open" onClick={() => { setAddMsg(null); setAdding(adding === h.deptId ? null : h.deptId); }}>{tc('acOpen2')}</button>}
               </td>
-            </tr>
-          );
+            </tr>,
+            adding === h.deptId && (
+              <tr key={`add${h.deptId}`}><td colSpan={8}>
+                <AddCases ws={ws} period={period} deptId={h.deptId} name={h.name} org={l.org} onClose={() => setAdding(null)}
+                  onDone={(m) => { setAddMsg(m); setAdding(null); reload(); }} />
+              </td></tr>
+            ),
+          ];
         })}</tbody>
-      </table></div>
+      </table></TableWrap>
       <p class="muted small">{tc('controlHelp')}</p>
     </Section>
   );
@@ -1477,17 +1516,6 @@ function RoutesTab({ ws, period, l }: { ws: Workspace; period: string; l: Loaded
       rows: list,
     }]);
   }
-  const finalBy = new Map<string, number>();
-  for (const r of rows) finalBy.set(`${r[2]}|${r[4]}`, Number(r[5]));
-  const variance: { route: string; pack: string; sent: number; final: number }[] = [];
-  for (const routes of Object.values(calc)) for (const [r, g] of Object.entries(routes)) {
-    const packs = new Set([...Object.keys(g), ...rows.filter((x) => x[2] === r).map((x) => String(x[4]))]);
-    for (const p of packs) {
-      const sent = g[p] ?? 0;
-      const fin = finalBy.get(`${r}|${p}`);
-      if (fin !== undefined && fin !== sent) variance.push({ route: r, pack: p, sent, final: fin });
-    }
-  }
   return (
     <>
       <Section title={tc('routeTargets')} right={
@@ -1502,16 +1530,7 @@ function RoutesTab({ ws, period, l }: { ws: Workspace; period: string; l: Loaded
         <p class="small">{tc('routeTargetsHelp', { n: fmtNum(rows.length) })}</p>
       </Section>
       <FinalSummary ws={ws} period={period} org={org} calc={calc} rows={rows} />
-      <Section title={tc('varianceTitle')}>
-        {variance.length === 0 ? <p class="muted">{tc('noVariance')}</p> : (
-          <div class="tablewrap"><table class="ad-table cy-table">
-            <thead><tr><th>{ws === 'ka' ? 'KAE' : tc('route')}</th><th>{tc('pack')}</th><th class="num">{tc('sent')}</th><th class="num">{tc('finalCol')}</th><th class="num">{tc('diff')}</th></tr></thead>
-            <tbody>{variance.slice(0, 500).map((v, i) => (
-              <tr key={i}><td><bdi>{v.route}</bdi></td><td><bdi>{v.pack}</bdi></td><td class="num">{fmtNum(v.sent)}</td><td class="num">{fmtNum(v.final)}</td><td class="num">{fmtNum(v.final - v.sent)}</td></tr>
-            ))}</tbody>
-          </table></div>
-        )}
-      </Section>
+      <TargetVariance ws={ws} period={period} org={org} calc={calc} />
     </>
   );
 }
@@ -1560,7 +1579,7 @@ function FinalSummary({ ws, period, org, calc, rows }: { ws: Workspace; period: 
       </div>
     }>
       <p class="small muted">{tc('fsHelp')}</p>
-      <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="final-summary">
+      <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="final-summary">
         <thead><tr><th>{label[lvl]}</th><th>{tc('fsUnder')}</th><th class="num">{tc('fsUploaded')}</th><th class="num">{tc('fsSet')}</th><th class="num">{tc('diff')}</th><th class="num">%</th></tr></thead>
         <tbody>{list.map((r) => (
           <tr key={r.key}>
@@ -1570,7 +1589,7 @@ function FinalSummary({ ws, period, org, calc, rows }: { ws: Workspace; period: 
           </tr>
         ))}</tbody>
         <tfoot><tr class="sub l1"><td>{tc('total')}</td><td /><td class="num">{fmtNum(tot.up)}</td><td class="num">{fmtNum(tot.set)}</td><td class="num">{fmtNum(tot.set - tot.up)}</td><td class="num small">{pct(tot.up, tot.set)}</td></tr></tfoot>
-      </table></div>
+      </table></TableWrap>
     </Section>
   );
 }

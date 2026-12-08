@@ -108,6 +108,13 @@ export function groupSales(sales: RouteMonthData, keyOf: (route: string) => stri
 }
 
 /** Average over months of one key and pack, skipping months with no value (Excel AVERAGE). */
+/** Total sales of the months (Sum Sales). */
+export function sumOf(byMonth: Record<Month, Record<string, Grid>>, key: string, pack: string, months: Month[]): number {
+  let t = 0;
+  for (const m of new Set(months)) { const v = byMonth[m]?.[key]?.[pack]; if (v !== undefined && Number.isFinite(v)) t += v; }
+  return t;
+}
+
 export function avgOf(byMonth: Record<Month, Record<string, Grid>>, key: string, pack: string, months: Month[]): number {
   const series: Record<Month, number | undefined> = {};
   for (const m of months) {
@@ -212,6 +219,8 @@ export function defaultDeptSplit(args: {
    * makes the Head's cases of that category split by these sales.
    */
   chanSales?: Record<string, Grid>;
+  /** Sales contribution: (average sales + PAGO) ÷ 2 (default), or the average sales only (PAGO left out). */
+  method?: 'mix' | 'avg' | 'sum';
 }): DeptSplitResult {
   const { period, nt, org, sales, avgMonths, deptChannel } = args;
   const prevMonths = args.byPrevTarget ? prevTargetMonths(deptChannel, avgMonths) : [];
@@ -282,17 +291,20 @@ export function defaultDeptSplit(args: {
         continue;
       }
     }
+    // Sum Sales: the total of the months for both parts, so (sum + sum) ÷ 2 = the sum.
+    const base = args.method === 'sum' ? sumOf : avgOf;
     const catAvg = (d: string) => {
       let s = 0;
-      for (const p of Object.keys(nt)) if (cats.get(p) === cat) s += avgOf(byDept, d, p, avgMonths);
+      for (const p of Object.keys(nt)) if (cats.get(p) === cat) s += base(byDept, d, p, avgMonths);
       return s;
     };
     const split = departmentSplit({
       newTarget: target, depts,
-      packAvg3: w((d) => avgOf(byDept, d, pack, avgMonths)),
-      packPago: w((d) => byDept[pm]?.[d]?.[pack] ?? 0),
+      packAvg3: w((d) => base(byDept, d, pack, avgMonths)),
+      // Average sales only: PAGO counts as the average, so (avg + avg) ÷ 2 = the average (the same with Sum Sales).
+      packPago: args.method === 'avg' || args.method === 'sum' ? w((d) => base(byDept, d, pack, avgMonths)) : w((d) => byDept[pm]?.[d]?.[pack] ?? 0),
       catAvg3: w(catAvg),
-      catPago: w((d) => sumCat(byDept[pm]?.[d], cats, cat)),
+      catPago: args.method === 'avg' || args.method === 'sum' ? w(catAvg) : w((d) => sumCat(byDept[pm]?.[d], cats, cat)),
       pagoTarget: w((d) => pagoDeptTarget[d]?.[pack] ?? 0),
       uploaded: uploaded && Object.keys(upDept).length ? w((d) => upDept[d]?.[pack] ?? 0) : undefined,
     });
@@ -320,7 +332,40 @@ export function defaultDeptSplit(args: {
       for (const [c, n] of Object.entries(alloc)) (dm[d]![c] ??= {})[pack] = n;
     }
   }
+  onlySoldChannels(dm, args, pagoHist, (p) => (basis[p] ?? '').startsWith('uploaded'));
   return { dm, basis };
+}
+
+/**
+ * A Head's cases of a pack stay with the channels that sold the pack (the months picked or PAGO) or had a
+ * PAGO target for it: a channel with neither gets 0 and its cases go to the Head's other channels (by their
+ * cases, else by their sales and PAGO target of the pack). Nothing changes when no channel of the Head qualifies.
+ */
+function onlySoldChannels(dm: Record<string, Record<string, Grid>>, args: { period: Month; org: Org; sales: RouteMonthData; avgMonths: Month[]; chanSales?: Record<string, Grid> }, pagoHist: Record<string, Grid>, keep: (p: string) => boolean): void {
+  const byChan = groupSales(args.sales, salesChannelKey(args.org));
+  const months = [...new Set([...args.avgMonths, pagoOf(args.period)])];
+  const sold = (d: string, c: string, p: string) => {
+    const k = `${d}\u0000${c}`;
+    return months.reduce((s, m) => s + Math.max(0, byChan[m]?.[k]?.[p] ?? 0), 0) + Math.max(0, args.chanSales?.[k]?.[p] ?? 0) + Math.max(0, pagoHist[c]?.[p] ?? 0);
+  };
+  for (const [d, chans] of Object.entries(dm)) {
+    const names = Object.keys(chans);
+    if (names.length < 2) continue;
+    const packs = new Set(names.flatMap((c) => Object.keys(chans[c] ?? {})));
+    for (const p of packs) {
+      // An uploaded split by department & channel is kept as uploaded.
+      if (keep(p)) continue;
+      const ok = names.filter((c) => sold(d, c, p) > 0);
+      if (!ok.length || ok.length === names.length) continue;
+      const moved = names.filter((c) => !ok.includes(c)).reduce((s, c) => s + Math.max(0, chans[c]?.[p] ?? 0), 0);
+      if (moved <= 0) continue;
+      const total = names.reduce((s, c) => s + Math.max(0, chans[c]?.[p] ?? 0), 0);
+      const cur = Object.fromEntries(ok.map((c) => [c, Math.max(0, chans[c]?.[p] ?? 0)]));
+      const w = ok.some((c) => (cur[c] ?? 0) > 0) ? cur : Object.fromEntries(ok.map((c) => [c, sold(d, c, p)]));
+      const per = splitByWeights(total, ok, w);
+      for (const c of names) if (chans[c]?.[p] !== undefined || ok.includes(c)) (chans[c] ??= {})[p] = ok.includes(c) ? per[c] ?? 0 : 0;
+    }
+  }
 }
 
 /** The months of the list that have previous department & channel targets uploaded. */
@@ -355,18 +400,28 @@ export function balancePacks(dm: Record<string, Record<string, Grid>>, packs: st
   const T = rowT.reduce((a, b) => a + b, 0);
   if (T !== colT.reduce((a, b) => a + b, 0) || !cols.length) return false;
   if (!want && packs.every((p, i) => cols.reduce((s, [d, c]) => s + Math.round(dm[d]?.[c]?.[p] ?? 0), 0) === rowT[i])) return true;
-  // The current cases, with a small share everywhere both a pack and a column have cases (so a fit always exists).
-  const m = packs.map((p, i) => cols.map(([d, c], j) => Math.max(0, dm[d]?.[c]?.[p] ?? 0) + (T ? (1e-3 * rowT[i]! * colT[j]!) / T : 0)));
-  for (let it = 0; it < 500; it++) {
+  // The current cases: a cell with no cases stays at 0 (a Head or channel gets no target in a pack it has
+  // none of) when the packs and columns can still be balanced that way; else a small share everywhere both
+  // a pack and a column have cases (so a fit always exists).
+  const fit = (eps: boolean): [number[][], number] => {
+    const m = packs.map((p, i) => cols.map(([d, c], j) => Math.max(0, dm[d]?.[c]?.[p] ?? 0) + (eps && T ? (1e-3 * rowT[i]! * colT[j]!) / T : 0)));
     let off = 0;
-    m.forEach((r, i) => { const s = r.reduce((a, b) => a + b, 0); if (s > 0) for (let j = 0; j < r.length; j++) r[j]! *= rowT[i]! / s; else r.fill(0); });
-    for (let j = 0; j < cols.length; j++) {
-      const s = m.reduce((a, r) => a + r[j]!, 0);
-      off += Math.abs(s - colT[j]!);
-      if (s > 0) for (const r of m) r[j]! *= colT[j]! / s;
+    for (let it = 0; it < 2000; it++) {
+      off = 0;
+      m.forEach((r, i) => { const s = r.reduce((a, b) => a + b, 0); if (s > 0) for (let j = 0; j < r.length; j++) r[j]! *= rowT[i]! / s; else r.fill(0); });
+      for (let j = 0; j < cols.length; j++) {
+        const s = m.reduce((a, r) => a + r[j]!, 0);
+        off += Math.abs(s - colT[j]!);
+        if (s > 0) for (const r of m) r[j]! *= colT[j]! / s;
+      }
+      if (off < 1e-6) break;
     }
-    if (off < 1e-6) break;
-  }
+    // Rows too (the column step was last).
+    rowT.forEach((t, i) => { off += Math.abs(m[i]!.reduce((a, b) => a + b, 0) - t); });
+    return [m, off];
+  };
+  let [m, off] = fit(false);
+  if (off > 0.5) [m] = fit(true);
   // Whole cases: each pack to its target, then units moved inside a pack from a column over its total to one under.
   const out = m.map((r, i) => { const x = largestRemainder(r.map((v, j) => ({ key: String(j), value: Math.max(0, v) })), rowT[i]!); return r.map((_v, j) => x[String(j)] ?? 0); });
   const gap = () => cols.map((_c, j) => out.reduce((a, r) => a + r[j]!, 0) - colT[j]!);
@@ -392,6 +447,25 @@ export function balancePacks(dm: Record<string, Record<string, Grid>>, packs: st
  * category) each Head & channel keeps its total of `old`, the packs are spread as in `next` and each adds up
  * to its target. Groups whose totals don't add up to their targets take `next` as it is.
  */
+/**
+ * The split with the category totals typed on the CD's category table: each Head & channel's packs of a
+ * category resized to the total typed (by their cases now). Used as the totals a new pack split keeps.
+ */
+export function withCatTargets(dm: Record<string, Record<string, Grid>>, catT: Record<string, Record<string, Record<string, number>>> | undefined, catOf: (p: string) => string, packs: string[]): Record<string, Record<string, Grid>> {
+  if (!catT) return dm;
+  const out = structuredClone(dm);
+  for (const [d, chans] of Object.entries(catT)) for (const [c, byCat] of Object.entries(chans)) for (const [cat, n] of Object.entries(byCat)) {
+    const list = packs.filter((p) => catOf(p) === cat);
+    if (!list.length) continue;
+    const g = ((out[d] ??= {})[c] ??= {});
+    const cur = list.map((p) => Math.max(0, g[p] ?? 0));
+    const w = cur.some((x) => x > 0) ? cur : list.map(() => 1);
+    const per = largestRemainder(list.map((p, i) => ({ key: p, value: w[i]! })), Math.max(0, Math.round(n)));
+    for (const p of list) g[p] = per[p] ?? 0;
+  }
+  return out;
+}
+
 export function keepCategoryTotals(next: Record<string, Record<string, Grid>>, old: Record<string, Record<string, Grid>>, nt: Grid, cols: [string, string][], catOf: (p: string) => string, subOf: (p: string) => string): void {
   if (!Object.keys(old).length) return;
   const tot = (list: string[]) => cols.map(([d, c]) => list.reduce((s, p) => s + Math.max(0, Math.round(old[d]?.[c]?.[p] ?? 0)), 0));
@@ -413,7 +487,21 @@ export function keepCategoryTotals(next: Record<string, Record<string, Grid>>, o
       }
     };
     if (parts.every(ok)) { bySub(old); continue; }
-    if (!ok(list)) continue;
+    if (!ok(list)) {
+      // The category totals don't add up to the category's target (a total typed above or below it): each Head &
+      // channel still keeps its category total as it is, its packs by the new split; the packs then show what
+      // is left (Remaining) instead of the category totals changing.
+      const want = tot(list);
+      cols.forEach(([d, c], i) => {
+        const w = list.map((p) => Math.max(0, seed[d]?.[c]?.[p] ?? 0));
+        const w2 = w.some((x) => x > 0) ? w : list.map((p) => Math.max(0, old[d]?.[c]?.[p] ?? 0));
+        const w3 = w2.some((x) => x > 0) ? w2 : list.map((p) => Math.max(0, nt[p] ?? 0));
+        if (!w3.some((x) => x > 0)) return;
+        const per = largestRemainder(list.map((p, k) => ({ key: p, value: w3[k]! })), want[i]!);
+        for (const p of list) ((next[d] ??= {})[c] ??= {})[p] = per[p] ?? 0;
+      });
+      continue;
+    }
     // The sub categories don't add up on their own: the category first, then its sub categories as that left them
     // (so a second press, which finds them adding up, gives the same numbers).
     const t = structuredClone(seed);
@@ -566,6 +654,10 @@ export function calculate(args: {
   fixed?: Record<string, Grid>;
   /** Key Accounts: the uploaded target per KAE, used as the weights instead of sales. */
   uploadedLeaf?: Record<string, Grid> | null;
+  /** The month calculated: with it, the split is by category first with the contribution (method) as the teams do. */
+  period?: Month;
+  /** Contribution: (PAGO + average sales) ÷ 2 (default), or the average sales only. */
+  method?: 'mix' | 'avg' | 'sum';
 }): { depts: DeptCalc[]; problems: string[]; routeAvg: Map<string, Grid> } {
   const { org, dept, sales, avgMonths, routeTargets, fixed, uploadedLeaf } = args;
   const cats = catMap(org);
@@ -584,12 +676,25 @@ export function calculate(args: {
     const root = deptTree(org, Number(d));
     const name = org.depts.find((x) => String(x.id) === d)?.name ?? d;
     if (!root) { problems.push(`${name}: no routes under the Head; it keeps its current target.`); continue; }
-    const result = cascade({
+    const inp = {
       root, packs: Object.keys(target), target,
-      packAvg: uploadedLeaf ? (id, p) => uploadedLeaf[id.slice(2)]?.[p] ?? 0 : (id, p) => routeAvg.get(id.slice(2))?.[p] ?? 0,
-      fixed: fixed ? (id, p) => fixed[id]?.[p] : undefined,
-      categoryAvg: (id, p) => routeCatAvg.get(id.slice(2))?.[cats.get(p) ?? 'LRB-Others'] ?? 0,
-      routeTarget: (id, p) => routeTargets[id.slice(2)]?.[p] ?? 0,
+      packAvg: uploadedLeaf ? (id: string, p: string) => uploadedLeaf[id.slice(2)]?.[p] ?? 0 : (id: string, p: string) => routeAvg.get(id.slice(2))?.[p] ?? 0,
+      fixed: fixed ? (id: string, p: string) => fixed[id]?.[p] : undefined,
+      categoryAvg: (id: string, p: string) => routeCatAvg.get(id.slice(2))?.[cats.get(p) ?? 'LRB-Others'] ?? 0,
+      routeTarget: (id: string, p: string) => routeTargets[id.slice(2)]?.[p] ?? 0,
+    };
+    // As the Heads and Managers split: by category first (contribution of the category), then by pack, a
+    // route getting no target in a pack it never sold when the packs can balance without it.
+    const result = uploadedLeaf || !args.period ? cascade(inp) : cascadeCatFirst({
+      ...inp,
+      catOf: (p) => cats.get(p) ?? 'LRB-Others',
+      weight: (id, p) => {
+        const r = id.slice(2);
+        const avg = routeAvg.get(r)?.[p] ?? 0;
+        if (args.method === 'sum') return Math.max(0, avgMonths.reduce((t, m) => t + (sales[m]?.[r]?.[p] ?? 0), 0));
+        return args.method === 'avg' ? Math.max(0, avg) : Math.max(0, (avg + Math.max(0, sales[pagoOf(args.period!)]?.[r]?.[p] ?? 0)) / 2);
+      },
+      allPacks: [...new Set([...Object.keys(target), ...[...routeAvg.values()].flatMap((g) => Object.keys(g)), ...Object.values(sales[pagoOf(args.period)] ?? {}).flatMap((g) => Object.keys(g))])],
     });
     const out: Record<string, Grid> = {};
     for (const [id, g] of Object.entries(result.routes)) {
@@ -602,6 +707,86 @@ export function calculate(args: {
     depts.push({ deptId: Number(d), result, routes: out });
   }
   return { depts, problems, routeAvg };
+}
+
+/**
+ * The Admin's calculation, the way the Heads and Managers split ("Split by Sales Contribution %"): at each
+ * level, each category's cases between the children by their contribution in the category (all its packs
+ * with sales), then each pack balanced inside those totals, seeded by the children's contribution in the
+ * pack (fallbacks: category sales, route target, equal). A child with no contribution in a pack gets none of
+ * it when the packs can balance without it. Packs with an Admin edit at a level are split pack by pack.
+ */
+export function cascadeCatFirst(inp: Parameters<typeof cascade>[0] & { catOf: (p: string) => string; weight: (routeId: string, p: string) => number; allPacks: string[] }): CascadeResult {
+  const result: CascadeResult = {
+    routes: {}, nodes: {},
+    basisCount: { pack_sales: 0, category_sales: 0, route_target: 0, equal: 0 },
+    fallbackPacks: { category_sales: [], route_target: [], equal: [] },
+    issues: [],
+  };
+  const routesOf = new Map<string, string[]>();
+  const collect = (n: CascadeNode): string[] => {
+    const rs = n.children.length ? n.children.flatMap(collect) : [n.id];
+    routesOf.set(n.id, rs);
+    return rs;
+  };
+  collect(inp.root);
+  const fb = new Map<string, Set<string>>();
+  const note = (b: Exclude<keyof CascadeResult['basisCount'], 'pack_sales'>, p: string) => { if (!fb.has(b)) fb.set(b, new Set()); fb.get(b)!.add(p); };
+  const sumW = (rs: string[], f: (r: string, p: string) => number, p: string) => rs.reduce((a, r) => a + Math.max(0, f(r, p) || 0), 0);
+  const walk = (n: CascadeNode, amounts: Grid): void => {
+    if (!n.children.length) { result.routes[n.id] = { ...amounts }; return; }
+    result.nodes[n.id] = { ...amounts };
+    const kids = n.children;
+    const kr = kids.map((c) => routesOf.get(c.id)!);
+    const out: Grid[] = kids.map(() => ({}));
+    /** One pack between the children, with the cascade's fallbacks (and the Admin's edits). */
+    const perPack = (p: string, amount: number): number[] => {
+      let w = kr.map((rs) => sumW(rs, inp.weight, p));
+      let basis: keyof CascadeResult['basisCount'] = 'pack_sales';
+      if (!w.some((x) => x > 0)) { basis = 'category_sales'; w = kr.map((rs) => sumW(rs, inp.categoryAvg, p)); }
+      if (!w.some((x) => x > 0)) { basis = 'route_target'; w = kr.map((rs) => sumW(rs, inp.routeTarget, p)); }
+      if (!w.some((x) => x > 0)) { basis = 'equal'; w = kr.map((rs) => rs.length); }
+      if (amount > 0) { result.basisCount[basis] += 1; if (basis !== 'pack_sales') note(basis, p); }
+      const fx = inp.fixed ? kids.map((c) => { const v = inp.fixed!(c.id, p); return v !== undefined && Number.isInteger(v) && v >= 0 ? v : undefined; }) : [];
+      if (fx.some((v) => v !== undefined)) {
+        let rest = amount - fx.reduce<number>((a, v) => a + (v ?? 0), 0);
+        if (rest < 0) { result.issues.push({ node: n.id, pack: p, kind: 'over', cases: -rest }); rest = 0; }
+        const free = kids.map((_c, i) => i).filter((i) => fx[i] === undefined);
+        if (!free.length && rest > 0) result.issues.push({ node: n.id, pack: p, kind: 'short', cases: rest });
+        const any = free.some((i) => w[i]! > 0);
+        const sp = free.length ? largestRemainder(free.map((i) => ({ key: String(i), value: any ? w[i]! : kr[i]!.length })), rest) : {};
+        return kids.map((_c, i) => fx[i] ?? sp[String(i)] ?? 0);
+      }
+      const sp = largestRemainder(kids.map((_c, i) => ({ key: String(i), value: w[i]! })), amount);
+      return kids.map((_c, i) => sp[String(i)] ?? 0);
+    };
+    const edited = (p: string) => !!inp.fixed && kids.some((c) => inp.fixed!(c.id, p) !== undefined);
+    const packs = Object.keys(amounts);
+    for (const c of [...new Set(packs.map(inp.catOf))]) {
+      const list = packs.filter((p) => inp.catOf(p) === c && !edited(p) && (amounts[p] ?? 0) > 0);
+      for (const p of packs.filter((q) => inp.catOf(q) === c && !list.includes(q))) perPack(p, amounts[p] ?? 0).forEach((v, i) => { out[i]![p] = v; });
+      if (!list.length) continue;
+      const seed = list.map((p) => perPack(p, amounts[p] ?? 0));
+      if (kids.length > 1) {
+        const all = inp.allPacks.filter((p) => inp.catOf(p) === c);
+        const cw = kr.map((rs) => all.reduce((a, p) => a + sumW(rs, inp.weight, p), 0));
+        const catTotal = list.reduce((a, p) => a + (amounts[p] ?? 0), 0);
+        if (cw.some((x) => x > 0)) {
+          const per = largestRemainder(kids.map((_k, i) => ({ key: String(i), value: cw[i]! })), catTotal);
+          const dm: Record<string, Record<string, Grid>> = Object.fromEntries(kids.map((_k, i) => [String(i), { x: Object.fromEntries(list.map((p, j) => [p, seed[j]![i]!])) }]));
+          const cols: [string, string][] = kids.map((_k, i) => [String(i), 'x']);
+          if (balancePacks(dm, list, cols, Object.fromEntries(list.map((p) => [p, amounts[p] ?? 0])), kids.map((_k, i) => per[String(i)] ?? 0))) {
+            list.forEach((p, j) => kids.forEach((_k, i) => { seed[j]![i] = dm[String(i)]!.x![p] ?? 0; }));
+          }
+        }
+      }
+      list.forEach((p, j) => kids.forEach((_k, i) => { out[i]![p] = seed[j]![i]!; }));
+    }
+    kids.forEach((k, i) => walk(k, out[i]!));
+  };
+  walk(inp.root, Object.fromEntries(inp.packs.map((p) => [p, inp.target[p] ?? 0])));
+  for (const [b, set] of fb) result.fallbackPacks[b as keyof CascadeResult['fallbackPacks']].push(...set);
+  return result;
 }
 
 /** Reconciliation lines per department and category (section 6). */
@@ -652,6 +837,128 @@ export function segmentAdjust(org: Org, routes: Record<string, Grid>, seg: Recor
     if (at) { const k = keyOf(r); if (k) put(k, g, -1); }
     if (!s) { put(`${head.id}\u0000${main}`, g, 1); continue; }
     for (const [x, sg] of Object.entries(s)) put(`${head.id}\u0000${chanOf(x) ?? main}`, sg, scale);
+  }
+  return out;
+}
+
+/**
+ * The CD's split "by category, then by pack": each category's target between the Heads by
+ * (PAGO + average sales of the months) ÷ 2 of the category, each Head's channels keeping their share of
+ * the category in the split given, then the packs balanced within those totals (seeded by the split given,
+ * which is by pack with the same formula). The split given (dm) is changed in place; false when a category
+ * could not be balanced (it keeps the split given).
+ */
+export function categoryFirstSplit(args: {
+  dm: Record<string, Record<string, Grid>>; nt: Grid; org: Org; sales: RouteMonthData; period: Month; avgMonths: Month[];
+  /** Average sales only: PAGO left out of the contribution. */
+  method?: 'mix' | 'avg' | 'sum';
+}): boolean {
+  const { dm, nt, org, sales, period, avgMonths } = args;
+  const cats = catMap(org);
+  const idx = routeIndex(org);
+  const pm = pagoOf(period);
+  const byDept = groupSales(sales, (r) => { const i = idx.get(r); return i ? String(i.deptId) : null; });
+  const depts = Object.keys(dm);
+  const cols: [string, string][] = depts.flatMap((d) => Object.keys(dm[d] ?? {}).map((c): [string, string] => [d, c]));
+  let ok = true;
+  for (const c of CATEGORIES) {
+    const list = Object.keys(nt).filter((p) => (cats.get(p) ?? 'LRB-Others') === c && (nt[p] ?? 0) > 0);
+    if (!list.length) continue;
+    const target = list.reduce((s, p) => s + Math.round(nt[p] ?? 0), 0);
+    // The contribution counts every pack of the category with sales (no target too), as the table shows it.
+    const all = [...new Set([...list, ...Object.values(byDept).flatMap((m) => Object.values(m).flatMap((g) => Object.keys(g)))])]
+      .filter((p) => (cats.get(p) ?? 'LRB-Others') === c);
+    const w = Object.fromEntries(depts.map((d) => [d,
+      Math.max(0, args.method === 'sum' ? all.reduce((s, p) => s + sumOf(byDept, d, p, avgMonths), 0)
+        : args.method === 'avg' ? all.reduce((s, p) => s + avgOf(byDept, d, p, avgMonths), 0)
+        : (all.reduce((s, p) => s + avgOf(byDept, d, p, avgMonths), 0) + all.reduce((s, p) => s + (byDept[pm]?.[d]?.[p] ?? 0), 0)) / 2)]));
+    if (!depts.some((d) => (w[d] ?? 0) > 0)) continue;
+    const perDept = splitByWeights(target, depts, w);
+    const want: number[] = [];
+    for (const d of depts) {
+      const chans = Object.keys(dm[d] ?? {});
+      const cw = Object.fromEntries(chans.map((ch) => [ch, list.reduce((s, p) => s + (dm[d]?.[ch]?.[p] ?? 0), 0)]));
+      const any = chans.some((ch) => (cw[ch] ?? 0) > 0);
+      const per = chans.length === 1 ? { [chans[0]!]: perDept[d] ?? 0 } : splitByWeights(perDept[d] ?? 0, chans, any ? cw : Object.fromEntries(chans.map((ch) => [ch, 1])));
+      for (const ch of chans) want.push(per[ch] ?? 0);
+    }
+    if (!balancePacks(dm, list, cols, nt, want)) ok = false;
+  }
+  return ok;
+}
+
+/**
+ * Total sales of each department in one month (deptId -> cases), as the CD counts them: the routes of the
+ * department, with the MT, MT SSV and MT Bulk channels taken from the customer segments (Total MT).
+ */
+export function deptSalesTotals(org: Org, routes: Record<string, Grid>, extra: Record<string, unknown> | undefined): Map<number, number> {
+  const idx = routeIndex(org);
+  const out = new Map<number, number>();
+  const add = (d: number, n: number) => out.set(d, (out.get(d) ?? 0) + n);
+  for (const [r, g] of Object.entries(routes)) { const i = idx.get(r); if (i) add(i.deptId, total(g)); }
+  const seg: Record<string, Record<string, Grid>> = {};
+  for (const [r, x] of Object.entries(extra ?? {})) { const sg = (x as { seg?: Record<string, Grid> } | null)?.seg; if (sg) seg[r] = sg; }
+  for (const [k, g] of Object.entries(segmentAdjust(org, routes, seg) ?? {})) add(Number(k.split('\u0000')[0]), total(g));
+  return out;
+}
+
+/**
+ * The Admin calculator keeps the channel targets of a department with channels (MT, MT SSV, MT Bulk): each
+ * member right under the Head (a Manager, or a route) first gets the target of the channel(s) they sell in,
+ * per pack, instead of a share of the department total by sales. A member's channels are their sales by
+ * the sales file's customer segment (Modern Trade -> MT, Self Service -> MT SSV, Wholesale -> MT Bulk), else
+ * by their routes' channel. A channel nobody sells in is shared by total sales. The result is the calculator's
+ * fixed amounts ('n:<node id>' / 'r:<route>' -> pack -> cases); below each member the split goes on as usual.
+ */
+export function channelFixed(args: {
+  org: Org; dept: Record<string, Grid>; channelTarget: Record<string, Record<string, Grid>>;
+  sales: RouteMonthData; extra: Record<string, Record<string, unknown>>; months: Month[];
+}): Record<string, Grid> {
+  const { org, dept, channelTarget, sales, extra, months } = args;
+  const out: Record<string, Grid> = {};
+  const keyOf = salesChannelKey(org);
+  for (const [d, chans] of Object.entries(channelTarget)) {
+    const dd = org.depts.find((x) => String(x.id) === d);
+    if (!dd || dd.channels.length < 2 || !dept[d]) continue;
+    const root = deptTree(org, Number(d));
+    if (!root || root.children.length < 2) continue;
+    const kids = root.children;
+    const routesOf = (n: CascadeNode): string[] => (n.children.length ? n.children.flatMap(routesOf) : [n.id.slice(2)]);
+    const kr = kids.map(routesOf);
+    const chanName = new Map(dd.channels.map((c) => [c.channel.trim().toLowerCase(), c.channel]));
+    // Sales of each member by channel over the months.
+    const w = kids.map(() => new Map<string, number>());
+    kr.forEach((rs, i) => {
+      for (const m of months) for (const r of rs) {
+        const g = sales[m]?.[r];
+        if (!g) continue;
+        const seg = (extra[m]?.[r] as { seg?: Record<string, Grid> } | null | undefined)?.seg;
+        const own = keyOf(r)?.split('\u0000')[1] ?? NO_CHANNEL;
+        if (seg && Object.keys(seg).length) {
+          for (const [s, sg] of Object.entries(seg)) {
+            const c = chanName.get((segmentChannel(s) ?? '').toLowerCase()) ?? own;
+            w[i]!.set(c, (w[i]!.get(c) ?? 0) + total(sg));
+          }
+        } else w[i]!.set(own, (w[i]!.get(own) ?? 0) + total(g));
+      }
+    });
+    const allW = w.map((x) => [...x.values()].reduce((a, b) => a + b, 0));
+    // Each member's share of each pack: the channel targets by their sales of the channel.
+    const share: Grid[] = kids.map(() => ({}));
+    for (const [c, g] of Object.entries(chans)) {
+      let cw = w.map((x) => x.get(c) ?? 0);
+      if (!cw.some((x) => x > 0)) cw = allW;
+      if (!cw.some((x) => x > 0)) cw = kr.map((rs) => rs.length);
+      const sum = cw.reduce((a, b) => a + b, 0);
+      for (const [p, n] of Object.entries(g)) kids.forEach((_k, i) => { share[i]![p] = (share[i]![p] ?? 0) + (n * cw[i]!) / sum; });
+    }
+    // Whole cases adding up to the department's target of each pack.
+    for (const [p, n] of Object.entries(dept[d]!)) {
+      const a = share.map((s) => s[p] ?? 0);
+      if (!a.some((x) => x > 0)) continue;
+      const sp = largestRemainder(kids.map((_k, i) => ({ key: String(i), value: a[i]! })), Math.max(0, Math.round(n)));
+      kids.forEach((k, i) => { (out[k.id] ??= {})[p] = sp[String(i)] ?? 0; });
+    }
   }
   return out;
 }

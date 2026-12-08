@@ -249,25 +249,38 @@ export function monthsLabel(months: string[]): string {
 }
 
 /**
- * Month checkboxes for the average sales: the target year and the year
- * before, 12 months each. Months with no sales uploaded are greyed; PAGO and
+ * Month checkboxes for the average sales: every year with sales loaded (at least the
+ * target year and the year before), 12 months each, with a year filter. Months with no sales uploaded are greyed; PAGO and
  * YAGO are marked (they always show their own month).
  */
-export function MonthPicker({ period, months, onChange, available, title, disabled }: {
-  period: string; months: string[]; onChange: (m: string[]) => void; available: Set<string> | null; title?: string; disabled?: boolean;
+export function MonthPicker({ period, months, onChange, available, title, disabled, testid }: {
+  period: string; months: string[]; onChange: (m: string[]) => void; available: Set<string> | null; title?: string; disabled?: boolean; testid?: string;
 }) {
   useLang();
   const year = Number(period.slice(0, 4));
   const pm = addMonths(period, -1);
   const ym = addMonths(period, -12);
   const toggle = (m: string) => onChange(months.includes(m) ? months.filter((x) => x !== m) : [...months, m].sort());
+  // Every year with sales loaded (and the target year and the year before), newest first.
+  const years = [...new Set([year, year - 1, ...[...(available ?? [])].map((m) => Number(m.slice(0, 4))), ...months.map((m) => Number(m.slice(0, 4)))])]
+    .filter((y) => Number.isFinite(y) && y > 1900).sort((a, b) => b - a);
+  const [only, setOnly] = useState<number | null>(null);
+  const shown = only !== null && years.includes(only) ? [only] : years;
   return (
-    <section class="card cy-section cy-monthpick" data-testid="month-picker">
+    <section class="card cy-section cy-monthpick" data-testid={testid ?? 'month-picker'}>
       <div class="cy-section-head">
         <h2>{title ?? tc('avgBasedOn')}</h2>
         <span class="muted small">{tc('avgNow', { n: months.length, label: monthsLabel(months) })}</span>
+        {years.length > 1 && (
+          <label class="small">{tc('mpYear')}{' '}
+            <select data-testid="mp-year" value={only === null ? '' : String(only)} onChange={(e) => setOnly(e.currentTarget.value ? Number(e.currentTarget.value) : null)}>
+              <option value="">{tc('mpAllYears')}</option>
+              {years.map((y) => <option key={y} value={String(y)}>{y}</option>)}
+            </select>
+          </label>
+        )}
       </div>
-      {[year, year - 1].map((y) => (
+      {shown.map((y) => (
         <div class="cy-mp-row" key={y}>
           <b>{y}</b>
           {MONTH_SHORT.map((name, i) => {
