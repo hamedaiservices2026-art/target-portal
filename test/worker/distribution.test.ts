@@ -1108,3 +1108,28 @@ describe('Key Account Head may submit a total different from the one received', 
     expect((await grandTotals(month, tt))[PET]).toBe(1200);
   });
 });
+
+describe('each person sees the variance report of their own team only', () => {
+  it('Sup A sees R1 and R2, the Head every route, Sup B is refused on Sup A', async () => {
+    const per = (await one<{ period: string }>(env.DB, `SELECT period FROM months WHERE id = ?`, month))!.period;
+    await run(env.DB, `INSERT OR REPLACE INTO cycles(ws, period, settings_json, updated_at, calc_json) VALUES ('ops', ?, '{}', 'x', ?)`, per,
+      JSON.stringify({ [String(tt)]: { R1: { [PET]: 680 }, R2: { [PET]: 320 }, R3: { [PET]: 600 }, R4: { [PET]: 400 } } }));
+    try {
+      await areaMoves50();
+      const a = await json(await api('GET', `/months/${month}/nodes/${supA}/variance`, supAS));
+      expect(a.org.leaves.map((l: Json) => l.routeCode).sort()).toEqual(['R1', 'R2']);
+      expect(Object.keys(a.calc[String(tt)]).sort()).toEqual(['R1', 'R2']);
+      expect(Object.keys(a.final).sort()).toEqual(['R1', 'R2']);
+      expect(a.org.nodes.map((n: Json) => n.name)).toEqual(['Head', 'Area', 'Sup A']);
+      // What the Area was handed for Sup A when the turn opened (the move to 950 shows as the difference).
+      expect(a.base[String(area)][`n:${supA}`][PET]).toBe(1000);
+      expect(a.final.R1[PET] + a.final.R2[PET]).toBe(950);
+      expect(a.base[String(area)][`n:${supB}`]).toBeUndefined();
+      const h = await json(await api('GET', `/months/${month}/nodes/${head}/variance`, headS));
+      expect(h.org.leaves.length).toBe(4);
+      expect((await api('GET', `/months/${month}/nodes/${supA}/variance`, supBS)).status).toBe(403);
+    } finally {
+      await run(env.DB, `DELETE FROM cycles WHERE ws = 'ops' AND period = ?`, per);
+    }
+  });
+});

@@ -3,7 +3,7 @@
 // decided per node in services/distribution.ts.
 import { Hono } from 'hono';
 import { requireUser, type AppEnv } from '../auth';
-import { getBranch, getWorkspace, myTasks, saveDraft, setTeamMode, submitNode } from '../services/distribution';
+import { getBranch, teamVariance, getWorkspace, myTasks, saveDraft, setTeamMode, submitNode } from '../services/distribution';
 import { bad, int, parseId } from '../services/masters';
 import { approveOnRootSubmit } from '../services/cycle';
 import { getAssign, getDelegation, removeAssign, setAssign, setDelegation } from '../services/delegation';
@@ -28,6 +28,7 @@ work.get('/api/my/tasks', h(async (c, db, me) => c.json(await myTasks(db, me))))
 
 work.get('/api/months/:mid/nodes/:nid', h(async (c, db) =>
   c.json(await getWorkspace(db, c.var.user, ...ids(c)))));
+work.get('/api/months/:mid/nodes/:nid/variance', h(async (c, db) => c.json(await teamVariance(db, c.var.user, ...ids(c)))));
 work.get('/api/months/:mid/nodes/:nid/branch', h(async (c, db) =>
   c.json(await getBranch(db, c.var.user, ...ids(c)))));
 work.put('/api/months/:mid/nodes/:nid/draft', h(async (c, db, me, body) =>

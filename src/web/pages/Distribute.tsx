@@ -6,6 +6,7 @@
 // the same checkPack the server uses. Edits are mirrored to sessionStorage
 // under draft:{mid}:{nid}:{version} so an expired session (or a reload) does
 // not lose them; the mirror is restored when the same version is loaded again.
+import { TeamVariance } from './cycle/TargetVariance';
 import { useLocation } from 'preact-iso';
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 import { categoryBaseline, checkCategories, checkPack, parseCaseInput, type PackCheck } from '../../shared/rules';
@@ -665,6 +666,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         onCell={onCell} onCommit={onCommit} onReset={onReset} bench={bench.fn}
       />
       {editable && <p class="foot">{t('dsFoot')}</p>}
+      <TeamVariance key={ws.version} monthId={ws.month.id} nodeId={ws.node.id} />
     </section>
     </BenchTt.Provider>
   );

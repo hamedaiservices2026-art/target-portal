@@ -899,3 +899,65 @@ export async function setTeamMode(db: D1Database, user: SessionUser, monthId: nu
   ]);
   return { mode };
 }
+
+// ---------- the variance report of a team ----------
+
+/**
+ * The Admin's variance report for one person's team: what Admin sent each route of the node's subtree
+ * against the target after the split, with what each manager handed down. Only the routes and people
+ * under the node; the node's own line (its managers above) is kept for the path.
+ */
+export async function teamVariance(db: D1Database, user: SessionUser, monthId: number, nodeId: number): Promise<{
+  ws: 'ops' | 'ka'; period: string;
+  org: { depts: { id: number; code: string; name: string; sort: number; channels: never[] }[]; nodes: { id: number; deptId: number; parentId: number | null; name: string; managerUserId: null; managerName: string | null }[]; leaves: { id: number; deptId: number; nodeId: number; routeCode: string; deliverySystem: string; label: string }[]; packs: { code: string; grp: string; active: boolean; sort: number }[] };
+  calc: Record<string, Record<string, Grid>>; final: Record<string, Grid>; base: Record<string, Record<string, Grid>>; rules: RulesSettings;
+}> {
+  const { d } = await loadDept(db, monthId, nodeId, 'subtree');
+  if (!canView(d, user, nodeId)) throw forbidden();
+  const ws = d.ws === 'ka' ? 'ka' : 'ops';
+  const sub = preorder(d, nodeId);
+  const up: number[] = [];
+  for (let q = d.nodes.get(nodeId)?.parent_id ?? null; q !== null && up.length < 64; q = d.nodes.get(q)?.parent_id ?? null) up.push(q);
+  const keep = [...up.reverse(), ...sub];
+  const inSub = new Set(sub);
+  const leaves = d.leaves.filter((l) => inSub.has(l.node_id));
+  const routes = new Set(leaves.map((l) => l.route_code));
+  const [deptRow, labels, cyc] = await Promise.all([
+    one<{ name: string }>(db, `SELECT name FROM departments WHERE id = ?`, d.deptId),
+    all<{ id: number; label: string | null; ds: string | null }>(db, `SELECT id, label, delivery_system AS ds FROM leaves WHERE dept_id = ?`, d.deptId),
+    one<{ calc_json: string | null }>(db, `SELECT calc_json FROM cycles WHERE ws = ? AND period = ?`, ws, d.month.period),
+  ]);
+  const labelOf = new Map(labels.map((l) => [l.id, l]));
+  let calcAll: Record<string, Record<string, Grid>> = {};
+  try { calcAll = cyc?.calc_json ? JSON.parse(cyc.calc_json) as Record<string, Record<string, Grid>> : {}; } catch { calcAll = {}; }
+  const sent: Record<string, Grid> = {};
+  for (const [r, g] of Object.entries(calcAll[String(d.deptId)] ?? {})) if (routes.has(r)) sent[r] = g;
+  const final: Record<string, Grid> = {};
+  for (const l of leaves) {
+    const t = (final[l.route_code] ??= {});
+    d.codes.forEach((p, i) => { const v = l.v[i] ?? 0; if (v) t[p] = (t[p] ?? 0) + v; });
+  }
+  const base: Record<string, Record<string, Grid>> = {};
+  for (const id of keep) {
+    const raw = d.nodes.get(id)?.baseline_json;
+    if (!raw) continue;
+    try {
+      const g = JSON.parse(raw) as Record<string, Grid>;
+      // Above the node: only the line down to it.
+      if (!inSub.has(id)) {
+        const next = keep[keep.indexOf(id) + 1];
+        if (next !== undefined && g[`n:${next}`]) base[String(id)] = { [`n:${next}`]: g[`n:${next}`]! };
+      } else base[String(id)] = g;
+    } catch { /* left out */ }
+  }
+  return {
+    ws, period: d.month.period,
+    org: {
+      depts: [{ id: d.deptId, code: d.deptCode, name: deptRow?.name ?? d.deptCode, sort: 0, channels: [] }],
+      nodes: keep.map((id) => { const n = d.nodes.get(id)!; return { id, deptId: d.deptId, parentId: n.parent_id, name: n.name, managerUserId: null, managerName: n.manager_name }; }),
+      leaves: leaves.map((l) => ({ id: l.leaf_id, deptId: d.deptId, nodeId: l.node_id, routeCode: l.route_code, deliverySystem: labelOf.get(l.leaf_id)?.ds ?? '', label: labelOf.get(l.leaf_id)?.label ?? l.route_code })),
+      packs: d.packs.map((p) => ({ code: p.code, grp: p.grp, active: true, sort: p.sort })),
+    },
+    calc: { [String(d.deptId)]: sent }, final, base, rules: d.rules,
+  };
+}

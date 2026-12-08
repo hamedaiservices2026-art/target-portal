@@ -2,7 +2,7 @@
 // supervisors split it, per department, Head, manager, supervisor or route, in total or by category,
 // pack or commission category, with the threshold of the level that split it.
 import { Fragment } from 'preact';
-import { useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { capFor } from '../../../shared/rules';
 import type { Workspace } from '../../../worker/auth';
 import type { OrgDto } from '../../../worker/services/cycleData';
@@ -25,15 +25,19 @@ type Final = { final: Record<string, Grid>; base?: Record<string, Record<string,
 type Row = { key: string; ent: string; name: string; under: string; group: string; sent: number; final: number; cap: number | null; min?: number; parentId?: number; child?: string };
 
 /** Loads the route targets the users set and shows the variance against `calc` (dept -> route -> pack, as Admin sent it). */
-export function TargetVariance({ ws, period, org, calc, start = 'head' }: { ws: Workspace; period: string; org: OrgDto; calc: Record<string, Record<string, Grid>>; start?: Lvl }) {
+export function TargetVariance({ ws, period, org, calc, start = 'head', pre, only }: {
+  ws: Workspace; period: string; org: OrgDto; calc: Record<string, Record<string, Grid>>; start?: Lvl;
+  /** The team's own report (Head, manager, supervisor): the targets after the split loaded already, and the levels shown. */
+  pre?: Final; only?: Lvl[];
+}) {
   useLang();
   const data = useAsync(async () => {
     const [f, subs] = await Promise.all([
-      api<Final>('GET', `/api/cycle/${ws}/${period}/final-routes`),
+      pre ? Promise.resolve(pre) : api<Final>('GET', `/api/cycle/${ws}/${period}/final-routes`),
       api<Record<string, { comm: string | null }>>('GET', '/api/data/packs-sub').catch(() => ({} as Record<string, { comm: string | null }>)),
     ]);
     return { ...f, subs };
-  }, [ws, period]);
+  }, [ws, period, pre]);
   const [lvl, setLvl] = useState<Lvl>(start);
   const [by, setBy] = useState<By>('total');
   const [show, setShow] = useState<Show>('all');
@@ -142,7 +146,7 @@ export function TargetVariance({ ws, period, org, calc, start = 'head' }: { ws: 
   const tot = list.reduce((a, r) => ({ sent: a.sent + r.sent, final: a.final + r.final }), { sent: 0, final: 0 });
   const pct = (a: number, b: number) => (a ? `${(((b - a) / a) * 100).toFixed(1)}%` : '—');
   const label: Record<Lvl, string> = { dept: tc('tvDept'), head: tc('lvHead'), manager: ws === 'ka' ? 'KAM' : tc('lvManager'), supervisor: tc('lvSupervisor'), route: ws === 'ka' ? 'KAE' : tc('route') };
-  const levels: Lvl[] = ws === 'ka' ? ['dept', 'head', 'manager', 'route'] : ['dept', 'head', 'manager', 'supervisor', 'route'];
+  const levels: Lvl[] = (ws === 'ka' ? ['dept', 'head', 'manager', 'route'] as Lvl[] : ['dept', 'head', 'manager', 'supervisor', 'route'] as Lvl[]).filter((x) => !only || only.includes(x));
   const byLabel: Record<By, string> = { total: tc('total'), cat: tc('category'), pack: tc('pack'), comm: tc('pkComm') };
   const status = (r: Row) => {
     const a = allowed(r);
@@ -249,6 +253,28 @@ export function CdTargetVariance({ ws, period, org, direct }: { ws: Workspace; p
     <div data-testid="cd-target-view">
       {direct && <p class="banner small" data-testid="cd-sent-direct">{tc('cdSentDirect')}</p>}
       <TargetVariance ws={ws} period={period} org={org} calc={calc.data} start="dept" />
+    </div>
+  );
+}
+
+/** A Head's, manager's or supervisor's own variance report: the same as Admin's, for their team only. */
+export function TeamVariance({ monthId, nodeId }: { monthId: number; nodeId: number }) {
+  useLang();
+  const v = useAsync(() => api<{ ws: Workspace; period: string; org: OrgDto; calc: Record<string, Record<string, Grid>> } & Final>('GET', `/api/months/${monthId}/nodes/${nodeId}/variance`), [monthId, nodeId]);
+  const pre = useMemo(() => (v.data ? { final: v.data.final, base: v.data.base, rules: v.data.rules } : null), [v.data]);
+  if (v.error || !v.data || !pre) return null;
+  const { ws, period, org, calc } = v.data;
+  const byId = new Map(org.nodes.map((n) => [n.id, n]));
+  let depth = 0;
+  for (let q = byId.get(nodeId)?.parentId ?? null; q !== null && depth < 64; q = byId.get(q)?.parentId ?? null) depth++;
+  const all: Lvl[] = ws === 'ka' ? ['head', 'manager', 'route'] : ['head', 'manager', 'supervisor', 'route'];
+  const mine: Lvl = depth === 0 ? 'head' : depth === 1 ? 'manager' : ws === 'ka' ? 'route' : 'supervisor';
+  const only = all.slice(all.indexOf(mine));
+  // The level just below; a team of routes only opens on the routes.
+  const start: Lvl = org.nodes.some((n) => n.parentId === nodeId) ? only[1] ?? mine : 'route';
+  return (
+    <div data-testid="team-variance">
+      <TargetVariance key={`${monthId}-${nodeId}`} ws={ws} period={period} org={org} calc={calc} pre={pre} only={only} start={start} />
     </div>
   );
 }
