@@ -16,7 +16,7 @@ import type { CycleDto } from '../../../worker/services/cycle';
 import type { OrgDto } from '../../../worker/services/cycleData';
 import { api, ApiError } from '../../api';
 import { errText, PageHead } from '../../components/AdminBits';
-import { fmtNum, useLang } from '../../i18n';
+import { fmtNum, t, useLang } from '../../i18n';
 import { useSession } from '../../session';
 import {
   catMap, companyMonth, salesChannelKey, subMap, withSalesPacks, keepCategoryTotals, withCatTargets, categoryFirstSplit, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, segmentAdjust, sumCat,
@@ -387,6 +387,8 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
   // vs PAGO / vs YAGO: the difference in % (default), or the PAGO / YAGO sales themselves.
   const [asPct, setAsPct] = useState(true);
   const [hideZero, setHideZero] = useState(true);
+  // Target by department: categories folded to their total row.
+  const [folded, setFolded] = useState<Set<string>>(new Set());
   const [byCat, setByCat] = useState(() => !!work.catT);
   const [upChecks, setUpChecks] = useState<Check[] | null>(null);
   const [sh, setSh] = useState<{ p: string; from: string; to: string; n: string }>({ p: '', from: '', to: '', n: '' });
@@ -420,7 +422,25 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
   // The file's order, Total rows and colours (the New Target or the AOP by pack and department file).
   const layout = bench.layout;
   const baseRows = fileOrderRows(layout, packs, cats, bench.under).rows;
-  const rows = baseRows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0);
+  // A row's category: a pack's, or a total row's when all its packs are of one category.
+  const catOfRow = (r: CdRow): string | null => {
+    if (r.kind === 'pack') return cats.get(r.pack) ?? 'LRB-Others';
+    const cs = new Set(r.packs.map((p) => cats.get(p) ?? 'LRB-Others'));
+    return cs.size === 1 ? [...cs][0]! : null;
+  };
+  // The category's own total row (its packs = every pack of the category in the table): it stays when folded.
+  const catTotal = new Map<string, string>();
+  for (const c of new Set(baseRows.flatMap((r) => (r.kind === 'pack' ? [catOfRow(r)!] : [])))) {
+    const all = baseRows.filter((r) => r.kind === 'pack' && catOfRow(r) === c).map((r) => (r.kind === 'pack' ? r.pack : ''));
+    const tot = baseRows.filter((r): r is Extract<CdRow, { kind: 'sub' }> => r.kind === 'sub' && catOfRow(r) === c)
+      // The widest such row, the last one on a tie ("Total CSD" after "Total CANS" when CANS is all there is).
+      .filter((r) => all.every((p) => r.packs.includes(p))).reduce<Extract<CdRow, { kind: 'sub' }> | undefined>((b, r) => (!b || r.packs.length >= b.packs.length ? r : b), undefined);
+    if (tot) catTotal.set(c, tot.label);
+  }
+  const isCatTotal = (r: CdRow) => r.kind === 'sub' && catTotal.get(catOfRow(r) ?? '') === r.label;
+  const rows = baseRows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0)
+    .filter((r) => { const c = catOfRow(r); return !c || !folded.has(c) || !catTotal.has(c) || isCatTotal(r); });
+  const toggleCat = (c: string) => setFolded((f) => { const n = new Set(f); if (n.has(c)) n.delete(c); else n.add(c); return n; });
   const subOf = subMap(org.packs);
   // A Head's sales: its channels, plus its routes whose delivery system matches none of them.
   const chansOf = (h: { chans: string[] }) => (h.chans.includes(NO_CHANNEL) ? h.chans : [...h.chans, NO_CHANNEL]);
@@ -557,12 +577,14 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
   return (
     <>
       {uploadedSplit && (
-        <div class="banner info small cd-choice" data-testid="cd-choice">
-          <b>{tc('cdHowTitle')}</b>
-          <label><input type="radio" name="cd-how" checked={!useCalc} disabled={!edit} data-testid="cd-how-uploaded"
-            onChange={() => { setUseCalc(false); split('uploaded'); }} /> {tc('cdHowUploaded')}</label>
-          <label><input type="radio" name="cd-how" checked={useCalc} disabled={!edit} data-testid="cd-how-calc"
-            onChange={() => { setUseCalc(true); split('sales'); }} /> {tc('cdHowCalc')}</label>
+        <div class="cd-choice" role="radiogroup" aria-label={tc('cdHowTitle')} data-testid="cd-choice">
+          <b class="cd-choice-q">{tc('cdHowTitle')}</b>
+          <div class="cd-choice-opts">
+            <label class={`cd-opt${!useCalc ? ' on' : ''}`}><input type="radio" name="cd-how" checked={!useCalc} disabled={!edit} data-testid="cd-how-uploaded"
+              onChange={() => { setUseCalc(false); split('uploaded'); }} /> <span>{tc('cdHowUploaded')}</span></label>
+            <label class={`cd-opt${useCalc ? ' on' : ''}`}><input type="radio" name="cd-how" checked={useCalc} disabled={!edit} data-testid="cd-how-calc"
+              onChange={() => { setUseCalc(true); split('sales'); }} /> <span>{tc('cdHowCalc')}</span></label>
+          </div>
           {!useCalc && <p class="small muted">{tc('cdUploadedHelp')}</p>}
         </div>
       )}
@@ -607,6 +629,10 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
           {edit && calcOn && <span class="muted small" data-testid="split-note">{tc(methodNote(work.method))}</span>}
           {edit && uploadedSplit && !useCalc && <button type="button" class="btn" data-testid="split-uploaded" title={tc('backToUploadedHelp')} onClick={() => split('uploaded')}>{tc('backToUploaded')}</button>}
           <label class="small"><input type="checkbox" checked={hideZero} onChange={(e) => setHideZero(e.currentTarget.checked)} /> {tc('hideZero')}</label>
+          {hasSplit && catTotal.size > 0 && <>
+            <button type="button" class="btn link" data-testid="dept-expand-all" onClick={() => setFolded(new Set())}>{t('dsExpandAll')}</button>
+            <button type="button" class="btn link" data-testid="dept-collapse-all" onClick={() => setFolded(new Set(catTotal.keys()))}>{t('dsCollapseAll')}</button>
+          </>}
           <Tabs<View> value={view} onChange={setView} items={[{ id: 'cases', label: tc('viewSplit') }, { id: 'pago', label: tc('vsPagoSales') }, { id: 'yago', label: tc('vsYagoSales') }]} />
           {view !== 'cases' && (
             <span class="toolbar" role="radiogroup" aria-label={tc('showAs')} data-testid="cd-view-as" style={{ gap: '6px' }}>
@@ -660,7 +686,10 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
               const abcBench = cols.reduce((s, d) => s + deptBench(d, list), 0);
               return (
                 <tr key={r.kind === 'sub' ? r.label : r.pack} class={`${r.kind === 'sub' ? `sub l${r.level}` : off ? 'bad' : ''} cd-file`} style={rowColour(r.kind === 'sub' ? r.label : r.pack)}>
-                  <td><bdi>{r.kind === 'sub' ? r.label : r.pack}</bdi></td>
+                  <td>{isCatTotal(r) ? (() => { const c = catOfRow(r)!; const open = !folded.has(c); return (
+                    <button type="button" class="btn link cat-tog" aria-expanded={open} data-testid={`dept-fold-${c}`} onClick={() => toggleCat(c)}>
+                      <span aria-hidden="true">{open ? '▾' : '▸'}</span> <bdi>{r.kind === 'sub' ? r.label : ''}</bdi>
+                    </button>); })() : <bdi>{r.kind === 'sub' ? r.label : r.pack}</bdi>}</td>
                   {flat.map((x) => (x.kind === 'cell' ? (
                     <td key={`${x.d.id}${x.c}`} class="num">
                       {r.kind === 'pack' && edit && view === 'cases'
