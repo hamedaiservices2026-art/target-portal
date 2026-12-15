@@ -178,11 +178,14 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
   });
 
   /** A new total for a group of packs: spread over its packs (by their target), each pack keeps its split by Head and channel. */
-  function setTotal(list: string[], n: number) {
+  function setTotal(list: string[], n: number, bySales = false) {
     setErr(null);
     const cur = list.map((p) => work.nt[p] ?? 0);
     const any = cur.some((x) => x > 0);
-    const per = largestRemainder(list.map((p, i) => ({ key: p, value: any ? cur[i]! : 1 })), Math.max(0, Math.round(n)));
+    // A total typed on the row: its packs by their average sales of the months picked (else their target now).
+    const avg = bySales && company ? list.map((p) => Math.max(0, company(p).avg)) : [];
+    const w = avg.some((x) => x > 0) ? avg : any ? cur : list.map(() => 1);
+    const per = largestRemainder(list.map((p, i) => ({ key: p, value: w[i]! })), Math.max(0, Math.round(n)));
     const dm = structuredClone(work.dm);
     const nt = { ...work.nt };
     for (const p of list) {
@@ -255,7 +258,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
     return (
       <tr key={key} class={cls}>
         <td>{label}</td>
-        <td class="num">{editable ? <NumCell value={tgt} label={`${key} ${tc('target')}`} onChange={(n) => setTotal(list, n)} /> : fmtNum(tgt)}</td>
+        <td class="num">{editable ? <NumCell value={tgt} label={`${key} ${tc('target')}`} onChange={(n) => setTotal(list, n, true)} /> : fmtNum(tgt)}</td>
         {(() => { const rem = tgt - heads.reduce((t, h) => t + shownHead(h, key, list), 0); return <td class={`num cd-rem${rem ? ' bad' : ''}`} data-testid={`cat-rem-${key}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>; })()}
         {showB && <BenchCells v={tgt} b={company ? sumBench(bl.map(company)) : sumBench(bl.flatMap((p) => heads.map((h) => bench(p, h))))} team />}
         {heads.map((h) => {
