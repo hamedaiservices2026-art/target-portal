@@ -264,20 +264,23 @@ export function MonthPicker({ period, months, onChange, available, title, disabl
   // Every year with sales loaded (and the target year and the year before), newest first.
   const years = [...new Set([year, year - 1, ...[...(available ?? [])].map((m) => Number(m.slice(0, 4))), ...months.map((m) => Number(m.slice(0, 4)))])]
     .filter((y) => Number.isFinite(y) && y > 1900).sort((a, b) => b - a);
-  const [only, setOnly] = useState<number | null>(null);
-  const shown = only !== null && years.includes(only) ? [only] : years;
+  // The years ticked in the Year boxes (all by default): any mix of them can be shown.
+  const [hidden, setHidden] = useState<Set<number>>(new Set());
+  const shown = years.filter((y) => !hidden.has(y));
+  const flip = (y: number) => setHidden((h) => { const n = new Set(h); if (n.has(y)) n.delete(y); else n.add(y); return n; });
   return (
     <section class="card cy-section cy-monthpick" data-testid={testid ?? 'month-picker'}>
       <div class="cy-section-head">
         <h2>{title ?? tc('avgBasedOn')}</h2>
         <span class="muted small">{tc('avgNow', { n: months.length, label: monthsLabel(months) })}</span>
         {years.length > 1 && (
-          <label class="small">{tc('mpYear')}{' '}
-            <select data-testid="mp-year" value={only === null ? '' : String(only)} onChange={(e) => setOnly(e.currentTarget.value ? Number(e.currentTarget.value) : null)}>
-              <option value="">{tc('mpAllYears')}</option>
-              {years.map((y) => <option key={y} value={String(y)}>{y}</option>)}
-            </select>
-          </label>
+          <span class="small cy-mp-years" role="group" aria-label={tc('mpYear')} data-testid="mp-year">{tc('mpYear')}:
+            {years.map((y) => (
+              <label key={y} class={`cy-mp${hidden.has(y) ? '' : ' on'}`}>
+                <input type="checkbox" checked={!hidden.has(y)} data-testid={`mp-year-${y}`} onChange={() => flip(y)} /> {y}
+              </label>
+            ))}
+          </span>
         )}
       </div>
       {shown.map((y) => (
@@ -296,7 +299,8 @@ export function MonthPicker({ period, months, onChange, available, title, disabl
           })}
         </div>
       ))}
-      <p class="muted small">{tc('avgPickHelp')}</p>
+      {shown.length === 0 && <p class="muted small" data-testid="mp-no-year">{tc('mpNoYear')}</p>}
+      {!disabled && <p class="muted small">{tc('avgPickHelp')}</p>}
     </section>
   );
 }

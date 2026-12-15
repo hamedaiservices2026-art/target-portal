@@ -1208,6 +1208,8 @@ export const CY = {
   benchTt: ["TT avg", "متوسط التجزئة"],
   beforeTt: ["Before TT", "قبل التجزئة"],
   kaFreeTotal: ["Key Account: you may submit a total different from the target you received. Received {sent} cases, your team now has {now} ({diff}). Raise or lower any pack as you like (no threshold); packs marked Over or Short still pass. An Excel you import is sent as it is.", "الحسابات الرئيسية: يمكنك إرسال إجمالي مختلف عن الهدف المستلم. المستلم {sent} كرتونة، وفريقك الآن {now} ({diff}). يمكنك زيادة أو تقليل أي عبوة كما تشاء (بدون حد)؛ والعبوات المعلّمة بزيادة أو نقص مقبولة. ملف Excel الذي تستورده يُرسل كما هو."],
+  mpNoYear: ["Tick a year to see its months.", "اختر سنة لعرض أشهرها."],
+  kaTtViewHelp: ["The TT sales of these months (average) are added to the target, pack by pack; each KAM's average is shared to their KAEs by their Key Account sales. The months are picked by the Admin or the Head.", "يُضاف متوسط مبيعات التجزئة لهذه الأشهر إلى الهدف عبوةً بعبوة؛ ويُوزَّع متوسط كل مدير حساب على مسؤولي الحسابات حسب مبيعاتهم. يختار المسؤول أو رئيس القسم الأشهر."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

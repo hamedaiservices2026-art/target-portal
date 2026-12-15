@@ -5,7 +5,7 @@ import type { Workspace } from '../../../worker/services/distribution';
 import { TableWrap } from '../../components/TableWrap';
 import { fmtNum, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
-import { monthsLabel } from '../../cycle/ui';
+import { MonthPicker, monthsLabel } from '../../cycle/ui';
 
 type Grid = Record<string, number>;
 const sum = (g: Grid, ps: string[]) => ps.reduce((a, p) => a + (g[p] ?? 0), 0);
@@ -58,5 +58,38 @@ export function KaSource({ ws }: { ws: Workspace }) {
         </tbody>
       </table></TableWrap>
     </details>
+  );
+}
+
+/**
+ * Key Account MT: the TT sales added to the target, as on the Admin's calculator: the months averaged (ticked,
+ * read only here) and each team member's TT average (a Head: each KAM; a KAM: each KAE), by category.
+ */
+export function KaTtView({ ws }: { ws: Workspace }) {
+  useLang();
+  const tt = ws.kaTt;
+  if (!tt || !tt.months.length) return null;
+  const grpOf = new Map(ws.packs.map((p) => [p.code, p.grp]));
+  const cats = [...new Set(ws.packs.map((p) => p.grp))];
+  const catSum = (g: Grid | undefined, c: string | null) => Object.entries(g ?? {}).reduce((a, [p, n]) => a + (c === null || (grpOf.get(p) ?? 'LRB-Others') === c ? n : 0), 0);
+  const rows = ws.children.map((c) => ({ key: c.key, name: c.label, sub: c.sub, g: tt.byChild[c.key] ?? {} }));
+  const all: Grid = {};
+  for (const r of rows) for (const [p, n] of Object.entries(r.g)) all[p] = (all[p] ?? 0) + n;
+  const period = ws.month.period;
+  return (
+    <section class="card cy-section" data-testid="ka-tt-view">
+      <div class="cy-section-head"><h2>{tc('kaTtTitle')}</h2><span class="muted small">{tc('ksTtAvgOf', { months: monthsLabel(tt.months) })}</span></div>
+      <MonthPicker period={period} months={tt.months} onChange={() => undefined} available={new Set(tt.months)} title={tc('kaTtMonths')} disabled testid="ka-tt-view-months" />
+      <TableWrap class="cy-fit"><table class="ad-table cy-table" data-testid="ka-tt-view-table">
+        <thead><tr><th>{ws.node.level === 'head' ? 'KAM' : 'KAE'}</th>{cats.map((c) => <th key={c} class="num">{c}</th>)}<th class="num">{tc('kaTtAvg')}</th></tr></thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.key}><td><bdi>{r.name}</bdi>{r.sub && r.sub !== r.name && <span class="muted small"> {r.sub}</span>}</td>
+            {cats.map((c) => <td key={c} class="num">{fmtNum(Math.round(catSum(r.g, c)))}</td>)}
+            <td class="num"><b>{fmtNum(Math.round(catSum(r.g, null)))}</b></td></tr>
+        ))}</tbody>
+        <tfoot><tr class="sub l1"><td>{tc('total')}</td>{cats.map((c) => <td key={c} class="num">{fmtNum(Math.round(catSum(all, c)))}</td>)}<td class="num">{fmtNum(Math.round(catSum(all, null)))}</td></tr></tfoot>
+      </table></TableWrap>
+      <p class="muted small">{tc('kaTtViewHelp')}</p>
+    </section>
   );
 }
