@@ -171,7 +171,7 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await cd.getByTestId('uplift-apply').click();
   await expect(cell).toHaveValue(/550/);
   // Saved, then changed: Reset on the category goes back to the saved numbers.
-  await cd.getByRole('button', { name: 'Save', exact: true }).click();
+  await cd.getByRole('button', { name: 'Save', exact: true }).first().click();
   await expect(cd.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
   await cell.fill('700');
   await cell.press('Tab');
@@ -218,7 +218,7 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(cd.getByTestId('cd-view-pct')).toBeChecked();
   await cd.getByTestId('cd-view-abs').check();
   await expect(cd.getByTestId('dept-table')).toBeVisible();
-  await cd.getByRole('button', { name: 'Approve and return to Admin' }).click();
+  await cd.getByRole('button', { name: 'Approve and return to Admin' }).first().click();
   await expect(cd.getByTestId('cd-status')).toHaveText('Submitted by the Commercial Director');
   // After the approval: the approval template for signing.
   await expect(cd.getByTestId('approval-banner')).toBeVisible();

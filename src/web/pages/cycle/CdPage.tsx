@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 // Commercial Director (new target process): two tabs. 1 · GM Adjustment:
 // the New Target per pack (editable within the CAP %) against YAGO sales,
 // PAGO sales, AOP and the uploaded target; approving it opens 2 · Target by
@@ -408,7 +409,7 @@ function GmTab({ work, edit, l, setWork, onApproved }: { work: CdWork; edit: boo
 
 type View = 'cases' | 'pago' | 'yago';
 
-function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; saved: CdWork; edit: boolean; l: Loaded; setWork: (w: CdWork) => void; onSave?: (w: CdWork) => Promise<boolean> }) {
+function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdWork; saved: CdWork; edit: boolean; l: Loaded; setWork: (w: CdWork) => void; onSave?: (w: CdWork) => Promise<boolean>; actions?: ComponentChildren }) {
   useLang();
   const [view, setView] = useState<View>('cases');
   // vs PAGO / vs YAGO: the difference in % (default), or the PAGO / YAGO sales themselves.
@@ -477,13 +478,22 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
   const benchOf = (d: { id: string; chans: string[] }, c: string, list: string[]) => list.reduce((b, p) => { const x = cellBench(d, c, p); return { avg: b.avg + x.avg, pago: b.pago + x.pago, yago: b.yago + x.yago }; }, { avg: 0, pago: 0, yago: 0 });
   const allBench = (list: string[]) => cols.reduce((b, d) => d.chans.reduce((b2, c) => { const x = benchOf(d, c, list); return { avg: b2.avg + x.avg, pago: b2.pago + x.pago, yago: b2.yago + x.yago }; }, b), { avg: 0, pago: 0, yago: 0 });
   const pct = (v: number, of: number) => (of > 0 ? `${(v / of * 100).toFixed(1)}%` : '—');
-  const contrib = (d: { id: string; chans: string[] }, c: string, list: string[], all: { avg: number; pago: number; yago: number }) => {
+  // Under the target box: each bench's sales (the cell's share of the pack's sales) and the target against it (green up, red down).
+  const contrib = (d: { id: string; chans: string[] }, c: string, list: string[], all: { avg: number; pago: number; yago: number }, v: number) => {
     const b = benchOf(d, c, list);
+    const line = (label: string, x: number, of: number) => {
+      const g = x > 0 ? v / x - 1 : null;
+      return (
+        <div class="cd-cb-row" title={tc('cdCbHelp', { what: label })}>
+          <span class="cd-cb-l">{label}</span>
+          <span class="cd-cb-v">{fmtNum(Math.round(x))}<span class="cd-cb-s"> ({pct(x, of)})</span></span>
+          <span class={`cd-cb-g ${gapClass(g)}`}>{g === null ? '' : `${g >= 0 ? '▲' : '▼'} ${fmtGap(g)}`}</span>
+        </div>
+      );
+    };
     return (
       <div class="cd-cb" data-testid={`cd-cb-${d.id}-${c}`}>
-        <span title={tc('avgSales')}>Avg {fmtNum(Math.round(b.avg))} · <b>{pct(b.avg, all.avg)}</b></span>
-        <span>PAGO {fmtNum(Math.round(b.pago))} · <b>{pct(b.pago, all.pago)}</b></span>
-        <span>YAGO {fmtNum(Math.round(b.yago))} · <b>{pct(b.yago, all.yago)}</b></span>
+        {line('Avg', b.avg, all.avg)}{line('PAGO', b.pago, all.pago)}{line('YAGO', b.yago, all.yago)}
       </div>
     );
   };
@@ -753,13 +763,14 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
             {ntOff.length > 0 && <span class="small">{tc('cdNtLocked')}</span>}
           </div>
         )}
+        {hasSplit && actions}
         {hasSplit && (
           <TableWrap class="cy-tall"><table class="ad-table cy-table cy-grid-table" data-testid="dept-table">
             <thead>
               <tr><th rowSpan={2}>{tc('pack')}</th><th rowSpan={2} class="num cd-nt-col">{tc('newTarget')}</th>
                 {heads.map((h) => (h.kind === 'dept'
                   ? <th key={`h${h.d.id}`} colSpan={h.span} class="grp">{h.d.name}</th>
-                  : <th key={`t${h.label}`} rowSpan={2} class="num tot">{h.label}</th>))}
+                  : <th key={`t${h.label}`} rowSpan={2} class="num tot cd-tot-col">{h.label}</th>))}
                 <th rowSpan={2} class="num">ABC</th><th rowSpan={2} class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>
                 {edit && <th rowSpan={2}><span class="visually-hidden">{tc('resetRow')}</span></th>}
               </tr>
@@ -785,15 +796,11 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
                     {isCatTotal(r) && ntEdit && (() => { const g = nt - catRef(catOfRow(r) as Category); return g !== 0 && <div class="small warn-text" data-testid={`dept-cat-gap-${catOfRow(r)}-nt`}>{tc('catGap', { n: `${g > 0 ? '+' : ''}${fmtNum(g)}` })}</div>; })()}</td>
                   {flat.map((x) => (x.kind === 'cell' ? (
                     <td key={`${x.d.id}${x.c}`} class="num">
-                      <div class={showCb ? 'cd-cell-b' : undefined}>
-                        {showCb && all && contrib(x.d, x.c, list, all)}
-                        <div>
-                          {r.kind === 'pack' && edit && view === 'cases'
-                            ? <NumCell value={cell(x.d.id, x.c, list)} label={`${r.pack} ${x.c}`} onChange={(n) => setCell(x.d.id, x.c, r.pack, n)} />
-                            : show(cell(x.d.id, x.c, list), x.d.id, x.c, list)}
-                          {catGapOf(r, x.d.id, x.c, cell(x.d.id, x.c, list))}
-                        </div>
-                      </div>
+                      {r.kind === 'pack' && edit && view === 'cases'
+                        ? <NumCell value={cell(x.d.id, x.c, list)} label={`${r.pack} ${x.c}`} onChange={(n) => setCell(x.d.id, x.c, r.pack, n)} />
+                        : show(cell(x.d.id, x.c, list), x.d.id, x.c, list)}
+                      {catGapOf(r, x.d.id, x.c, cell(x.d.id, x.c, list))}
+                      {showCb && all && contrib(x.d, x.c, list, all, cell(x.d.id, x.c, list))}
                     </td>
                   ) : (
                     <td key={`t${x.label}`} class="num tot">{(() => {
@@ -1128,7 +1135,13 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
             { id: 'gm', label: `1 · ${tc('tabGm')}` }, { id: 'dept', label: `2 · ${tc('tabDept')}${work.ntOk ? '' : ' 🔒'}` },
           ]} />
           {tab === 'gm' && <GmTab work={work} edit={edit} l={l} setWork={setWork} onApproved={() => setTab('dept')} />}
-          {tab === 'dept' && <DeptTab work={work} saved={saved ?? work} edit={edit} l={l} setWork={setWork} onSave={(w) => save(w)} />}
+          {tab === 'dept' && <DeptTab work={work} saved={saved ?? work} edit={edit} l={l} setWork={setWork} onSave={(w) => save(w)} actions={edit && (
+            <div class="toolbar cd-top-actions" data-testid="cd-table-actions">
+              {dirty && <span class="pill warn">{tc('unsaved')}</span>}
+              <button type="button" class="btn" data-testid="cd-table-save" disabled={busy || !dirty} onClick={() => void save()}>{tc('save')}</button>
+              <button type="button" class="btn primary" data-testid="cd-table-submit" disabled={busy || problems.length > 0} title={problems.join('; ')} onClick={() => void submit()}>{tc('approveReturnAdmin')}</button>
+            </div>
+          )} />}
           {edit && (
             <Section title={tc('returnToAdmin')}>
               <textarea rows={3} value={comment} aria-label={tc('comment')} placeholder={tc('returnHelp')} onInput={(e) => setComment(e.currentTarget.value)} />
