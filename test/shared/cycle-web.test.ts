@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, segmentChannel, deptSalesTotals, channelFixed, withSalesPacks, balancePacks, keepCategoryTotals, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
+import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, segmentChannel, segmentHead, mtChannelRole, deptSalesTotals, channelFixed, withSalesPacks, balancePacks, keepCategoryTotals, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
 import { packIndex, parseAop, parseChannelGrid, parseNewTargetByPack, parsePrevTargets, parseSales, sheetMonth } from '../../src/web/cycle/parsers';
 
 const idx = packIndex(['CSD_CANS150', 'CSD_PET2250', 'AquafinA_330', 'LIT_PET500']);
@@ -146,6 +146,27 @@ describe('cycle compute', () => {
     // M1 leaves its MT key and splits by segment; V9 (no hierarchy, Wholesale) is MT Bulk; TT and X1 (not an MT segment) stay out.
     expect(adj).toEqual({ '2\u0000MT': { CSD_CANS150: -10 + 6 }, '2\u0000MT SSV': { CSD_CANS150: 4 }, '2\u0000MT Bulk': { CSD_CANS150: 7 } });
     expect(segmentAdjust(org, routes, seg)).toBeNull();
+  });
+
+  it('the MT Head is found whatever the order of its channel names (SSV MT, Bulk MT)', () => {
+    const o: Org = { ...org, depts: [org.depts[0]!, { ...org.depts[1]!, channels: [{ channel: 'MT', grp: 'MT' }, { channel: 'SSV MT', grp: 'MT' }, { channel: 'Bulk MT', grp: 'MT' }] }] };
+    expect(mtChannelRole('SSV MT')).toBe('MT SSV');
+    expect(mtChannelRole('Modern Trade Wholesale')).toBe('MT Bulk');
+    expect(mtChannelRole('TT')).toBeNull();
+    const sh = segmentHead(o)!;
+    expect([sh.id, sh.chan('MT SSV'), sh.chan('MT Bulk')]).toEqual([2, 'SSV MT', 'Bulk MT']);
+    const adj = segmentAdjust(o, { M1: { CSD_CANS150: 10 } }, { M1: { 'Self Service in Modern Trade': { CSD_CANS150: 4 }, 'Modern Trade Wholesale': { CSD_CANS150: 6 } } })!;
+    expect(adj['2\u0000SSV MT']).toEqual({ CSD_CANS150: 4 });
+    expect(adj['2\u0000Bulk MT']).toEqual({ CSD_CANS150: 6 });
+  });
+
+  it('the MT Head splits between its channels by the segment sales contribution, not previous targets', () => {
+    const r = defaultDeptSplit({
+      period: '2026-10', nt: { AquafinA_330: 50 }, org, sales, avgMonths: ['2026-07', '2026-08', '2026-09'],
+      deptChannel: { '2026-09': { MT: { AquafinA_330: 4 }, 'MT SSV': { AquafinA_330: 1 } } },
+      segContrib: { '2\u0000MT': { AquafinA_330: 20 }, '2\u0000MT SSV': { AquafinA_330: 30 } },
+    });
+    expect(r.dm['2']).toMatchObject({ MT: { AquafinA_330: 20 }, 'MT SSV': { AquafinA_330: 30 } });
   });
 
   it('the Admin calculator keeps the channel targets: each manager under the Head gets their channels first', () => {

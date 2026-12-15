@@ -221,6 +221,12 @@ export function defaultDeptSplit(args: {
   chanSales?: Record<string, Grid>;
   /** Sales contribution: (average sales + PAGO) ÷ 2 (default), or the average sales only (PAGO left out). */
   method?: 'mix' | 'avg' | 'sum';
+  /**
+   * The sales contribution of the Head with MT, MT SSV and MT Bulk by channel (key "deptId\u0000channel"),
+   * read from the sales file's customer segment, with the same method as the split. When given, that Head's
+   * cases split between its channels by it (the pack's sales, else the category's), not by previous targets.
+   */
+  segContrib?: Record<string, Grid>;
 }): DeptSplitResult {
   const { period, nt, org, sales, avgMonths, deptChannel } = args;
   const prevMonths = args.byPrevTarget ? prevTargetMonths(deptChannel, avgMonths) : [];
@@ -268,6 +274,16 @@ export function defaultDeptSplit(args: {
     const aw = Object.fromEntries(chans.map((c) => [c, histAll(c)]));
     return Object.values(aw).some((v) => v > 0) ? aw : null;
   };
+  // The segmented Head's channels: their sales contribution of the pack, else of the category.
+  const segW = (d: string, chans: string[], pack: string, cat: Category): Record<string, number> | null => {
+    if (!args.segContrib || chans.length < 2) return null;
+    const g = (c: string) => args.segContrib![`${d}\u0000${c}`];
+    if (!chans.some((c) => g(c) !== undefined)) return null;
+    const pw = Object.fromEntries(chans.map((c) => [c, Math.max(0, g(c)?.[pack] ?? 0)]));
+    if (Object.values(pw).some((v) => v > 0)) return pw;
+    const cw = Object.fromEntries(chans.map((c) => [c, Math.max(0, sumCat(g(c), cats, cat))]));
+    return Object.values(cw).some((v) => v > 0) ? cw : null;
+  };
   const prevCat = (c: string, cat: Category) => (prevMonths.length ? prevMonths.reduce((s2, m) => s2 + sumCat(deptChannel[m]?.[c], cats, cat), 0) / prevMonths.length : 0);
   const prevAll = (c: string) => (prevMonths.length ? prevMonths.reduce((s2, m) => s2 + total(deptChannel[m]?.[c]), 0) / prevMonths.length : 0);
   for (const [pack, target] of Object.entries(nt)) {
@@ -314,7 +330,7 @@ export function defaultDeptSplit(args: {
       const amount = split.alloc[d] ?? 0;
       let alloc: Grid;
       const upW = split.basis.startsWith('uploaded') ? bySales(d, chans, pack, cat, (c) => sumCat(uploaded?.[c], cats, cat), (c) => total(uploaded?.[c])) : null;
-      const histW = bySales(d, chans, pack, cat, (c) => sumCat(pagoHist[c], cats, cat), (c) => total(pagoHist[c]));
+      const histW = segW(d, chans, pack, cat) ?? bySales(d, chans, pack, cat, (c) => sumCat(pagoHist[c], cats, cat), (c) => total(pagoHist[c]));
       if (split.basis.startsWith('uploaded') && chans[0] !== NO_CHANNEL) {
         alloc = splitByWeights(amount, chans, upW ?? Object.fromEntries(chans.map((c) => [c, uploaded?.[c]?.[pack] ?? 0])));
       } else if (chans[0] === NO_CHANNEL) {
@@ -341,12 +357,12 @@ export function defaultDeptSplit(args: {
  * PAGO target for it: a channel with neither gets 0 and its cases go to the Head's other channels (by their
  * cases, else by their sales and PAGO target of the pack). Nothing changes when no channel of the Head qualifies.
  */
-function onlySoldChannels(dm: Record<string, Record<string, Grid>>, args: { period: Month; org: Org; sales: RouteMonthData; avgMonths: Month[]; chanSales?: Record<string, Grid> }, pagoHist: Record<string, Grid>, keep: (p: string) => boolean): void {
+function onlySoldChannels(dm: Record<string, Record<string, Grid>>, args: { period: Month; org: Org; sales: RouteMonthData; avgMonths: Month[]; chanSales?: Record<string, Grid>; segContrib?: Record<string, Grid> }, pagoHist: Record<string, Grid>, keep: (p: string) => boolean): void {
   const byChan = groupSales(args.sales, salesChannelKey(args.org));
   const months = [...new Set([...args.avgMonths, pagoOf(args.period)])];
   const sold = (d: string, c: string, p: string) => {
     const k = `${d}\u0000${c}`;
-    return months.reduce((s, m) => s + Math.max(0, byChan[m]?.[k]?.[p] ?? 0), 0) + Math.max(0, args.chanSales?.[k]?.[p] ?? 0) + Math.max(0, pagoHist[c]?.[p] ?? 0);
+    return months.reduce((s, m) => s + Math.max(0, byChan[m]?.[k]?.[p] ?? 0), 0) + Math.max(0, args.chanSales?.[k]?.[p] ?? 0) + Math.max(0, args.segContrib?.[k]?.[p] ?? 0) + Math.max(0, pagoHist[c]?.[p] ?? 0);
   };
   for (const [d, chans] of Object.entries(dm)) {
     const names = Object.keys(chans);
@@ -819,11 +835,34 @@ export const segmentChannel = (segment: string): string | null => SEGMENT_CHANNE
  * route sales move out of the channel they were counted in). Routes in no hierarchy whose segments are all
  * MT segments count too. Null when there is no such Head or no segment data.
  */
+/**
+ * The MT channel (MT, MT SSV or MT Bulk) a Head's channel name stands for, whatever its spelling or word
+ * order ("SSV MT", "MT - Self Service", "Bulk MT", "Modern Trade"), or null.
+ */
+export function mtChannelRole(name: string): string | null {
+  const n = name.trim();
+  if (/wholesale|bulk/i.test(n)) return 'MT Bulk';
+  if (/self\s*-?\s*service|\bssv\b/i.test(n)) return 'MT SSV';
+  if (/\bmt\b|modern/i.test(n)) return 'MT';
+  return null;
+}
+
+/** The Head with a channel for each of MT, MT SSV and MT Bulk, and its channel name for each, or null. */
+export function segmentHead(org: Org): { id: number; chan: (role: string) => string } | null {
+  for (const d of org.depts) {
+    const by = new Map<string, string>();
+    for (const c of d.channels) { const r = mtChannelRole(c.channel); if (r && !by.has(r)) by.set(r, c.channel); }
+    if (SEGMENT_CHANNEL.every(([, c]) => by.has(c))) return { id: d.id, chan: (role) => by.get(role)! };
+  }
+  return null;
+}
+
 export function segmentAdjust(org: Org, routes: Record<string, Grid>, seg: Record<string, Record<string, Grid>>, scale = 1): Record<string, Grid> | null {
   if (!Object.keys(seg).length) return null;
-  const head = org.depts.find((d) => SEGMENT_CHANNEL.every(([, c]) => d.channels.some((x) => x.channel.trim().toLowerCase() === c.toLowerCase())));
-  if (!head) return null;
-  const chanName = (c: string) => head.channels.find((x) => x.channel.trim().toLowerCase() === c.toLowerCase())!.channel;
+  const sh = segmentHead(org);
+  if (!sh) return null;
+  const head = { id: sh.id };
+  const chanName = sh.chan;
   const chanOf = (segment: string) => { const hit = SEGMENT_CHANNEL.find(([re]) => re.test(segment)); return hit ? chanName(hit[1]) : null; };
   const main = chanName('MT');
   const idx = routeIndex(org);
@@ -925,7 +964,8 @@ export function channelFixed(args: {
     const kids = root.children;
     const routesOf = (n: CascadeNode): string[] => (n.children.length ? n.children.flatMap(routesOf) : [n.id.slice(2)]);
     const kr = kids.map(routesOf);
-    const chanName = new Map(dd.channels.map((c) => [c.channel.trim().toLowerCase(), c.channel]));
+    const isSeg = segmentHead(org)?.id === dd.id;
+    const chanName = new Map(dd.channels.map((c) => [((isSeg ? mtChannelRole(c.channel) : null) ?? c.channel.trim()).toLowerCase(), c.channel]));
     // Sales of each member by channel over the months.
     const w = kids.map(() => new Map<string, number>());
     kr.forEach((rs, i) => {

@@ -19,7 +19,7 @@ import { errText, PageHead } from '../../components/AdminBits';
 import { fmtNum, t, useLang } from '../../i18n';
 import { useSession } from '../../session';
 import {
-  catMap, companyMonth, salesChannelKey, subMap, withSalesPacks, keepCategoryTotals, withCatTargets, categoryFirstSplit, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, segmentAdjust, sumCat,
+  catMap, companyMonth, salesChannelKey, subMap, withSalesPacks, keepCategoryTotals, withCatTargets, categoryFirstSplit, defaultDeptSplit, deptPack, groupSales, NO_CHANNEL, prevTargetMonths, rescalePack, routeIndex, segmentAdjust, segmentHead, sumCat,
   type CdRow, type ChannelHist, type Grid,
 } from '../../cycle/compute';
 import { deptColumns, orderedDeptCols } from '../../cycle/deptOrder';
@@ -250,7 +250,34 @@ function splitFor(work: CdWork, l: Loaded, nt: Grid, how: How) {
     byPrevTarget: how === 'prev',
     chanSales: pagoChanSales(l),
     method: work.method,
+    segContrib: segContrib(l, cdMonths(work, l), work.method),
   });
+}
+
+/**
+ * The Head with MT, MT SSV and MT Bulk: each channel's sales contribution by pack from the sales file's
+ * customer segment, with the CD's method ((average of the months + PAGO) ÷ 2, or the average only).
+ * Undefined when no month has segment data.
+ */
+function segContrib(l: Loaded, months: string[], method: CdWork['method']): Record<string, Grid> | undefined {
+  const sh = segmentHead(l.org);
+  const pm = pagoOf(l.cycle.period);
+  if (!sh || ![...months, pm].some((m) => l.bench.attr[m])) return undefined;
+  const byChan = groupSales(l.bench.sales, salesChannelKey(l.org));
+  const of = (m: string, k: string, p: string) => (byChan[m]?.[k]?.[p] ?? 0) + (l.bench.attr[m]?.[k]?.[p] ?? 0);
+  const out: Record<string, Grid> = {};
+  for (const d of l.org.depts.filter((x) => x.id === sh.id)) for (const c of d.channels) {
+    const k = `${d.id}\u0000${c.channel}`;
+    const packs = new Set([...months, pm].flatMap((m) => [...Object.keys(byChan[m]?.[k] ?? {}), ...Object.keys(l.bench.attr[m]?.[k] ?? {})]));
+    const g: Grid = {};
+    for (const p of packs) {
+      const avg = months.length ? months.reduce((s, m) => s + of(m, k, p), 0) / months.length : 0;
+      const v = method === 'avg' || method === 'sum' || !months.length ? (months.length ? avg : of(pm, k, p)) : (avg + of(pm, k, p)) / 2;
+      if (v > 0) g[p] = v;
+    }
+    out[k] = g;
+  }
+  return out;
 }
 
 /** PAGO sales by Head and channel: the routes' sales plus the people assigned to a channel (MT SSV, MT Bulk). */
@@ -606,6 +633,18 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
           ? tc('formulaPrev', { months: monthsLabel(prevTargetMonths(bench.deptChannel, months)) })
           : tc('formulaSales', { months: monthsLabel(months) })}</div>
       </div>
+      {(() => {
+        const sh = segmentHead(org);
+        if (!sh) return null;
+        const ms = [...new Set([...months, pm])].filter((m) => bench.sales[m]);
+        const miss = ms.filter((m) => !bench.attr[m]);
+        return (
+          <div class={`banner small ${miss.length ? 'warn' : 'info'}`} data-testid="cd-seg-note">
+            {tc('cdSegNote', { ssv: sh.chan('MT SSV'), bulk: sh.chan('MT Bulk'), mt: sh.chan('MT') })}
+            {miss.length > 0 && <div data-testid="cd-seg-missing"><b>{tc('cdSegMissing', { months: monthsLabel(miss), ssv: sh.chan('MT SSV'), bulk: sh.chan('MT Bulk') })}</b></div>}
+          </div>
+        );
+      })()}
       </>)}
       {hasSplit && (
         <div class="toolbar cd-dist-how" role="radiogroup" aria-label={tc('cdDistHow')} data-testid="cd-dist-how">
