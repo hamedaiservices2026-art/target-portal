@@ -416,6 +416,8 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
   const [hideZero, setHideZero] = useState(true);
   // Target by department: categories folded to their total row.
   const [folded, setFolded] = useState<Set<string>>(new Set());
+  const [showB, setShowB] = useState(() => { try { return localStorage.getItem('cd-cat-bench') !== '0'; } catch { return true; } });
+  const toggleB = (on: boolean) => { setShowB(on); try { localStorage.setItem('cd-cat-bench', on ? '1' : '0'); } catch { /* ignore */ } };
   const [byCat, setByCat] = useState(() => !!work.catT);
   const [upChecks, setUpChecks] = useState<Check[] | null>(null);
   const [sh, setSh] = useState<{ p: string; from: string; to: string; n: string }>({ p: '', from: '', to: '', n: '' });
@@ -470,6 +472,29 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
   // By category, then by pack: the CD types each pack's New Target in the table by department; each category's packs
   // must add up to the category total set in the category table (each Head's typed totals, else its packs now).
   const ntEdit = edit && byCat && view === 'cases' && !!onSave;
+  // Each cell's sales contribution (Avg, PAGO, YAGO) beside its number, with "Show average sales, YAGO and PAGO".
+  const cellBench = (d: { id: string; chans: string[] }, c: string, p: string) => (d.chans.length > 1 ? chanBench(p, d.id, c) : headBench(p, d));
+  const benchOf = (d: { id: string; chans: string[] }, c: string, list: string[]) => list.reduce((b, p) => { const x = cellBench(d, c, p); return { avg: b.avg + x.avg, pago: b.pago + x.pago, yago: b.yago + x.yago }; }, { avg: 0, pago: 0, yago: 0 });
+  const allBench = (list: string[]) => cols.reduce((b, d) => d.chans.reduce((b2, c) => { const x = benchOf(d, c, list); return { avg: b2.avg + x.avg, pago: b2.pago + x.pago, yago: b2.yago + x.yago }; }, b), { avg: 0, pago: 0, yago: 0 });
+  const pct = (v: number, of: number) => (of > 0 ? `${(v / of * 100).toFixed(1)}%` : '—');
+  const contrib = (d: { id: string; chans: string[] }, c: string, list: string[], all: { avg: number; pago: number; yago: number }) => {
+    const b = benchOf(d, c, list);
+    return (
+      <div class="cd-cb" data-testid={`cd-cb-${d.id}-${c}`}>
+        <span title={tc('avgSales')}>Avg {fmtNum(Math.round(b.avg))} · <b>{pct(b.avg, all.avg)}</b></span>
+        <span>PAGO {fmtNum(Math.round(b.pago))} · <b>{pct(b.pago, all.pago)}</b></span>
+        <span>YAGO {fmtNum(Math.round(b.yago))} · <b>{pct(b.yago, all.yago)}</b></span>
+      </div>
+    );
+  };
+  // A category's total row: each cell against the category total typed in Distribute by category.
+  const catGapOf = (r: CdRow, d: string, c: string, now: number) => {
+    if (!isCatTotal(r)) return null;
+    const want = work.catT?.[d]?.[c]?.[catOfRow(r) as Category];
+    if (want === undefined || want === now) return null;
+    const g = now - want;
+    return <div class="small warn-text" data-testid={`dept-cat-gap-${catOfRow(r)}-${d}-${c}`} title={tc('catGapHelp')}>{tc('catGap', { n: `${g > 0 ? '+' : ''}${fmtNum(g)}` })}</div>;
+  };
   const deptCols = cols.flatMap((d) => d.chans.map((c): [string, string] => [d.id, c]));
   const catRef = (c: Category) => {
     const list = Object.keys(work.nt).filter((p) => (cats.get(p) ?? 'LRB-Others') === c);
@@ -662,7 +687,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
           {upChecks && <div class="small" data-testid="cd-upload-checks" style={{ flexBasis: '100%' }}>{upChecks.map((c, i) => <div key={i} class={c.level === 'error' ? 'bad-text' : c.level === 'warning' ? 'warn-text' : 'ok-text'}>{c.text}</div>)}</div>}
         </div>
       )}
-      {hasSplit && byCat && <CdByCategory salesSplit={(nt) => splitFor(work, l, nt, 'sales').dm} saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} setWork={setWork} onSaveSplit={edit && calcOn && onSave ? saveSplit : undefined} splitBar={edit && calcOn ? (
+      {hasSplit && byCat && <CdByCategory salesSplit={(nt) => splitFor(work, l, nt, 'sales').dm} saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} showBench={showB} onShowBench={toggleB} editable={edit} setWork={setWork} onSaveSplit={edit && calcOn && onSave ? saveSplit : undefined} splitBar={edit && calcOn ? (
         <div class="toolbar cd-split-bar" data-testid="split-bar-cat">
           <b class="small">{tc('splitAllTitle')}</b>
           {prevOk && <button type="button" class="btn" data-testid="split-prev-cat" onClick={() => splitWhole('prev')}>{tc('splitByPrev')}</button>}
@@ -746,6 +771,8 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
               const nt = list.reduce((s, p) => s + (work.nt[p] ?? 0), 0);
               const off = r.kind === 'pack' && abc !== nt;
               const abcBench = cols.reduce((s, d) => s + deptBench(d, list), 0);
+              const showCb = showB && view === 'cases';
+              const all = showCb ? allBench(list) : null;
               return (
                 <tr key={r.kind === 'sub' ? r.label : r.pack} class={`${r.kind === 'sub' ? `sub l${r.level}` : off ? 'bad' : ''} cd-file`} style={rowColour(r.kind === 'sub' ? r.label : r.pack)}>
                   <td>{isCatTotal(r) ? (() => { const c = catOfRow(r)!; const open = !folded.has(c); return (
@@ -754,12 +781,19 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
                     </button>); })() : <bdi>{r.kind === 'sub' ? r.label : r.pack}</bdi>}</td>
                   <td class="num cd-nt-col">{r.kind === 'pack' && ntEdit
                     ? <NumCell value={nt} label={`${r.pack} ${tc('newTarget')}`} onChange={(n) => setWork({ ...work, nt: { ...work.nt, [r.pack]: Math.max(0, Math.round(n)) } })} />
-                    : <b>{fmtNum(nt)}</b>}</td>
+                    : <b>{fmtNum(nt)}</b>}
+                    {isCatTotal(r) && ntEdit && (() => { const g = nt - catRef(catOfRow(r) as Category); return g !== 0 && <div class="small warn-text" data-testid={`dept-cat-gap-${catOfRow(r)}-nt`}>{tc('catGap', { n: `${g > 0 ? '+' : ''}${fmtNum(g)}` })}</div>; })()}</td>
                   {flat.map((x) => (x.kind === 'cell' ? (
                     <td key={`${x.d.id}${x.c}`} class="num">
-                      {r.kind === 'pack' && edit && view === 'cases'
-                        ? <NumCell value={cell(x.d.id, x.c, list)} label={`${r.pack} ${x.c}`} onChange={(n) => setCell(x.d.id, x.c, r.pack, n)} />
-                        : show(cell(x.d.id, x.c, list), x.d.id, x.c, list)}
+                      <div class={showCb ? 'cd-cell-b' : undefined}>
+                        {showCb && all && contrib(x.d, x.c, list, all)}
+                        <div>
+                          {r.kind === 'pack' && edit && view === 'cases'
+                            ? <NumCell value={cell(x.d.id, x.c, list)} label={`${r.pack} ${x.c}`} onChange={(n) => setCell(x.d.id, x.c, r.pack, n)} />
+                            : show(cell(x.d.id, x.c, list), x.d.id, x.c, list)}
+                          {catGapOf(r, x.d.id, x.c, cell(x.d.id, x.c, list))}
+                        </div>
+                      </div>
                     </td>
                   ) : (
                     <td key={`t${x.label}`} class="num tot">{(() => {
