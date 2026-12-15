@@ -387,7 +387,12 @@ code.detail { font-size: 12px; word-break: break-word; white-space: pre-wrap; }
 
 /* ---- new target process ---- */
 .status.warn { background: var(--warn-bg); color: var(--warn); }
-.cy-mp-years { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.cy-mp-years { position: relative; }
+.cy-mp-years > summary { cursor: pointer; list-style: none; padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--input); }
+.cy-mp-years > summary::-webkit-details-marker { display: none; }
+.cy-mp-years > summary::after { content: ' ▾'; }
+.cy-mp-years-list { position: absolute; inset-inline-end: 0; z-index: 20; margin-top: 4px; min-width: 9em; padding: 6px 8px; display: grid; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 12px rgba(0, 0, 0, .12); }
+.cy-mp-years-list label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 .cy-monthpick .cy-mp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-block: 4px; }
 .cy-monthpick .cy-mp-row > b { inline-size: 3.2em; font-size: 13px; }
 .cy-mp { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 3px 8px; border-radius: 999px; background: var(--chip); border: 1px solid transparent; cursor: pointer; white-space: nowrap; }

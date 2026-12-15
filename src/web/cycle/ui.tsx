@@ -274,13 +274,16 @@ export function MonthPicker({ period, months, onChange, available, title, disabl
         <h2>{title ?? tc('avgBasedOn')}</h2>
         <span class="muted small">{tc('avgNow', { n: months.length, label: monthsLabel(months) })}</span>
         {years.length > 1 && (
-          <span class="small cy-mp-years" role="group" aria-label={tc('mpYear')} data-testid="mp-year">{tc('mpYear')}:
-            {years.map((y) => (
-              <label key={y} class={`cy-mp${hidden.has(y) ? '' : ' on'}`}>
-                <input type="checkbox" checked={!hidden.has(y)} data-testid={`mp-year-${y}`} onChange={() => flip(y)} /> {y}
-              </label>
-            ))}
-          </span>
+          <details class="small cy-mp-years" data-testid="mp-year">
+            <summary>{tc('mpYear')}: <b>{shown.length === years.length ? tc('mpAllYears') : shown.length ? shown.join(', ') : '—'}</b></summary>
+            <div class="cy-mp-years-list" role="group" aria-label={tc('mpYear')}>
+              {years.map((y) => (
+                <label key={y}>
+                  <input type="checkbox" checked={!hidden.has(y)} data-testid={`mp-year-${y}`} onChange={() => flip(y)} /> {y}
+                </label>
+              ))}
+            </div>
+          </details>
         )}
       </div>
       {shown.map((y) => (
