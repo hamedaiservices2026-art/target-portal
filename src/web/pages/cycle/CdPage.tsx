@@ -417,8 +417,9 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
   const [hideZero, setHideZero] = useState(true);
   // Target by department: categories folded to their total row.
   const [folded, setFolded] = useState<Set<string>>(new Set());
-  const [showB, setShowB] = useState(() => { try { return localStorage.getItem('cd-cat-bench') !== '0'; } catch { return true; } });
-  const toggleB = (on: boolean) => { setShowB(on); try { localStorage.setItem('cd-cat-bench', on ? '1' : '0'); } catch { /* ignore */ } };
+  // The table by department's own "Show average sales, YAGO and PAGO" (off until ticked).
+  const [showB, setShowB] = useState(() => { try { return localStorage.getItem('cd-dept-bench') === '1'; } catch { return false; } });
+  const toggleB = (on: boolean) => { setShowB(on); try { localStorage.setItem('cd-dept-bench', on ? '1' : '0'); } catch { /* ignore */ } };
   const [byCat, setByCat] = useState(() => !!work.catT);
   const [upChecks, setUpChecks] = useState<Check[] | null>(null);
   const [sh, setSh] = useState<{ p: string; from: string; to: string; n: string }>({ p: '', from: '', to: '', n: '' });
@@ -697,7 +698,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
           {upChecks && <div class="small" data-testid="cd-upload-checks" style={{ flexBasis: '100%' }}>{upChecks.map((c, i) => <div key={i} class={c.level === 'error' ? 'bad-text' : c.level === 'warning' ? 'warn-text' : 'ok-text'}>{c.text}</div>)}</div>}
         </div>
       )}
-      {hasSplit && byCat && <CdByCategory salesSplit={(nt) => splitFor(work, l, nt, 'sales').dm} saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} showBench={showB} onShowBench={toggleB} editable={edit} setWork={setWork} onSaveSplit={edit && calcOn && onSave ? saveSplit : undefined} splitBar={edit && calcOn ? (
+      {hasSplit && byCat && <CdByCategory salesSplit={(nt) => splitFor(work, l, nt, 'sales').dm} saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} setWork={setWork} onSaveSplit={edit && calcOn && onSave ? saveSplit : undefined} splitBar={edit && calcOn ? (
         <div class="toolbar cd-split-bar" data-testid="split-bar-cat">
           <b class="small">{tc('splitAllTitle')}</b>
           {prevOk && <button type="button" class="btn" data-testid="split-prev-cat" onClick={() => splitWhole('prev')}>{tc('splitByPrev')}</button>}
@@ -763,7 +764,13 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
             {ntOff.length > 0 && <span class="small">{tc('cdNtLocked')}</span>}
           </div>
         )}
-        {hasSplit && actions}
+        {hasSplit && (
+          <div class="toolbar cd-dept-bench-bar">
+            <label class="small"><input type="checkbox" data-testid="cd-dept-bench" checked={showB} disabled={view !== 'cases'} onChange={(e) => toggleB(e.currentTarget.checked)} />{' '}{tc('showBench')}</label>
+            <span class="spacer" />
+            {actions}
+          </div>
+        )}
         {hasSplit && (
           <TableWrap class="cy-tall"><table class="ad-table cy-table cy-grid-table" data-testid="dept-table">
             <thead>

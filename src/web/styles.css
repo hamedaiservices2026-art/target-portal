@@ -478,7 +478,8 @@ td.bench .gsub { display: block; font-size: 11px; }
 .cd-cb-g.gap { background: rgba(255,255,255,.9); border-radius: 3px; padding: 0 3px; }
 .cd-cb-g.gap.up { color: #128a3e; }
 .cd-cb-g.gap.down { color: #c62f2f; }
-.cd-top-actions { justify-content: flex-end; margin: 6px 0; }
+.cd-top-actions { justify-content: flex-end; margin: 0; }
+.cd-dept-bench-bar { align-items: center; margin: 6px 0; }
 th.cd-tot-col { background: #f5b800 !important; color: #1a1a1a !important; }
 th.cd-nt-col { background: #f5b800 !important; color: #1a1a1a !important; }
 td.cd-nt-col { background: rgba(245, 184, 0, 0.12); }
