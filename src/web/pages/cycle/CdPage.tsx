@@ -8,6 +8,7 @@ import type { ComponentChildren } from 'preact';
 import { useLocation } from 'preact-iso';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { capFor } from '../../../shared/rules';
+import { largestRemainder } from '../../../shared/rounding';
 import { cdReconcile, cdSubmitProblems, type CdWork } from '../../../shared/calc/cd';
 import { fcFactor, PagoForecast, usePagoFc, type PagoFc } from './PagoForecast';
 import { CATEGORIES, type Category } from '../../../shared/calc/packs';
@@ -474,6 +475,20 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
   // By category, then by pack: the CD types each pack's New Target in the table by department; each category's packs
   // must add up to the category total set in the category table (each Head's typed totals, else its packs now).
   const ntEdit = edit && byCat && view === 'cases' && !!onSave;
+  // Directly by pack: the CD types a pack's New Target and it is spread over the departments by their cases now
+  // (else by the split by sales of the months picked), so the pack's Remaining stays 0.
+  const ntDirect = edit && !byCat && view === 'cases';
+  function setPackNt(p: string, n: number) {
+    const v = Math.max(0, Math.round(n));
+    const keys = cols.flatMap((d) => d.chans.map((c) => ({ key: `${d.id}\u0000${c}`, d: d.id, c })));
+    let w = keys.map((k) => Math.max(0, work.dm[k.d]?.[k.c]?.[p] ?? 0));
+    if (!w.some((x) => x > 0)) { const sp = splitFor(work, l, { [p]: v }, 'sales').dm; w = keys.map((k) => sp[k.d]?.[k.c]?.[p] ?? 0); }
+    if (!w.some((x) => x > 0)) w = keys.map(() => 1);
+    const per = largestRemainder(keys.map((k, i) => ({ key: k.key, value: w[i]! })), v);
+    const dm = structuredClone(work.dm);
+    for (const k of keys) ((dm[k.d] ??= {})[k.c] ??= {})[p] = per[k.key] ?? 0;
+    setWork({ ...work, nt: { ...work.nt, [p]: v }, dm });
+  }
   // Each cell's sales contribution (Avg, PAGO, YAGO) beside its number, with "Show average sales, YAGO and PAGO".
   const cellBench = (d: { id: string; chans: string[] }, c: string, p: string) => (d.chans.length > 1 ? chanBench(p, d.id, c) : headBench(p, d));
   const benchOf = (d: { id: string; chans: string[] }, c: string, list: string[]) => list.reduce((b, p) => { const x = cellBench(d, c, p); return { avg: b.avg + x.avg, pago: b.pago + x.pago, yago: b.yago + x.yago }; }, { avg: 0, pago: 0, yago: 0 });
@@ -767,6 +782,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
         {hasSplit && (
           <div class="toolbar cd-dept-bench-bar">
             <label class="small"><input type="checkbox" data-testid="cd-dept-bench" checked={showB} disabled={view !== 'cases'} onChange={(e) => toggleB(e.currentTarget.checked)} />{' '}{tc('showBench')}</label>
+            {ntDirect && <span class="small muted" data-testid="cd-nt-direct-help">{tc('cdNtDirectHelp')}</span>}
             <span class="spacer" />
             {actions}
           </div>
@@ -799,7 +815,9 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
                     </button>); })() : <bdi>{r.kind === 'sub' ? r.label : r.pack}</bdi>}</td>
                   <td class="num cd-nt-col">{r.kind === 'pack' && ntEdit
                     ? <NumCell value={nt} label={`${r.pack} ${tc('newTarget')}`} onChange={(n) => setWork({ ...work, nt: { ...work.nt, [r.pack]: Math.max(0, Math.round(n)) } })} />
-                    : <b>{fmtNum(nt)}</b>}
+                    : r.kind === 'pack' && ntDirect
+                      ? <NumCell value={nt} label={`${r.pack} ${tc('newTarget')}`} onChange={(n) => setPackNt(r.pack, n)} />
+                      : <b>{fmtNum(nt)}</b>}
                     {isCatTotal(r) && ntEdit && (() => { const g = nt - catRef(catOfRow(r) as Category); return g !== 0 && <div class="small warn-text" data-testid={`dept-cat-gap-${catOfRow(r)}-nt`}>{tc('catGap', { n: `${g > 0 ? '+' : ''}${fmtNum(g)}` })}</div>; })()}</td>
                   {flat.map((x) => (x.kind === 'cell' ? (
                     <td key={`${x.d.id}${x.c}`} class="num">
