@@ -440,6 +440,17 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
   const isCatTotal = (r: CdRow) => r.kind === 'sub' && catTotal.get(catOfRow(r) ?? '') === r.label;
   const rows = baseRows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0)
     .filter((r) => { const c = catOfRow(r); return !c || !folded.has(c) || !catTotal.has(c) || isCatTotal(r); });
+  // By category, then by pack: the CD types each pack's New Target in the table by department; each category's packs
+  // must add up to the category total set in the category table (each Head's typed totals, else its packs now).
+  const ntEdit = edit && byCat && view === 'cases' && !!onSave;
+  const deptCols = cols.flatMap((d) => d.chans.map((c): [string, string] => [d.id, c]));
+  const catRef = (c: Category) => {
+    const list = Object.keys(work.nt).filter((p) => (cats.get(p) ?? 'LRB-Others') === c);
+    return deptCols.reduce((sum, [d, ch]) => sum + (work.catT?.[d]?.[ch]?.[c] ?? list.reduce((a, p) => a + (work.dm[d]?.[ch]?.[p] ?? 0), 0)), 0);
+  };
+  const catNt = (c: Category) => Object.entries(work.nt).reduce((a, [p, n]) => a + ((cats.get(p) ?? 'LRB-Others') === c ? n : 0), 0);
+  const ntChecks = CATEGORIES.filter((c) => Object.keys(work.nt).some((p) => (cats.get(p) ?? 'LRB-Others') === c)).map((c) => ({ c, want: catRef(c), now: catNt(c) }));
+  const ntOff = ntChecks.filter((x) => x.want !== x.now);
   const toggleCat = (c: string) => setFolded((f) => { const n = new Set(f); if (n.has(c)) n.delete(c); else n.add(c); return n; });
   const subOf = subMap(org.packs);
   // A Head's sales: its channels, plus its routes whose delivery system matches none of them.
@@ -666,14 +677,26 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
             <span class="muted small">{tc('shiftHelp')}</span>
           </div>
         )}
+        {hasSplit && ntEdit && (
+          <div class={`banner ${ntOff.length ? 'warn' : 'info'} small cd-nt-checks`} data-testid="cd-nt-checks">
+            <span>{tc('cdNtEditHelp')}</span>
+            <ul>{ntChecks.map((x) => (
+              <li key={x.c} class={x.want === x.now ? 'ok-text' : 'bad-text'} data-testid={`cd-nt-check-${x.c}`}>
+                {tc('cdNtCheck', { c: x.c, now: fmtNum(x.now), want: fmtNum(x.want), d: `${x.now - x.want > 0 ? '+' : ''}${fmtNum(x.now - x.want)}` })}
+              </li>
+            ))}</ul>
+            <button type="button" class="btn primary" data-testid="cd-nt-save-split" disabled={ntOff.length > 0} title={ntOff.length ? tc('cdNtLocked') : tc('cdNtSaveHelp')} onClick={saveSplit}>{tc('catSaveSplit')}</button>
+            {ntOff.length > 0 && <span class="small">{tc('cdNtLocked')}</span>}
+          </div>
+        )}
         {hasSplit && (
           <TableWrap class="cy-tall"><table class="ad-table cy-table cy-grid-table" data-testid="dept-table">
             <thead>
-              <tr><th rowSpan={2}>{tc('pack')}</th>
+              <tr><th rowSpan={2}>{tc('pack')}</th><th rowSpan={2} class="num cd-nt-col">{tc('newTarget')}</th>
                 {heads.map((h) => (h.kind === 'dept'
                   ? <th key={`h${h.d.id}`} colSpan={h.span} class="grp">{h.d.name}</th>
                   : <th key={`t${h.label}`} rowSpan={2} class="num tot">{h.label}</th>))}
-                <th rowSpan={2} class="num">ABC</th><th rowSpan={2} class="num">{tc('newTarget')}</th><th rowSpan={2} class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>
+                <th rowSpan={2} class="num">ABC</th><th rowSpan={2} class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>
                 {edit && <th rowSpan={2}><span class="visually-hidden">{tc('resetRow')}</span></th>}
               </tr>
               <tr>{flat.filter((x) => x.kind === 'cell').map((x) => x.kind === 'cell' && <th key={`${x.d.id}${x.c}`} class="num">{x.c === NO_CHANNEL ? x.d.name : x.c}</th>)}</tr>
@@ -690,6 +713,9 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
                     <button type="button" class="btn link cat-tog" aria-expanded={open} data-testid={`dept-fold-${c}`} onClick={() => toggleCat(c)}>
                       <span aria-hidden="true">{open ? '▾' : '▸'}</span> <bdi>{r.kind === 'sub' ? r.label : ''}</bdi>
                     </button>); })() : <bdi>{r.kind === 'sub' ? r.label : r.pack}</bdi>}</td>
+                  <td class="num cd-nt-col">{r.kind === 'pack' && ntEdit
+                    ? <NumCell value={nt} label={`${r.pack} ${tc('newTarget')}`} onChange={(n) => setWork({ ...work, nt: { ...work.nt, [r.pack]: Math.max(0, Math.round(n)) } })} />
+                    : <b>{fmtNum(nt)}</b>}</td>
                   {flat.map((x) => (x.kind === 'cell' ? (
                     <td key={`${x.d.id}${x.c}`} class="num">
                       {r.kind === 'pack' && edit && view === 'cases'
@@ -704,7 +730,6 @@ function DeptTab({ work, saved, edit, l, setWork, onSave }: { work: CdWork; save
                     })()}</td>
                   )))}
                   <td class="num tot">{view === 'cases' ? fmtNum(abc) : asPct ? <Gap v={gap(abc, abcBench)} /> : fmtNum(Math.round(abcBench))}</td>
-                  <td class="num">{fmtNum(nt)}</td>
                   <td class={`num cd-rem${nt - abc ? ' bad' : ''}`} data-testid={r.kind === 'pack' ? `pack-rem-${r.pack}` : undefined}><b>{nt - abc > 0 ? '+' : ''}{fmtNum(nt - abc)}</b></td>
                   {edit && <td>{r.kind === 'pack' && <button type="button" class="btn link" data-testid={`reset-${r.pack}`} title={tc('resetRowHelp')} onClick={() => resetPack(r.pack)}>{tc('resetRow')}</button>}</td>}
                 </tr>
