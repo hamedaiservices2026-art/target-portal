@@ -7,7 +7,7 @@
 // in the browser with src/shared/calc; the Worker re-checks every total before
 // it stores anything, and computes the CD final fit itself (it is small:
 // packs x departments per category).
-import { cdFinal, cdReconcile, cdSubmitProblems, type CdWork, type PackCat } from '../../shared/calc/cd';
+import { cdFinal, cdFollowDept, cdReconcile, cdSubmitProblems, type CdWork, type PackCat } from '../../shared/calc/cd';
 import { packKey } from '../../shared/calc/packs';
 import type { SessionUser, Workspace } from '../auth';
 import { all, one } from '../db';
@@ -232,7 +232,8 @@ export async function getCycle(db: D1Database, user: SessionUser, ws: Workspace,
     ws, period, settings,
     cdStatus: c?.cd_status ?? 'draft',
     cdComment: c?.cd_comment ?? null,
-    cd: full ? parseJson<CdWork>(c?.cd_json ?? null) : null,
+    // After the split was submitted, cases the Admin added to a department count in the CD's work too.
+    cd: full ? followDept(c?.cd_status, parseJson<CdWork>(c?.cd_json ?? null), parseJson<Record<string, Record<string, number>>>(c?.dept_json ?? null)) : null,
     dept: full ? parseJson<Record<string, Record<string, number>>>(c?.dept_json ?? null) : null,
     calcDepts: parseJson<string[]>(c?.calc_depts ?? null) ?? [],
     calcNotes: full ? parseJson(c?.calc_notes ?? null) : null,
@@ -476,15 +477,23 @@ export async function recallFromCd(db: D1Database, actorId: number, ws: Workspac
  * working meanwhile); after the CD submits, Admin re-sends the departments
  * whose target changed (resendShifted).
  */
+/** The CD's work with the cases the Admin added to departments since the submit (see cdFollowDept). */
+function followDept(status: string | null | undefined, cd: CdWork | null, dept: Record<string, Record<string, number>> | null): CdWork | null {
+  return cd && status === 'submitted' ? cdFollowDept(cd, dept) : cd;
+}
+
 export async function shiftToCd(db: D1Database, actorId: number, ws: Workspace, periodRaw: string): Promise<void> {
   const period = parseMonth(periodRaw, 'period');
   const c = await requireCycle(db, ws, period);
   const settings = parseJson<CycleSettings>(c.settings_json) ?? defaultSettings(period);
   if (!cdStepOf(ws, settings)) throw conflict('this cycle has no Commercial Director step');
   if (c.cd_status !== 'submitted') throw conflict('the Commercial Director has not submitted the split yet');
-  const shift = { at: new Date().toISOString(), from: parseJson(c.dept_json) ?? {}, cd: c.cd_json };
+  // The CD reopens the split with the cases the Admin added since (so a shift never loses them).
+  const cdNow = followDept(c.cd_status, parseJson<CdWork>(c.cd_json), parseJson(c.dept_json));
+  const cdJson = cdNow ? JSON.stringify(cdNow) : c.cd_json;
+  const shift = { at: new Date().toISOString(), from: parseJson(c.dept_json) ?? {}, cd: cdJson };
   const res = await writeBatch(db, [
-    updateCycle(db, ws, period, c.version, `cd_status = 'with_cd', cd_comment = NULL, shift_json = ?`, [JSON.stringify(shift)]),
+    updateCycle(db, ws, period, c.version, `cd_status = 'with_cd', cd_comment = NULL, shift_json = ?, cd_json = ?`, [JSON.stringify(shift), cdJson]),
     auditStatement(db, actorId, 'cycle.cd_shift', {}, { ws, period }),
     notifySql(db, CDS(ws).sql, CDS(ws).args, 'cd_sent',
       txt(`Admin sent the ${period} target back to shift cases between departments.`, `أعاد المسؤول هدف ${period} لنقل كميات بين الأقسام.`), `/cd/${ws}/${period}`),
@@ -1450,6 +1459,11 @@ export async function addCases(db: D1Database, actorId: number, ws: Workspace, p
   const byCat: Record<string, number> = {};
   for (const [p, v] of Object.entries(add)) { const k = grpOf.get(p) ?? 'LRB-Others'; byCat[k] = (byCat[k] ?? 0) + v; }
 
+  // The CD's work (company New Target, split by channel) follows the department target: the Admin's check and
+  // the approval template count the added cases.
+  const cdW = parseJson<CdWork>(c.cd_json);
+  const cdJson = cdW ? JSON.stringify(cdFollowDept(cdW, dept)) : c.cd_json;
+
   // The uploaded New Target by pack and department (Admin's file table) grows too: each pack's cases over the
   // department's channels by each channel's target of the pack (else its total, else the first channel).
   let ntStmt: D1PreparedStatement | null = null;
@@ -1481,7 +1495,7 @@ export async function addCases(db: D1Database, actorId: number, ws: Workspace, p
                     AND coalesce((SELECT group_concat(x, ',') FROM (SELECT node_id || ':' || version AS x FROM month_nodes WHERE month_id = ? AND dept_id = ? ORDER BY node_id)), '') = ?
                THEN 1 ELSE abs(-9223372036854775807 - 1) END`,
     ).bind(ws, period, c.version, m.id, deptId, fingerprint),
-    updateCycle(db, ws, period, c.version, `calc_json = ?, dept_json = ?`, [JSON.stringify(calc), JSON.stringify(dept)]),
+    updateCycle(db, ws, period, c.version, `calc_json = ?, dept_json = ?, cd_json = ?`, [JSON.stringify(calc), JSON.stringify(dept), cdJson]),
     db.prepare(
       `WITH j(id, v) AS MATERIALIZED (SELECT json_extract(value, '$.id'), json_extract(value, '$.j') FROM json_each(?))
        UPDATE month_leaves SET values_json = j.v FROM j WHERE month_leaves.month_id = ? AND month_leaves.leaf_id = j.id`,

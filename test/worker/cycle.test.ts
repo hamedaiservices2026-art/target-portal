@@ -164,6 +164,14 @@ describe('target cycle (handover flow)', () => {
     const ntAfter = JSON.parse((await one<{ values_json: string }>(env.DB, `SELECT values_json FROM data_months WHERE ws = 'ops' AND kind = 'new_target' AND month = ?`, P))!.values_json);
     expect(ntAfter.byChannel).toEqual({ 'TT DMM': { CSD_CANS150: 308, AquafinA_330: 2 }, 'TT Outer': { CSD_CANS150: 102, AquafinA_330: 1 } });
     expect(ntAfter.byPack).toEqual({ CSD_CANS150: 410, AquafinA_330: 3 });
+    // The CD's work follows: the company New Target and the split by channel count the added cases.
+    const cdAfter = JSON.parse((await one<{ cd_json: string | null }>(env.DB, `SELECT cd_json FROM cycles WHERE ws = 'ops' AND period = ?`, P))!.cd_json ?? 'null');
+    const deptAfter = JSON.parse((await one<{ dept_json: string }>(env.DB, `SELECT dept_json FROM cycles WHERE ws = 'ops' AND period = ?`, P))!.dept_json) as Record<string, Record<string, number>>;
+    {
+      const sumPack = (p: string) => Object.values(deptAfter).reduce((a, g) => a + (g[p] ?? 0), 0);
+      expect(cdAfter.nt.CSD_CANS150).toBe(sumPack('CSD_CANS150'));
+      expect(cdAfter.nt.AquafinA_330 ?? 0).toBe(sumPack('AquafinA_330'));
+    }
     // The panel reads each pack's current target; minus takes cases away (never below zero).
     expect(await json(await api('GET', `/admin/cycle/ops/${P}/heads/${tt}/pack-cases`, admin))).toEqual({ packs: { CSD_CANS150: 530, AquafinA_330: 28 } });
     expect((await api('GET', `/admin/cycle/ops/${P}/heads/${tt}/pack-cases`, head)).status).toBe(403);
