@@ -76,3 +76,16 @@ describe('portal copies', () => {
     expect(cfg.d1_databases[0]).toEqual({ binding: 'DB', database_name: 'copy-a-db', database_id: 'id-1', migrations_dir: 'migrations' });
   });
 });
+
+describe('long exported rows', () => {
+  it('split into an INSERT and UPDATEs under the D1 statement limit', async () => {
+    const { splitLongInserts } = await import('../../scripts/deploy-ci.mjs');
+    const big = "a;b'c".repeat(10000);
+    const out = splitLongInserts(`INSERT INTO "t" ("k","v") VALUES('x','${big.replace(/'/g, "''")}');\nINSERT INTO "t" ("k","v") VALUES('y','s');\n`, 1000, 300);
+    const st = out.trim().split(';\n');
+    expect(Math.max(...st.map((x) => x.length))).toBeLessThan(1000);
+    expect(st[0]).toMatch(/^INSERT INTO "t" \("k","v"\) VALUES\('x','/);
+    expect(st[1]).toMatch(/^UPDATE "t" SET "v" = "v" \|\| '.*' WHERE "k" IS 'x'$/s);
+    expect(st.at(-1)).toBe(`INSERT INTO "t" ("k","v") VALUES('y','s');`);
+  });
+});
