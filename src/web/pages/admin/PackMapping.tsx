@@ -3,12 +3,12 @@
 import { useState } from 'preact/hooks';
 import { api } from '../../api';
 import { errText } from '../../components/AdminBits';
-import { readSheet } from '../../excel';
+import { readSheets } from '../../excel';
 import { useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
 import { getOrg } from '../../cycle/load';
 import * as T from '../../cycle/templates';
-import { packIndex, parsePackMapping, type Check } from '../../cycle/parsers';
+import { packIndex, parsePackMappingSheets, type Check } from '../../cycle/parsers';
 import { Checks } from '../../cycle/ui';
 
 export function PackMappingCard({ onSaved }: { onSaved: () => void }) {
@@ -31,10 +31,10 @@ export function PackMappingCard({ onSaved }: { onSaved: () => void }) {
     setBusy(true);
     try {
       const org = await getOrg('ops');
-      const r = parsePackMapping(await readSheet(f), packIndex(org.packs.map((p) => p.code)));
+      const r = parsePackMappingSheets(await readSheets(f), packIndex(org.packs.map((p) => p.code)));
       setChecks(r.checks);
       if (r.checks.some((c) => c.level === 'error')) return;
-      const out = await api<{ updated: number }>('PUT', '/api/admin/packs-sub', { map: r.map });
+      const out = await api<{ updated: number }>('PUT', '/api/admin/packs-sub', { map: r.map, comm: r.comm });
       setMsg(tc('mappingSaved', { n: out.updated }));
       onSaved();
     } catch (x) {

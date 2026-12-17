@@ -4,6 +4,7 @@ import type { DepartmentDto } from '../../../worker/services/masters';
 import { api } from '../../api';
 import { errText, Field, LoadError, PageHead, useResource } from '../../components/AdminBits';
 import { t, useLang } from '../../i18n';
+import { TableWrap } from '../../components/TableWrap';
 
 function Row({ d, onSaved }: { d: DepartmentDto; onSaved: (msg: string) => void }) {
   useLang();
@@ -107,7 +108,7 @@ export function Departments() {
       {res.error && <LoadError message={res.error} onRetry={res.reload} />}
       {!res.data && !res.error && <p class="muted">{t('loading')}</p>}
       {res.data && (
-        <div class="tablewrap">
+        <TableWrap>
           <table class="ad-table">
             <thead><tr><th class="s">{t('adCode')}</th><th class="s">{t('adName')}</th><th class="s">{t('adActions')}</th></tr></thead>
             <tbody>
@@ -117,7 +118,7 @@ export function Departments() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
     </section>
   );

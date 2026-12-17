@@ -3,7 +3,7 @@ import { getSalesAttr, setSalesAttr, unmappedOpsCodes } from '../services/salesA
 import { syncPackSort, syncPackSortOnce } from '../services/packOrder';
 import { mergePacksOnce } from '../services/packMerge';
 import { Hono } from 'hono';
-import { addLoginImage, deleteLoginImage, listLoginImages, setLoginLook } from '../services/loginLook';
+import { addLoginImage, deleteLoginImage, listLoginImages, setLoginLook, setPortalName, setPortalLogo } from '../services/loginLook';
 import { requireAdmin, requireUser, type AppEnv } from '../auth';
 import { h, p } from './handler';
 import { backupIndex, backupPage, listAudit } from '../services/export';
@@ -17,7 +17,7 @@ import {
 } from '../services/hierarchy';
 import {
   createDepartment, createPack, createUser, getCapPct, listDepartments,
-  deletePack, listAddedPacks, listPacks, listUsers, renamePack, parseId, setCapPct, setUserPassword, updateDepartment, updatePack, updateUser,
+  deletePack, listAddedPacks, listPacks, listUsers, renamePack, parseId, setCapPct, setUserPassword, setAllPasswords, updateDepartment, updatePack, updateUser,
 } from '../services/masters';
 
 const admin = new Hono<AppEnv>();
@@ -28,10 +28,13 @@ admin.post('/api/admin/users', h(async (c, db, me, body) =>
   c.json({ user: await createUser(db, me, await body()) }, 201)));
 admin.patch('/api/admin/users/:id', h(async (c, db, me, body) =>
   c.json({ user: await updateUser(db, me, parseId(p(c, 'id')), await body()) })));
+admin.post('/api/admin/users/password-all', h(async (c, db, me, body) => c.json(await setAllPasswords(db, me, await body()))));
 admin.post('/api/admin/users/:id/password', h(async (c, db, me, body) => {
   const r = await setUserPassword(db, me, parseId(p(c, 'id')), await body());
   return c.json({ ok: true, ...r });
 }));
+admin.put('/api/admin/portal-logo', h(async (c, db, me, body) => c.json(await setPortalLogo(db, me, await body()))));
+admin.put('/api/admin/portal-name', h(async (c, db, me, body) => c.json(await setPortalName(db, me, await body()))));
 admin.put('/api/admin/login-look', h(async (c, db, me, body) => c.json(await setLoginLook(db, me, await body()))));
 admin.get('/api/admin/login-images', h(async (c, db) => c.json({ images: await listLoginImages(db) })));
 admin.post('/api/admin/login-images', h(async (c, db, me, body) => c.json({ image: await addLoginImage(db, me, await body()) }, 201)));

@@ -14,6 +14,7 @@ import { tc } from '../../cycle/i18n';
 import { useAsync } from '../../cycle/load';
 import { Section, WS_LABEL } from '../../cycle/ui';
 import { SalesAttrForm } from './SalesAttr';
+import { TableWrap } from '../../components/TableWrap';
 
 function Saver({ busy, err, msg }: { busy: boolean; err: string | null; msg: string | null }) {
   return (
@@ -28,17 +29,17 @@ function Saver({ busy, err, msg }: { busy: boolean; err: string | null; msg: str
 function RulesForm() {
   useLang();
   const res = useResource<RulesSettings>('/api/admin/rules');
-  // Heads and managers (both workspaces) to pick a cap exception from.
+  // Heads, managers and supervisors (both workspaces) to pick a cap exception from.
   const people = useAsync(async () => {
     const orgs = await Promise.all([api<OrgDto>('GET', '/api/data/ops/org'), api<OrgDto>('GET', '/api/data/ka/org')]);
-    const out: { name: string; role: 'head' | 'manager'; dept: string }[] = [];
+    const out: { name: string; role: 'head' | 'manager' | 'supervisor'; dept: string }[] = [];
     for (const o of orgs) {
       const dept = new Map(o.depts.map((d) => [d.id, d.name]));
       const byId = new Map(o.nodes.map((n) => [n.id, n]));
       for (const n of o.nodes) {
         const parent = n.parentId === null ? undefined : byId.get(n.parentId);
-        const role = n.parentId === null ? 'head' : parent && parent.parentId === null ? 'manager' : null;
-        if (role) out.push({ name: n.name, role, dept: dept.get(n.deptId) ?? '' });
+        const role = n.parentId === null ? 'head' : parent && parent.parentId === null ? 'manager' : 'supervisor';
+        if (!out.some((x) => x.role === role && x.name.toLowerCase() === n.name.toLowerCase() && x.dept === (dept.get(n.deptId) ?? ''))) out.push({ name: n.name, role, dept: dept.get(n.deptId) ?? '' });
       }
     }
     return out;
@@ -67,6 +68,12 @@ function RulesForm() {
     <label class="field"><span>{label}</span>
       <input type="number" min={0} max={100} step="0.5" value={r.caps[k] ?? r.caps.manager} onInput={(e) => setR({ ...r, caps: { ...r.caps, [k]: Number(e.currentTarget.value) } })} /></label>
   );
+  const mins = r.minCases ?? { head: 0, manager: 0, supervisor: 0, kam: 0 };
+  const min = (k: 'head' | 'manager' | 'supervisor' | 'kam', label: string) => (
+    <label class="field"><span>{label}</span>
+      <input type="number" min={0} step="1" data-testid={`min-${k}`} placeholder="0" value={mins[k] || ''}
+        onInput={(e) => { const v = Math.max(0, Math.round(Number(e.currentTarget.value) || 0)); setR({ ...r, minCases: { ...mins, [k]: v } }); }} /></label>
+  );
   return (
     <Section title={tc('rulesTitle')}>
       <p class="muted small">{tc('rulesHelp')}</p>
@@ -77,6 +84,16 @@ function RulesForm() {
         {cap('manager', tc('capManager'))}
         {cap('supervisor', tc('capSupervisor'))}
         {cap('kam', tc('capKam'))}
+      </div>
+      <div data-testid="min-cases" style={r.enabled === false ? { opacity: 0.5 } : undefined}>
+        <b class="small">{tc('minTitle')}</b>
+        <p class="muted small">{tc('minHelp')}</p>
+        <div class="cy-grid">
+          {min('head', tc('minHead'))}
+          {min('manager', tc('minManager'))}
+          {min('supervisor', tc('minSupervisor'))}
+          {min('kam', tc('minKam'))}
+        </div>
       </div>
       <label><input type="checkbox" checked disabled /> {tc('rule1On')}</label><br />
       <label><input type="checkbox" disabled={r.enabled === false} checked={r.rule2} onChange={(e) => setR({ ...r, rule2: e.currentTarget.checked })} /> {tc('rule2On')}</label>
@@ -97,8 +114,9 @@ function RulesForm() {
                 {e.name && !(people.data ?? []).some((p) => p.name.toLowerCase() === e.name.toLowerCase()) && <option value={e.name}>{e.name}</option>}
                 <optgroup label={tc('excHeads')}>{(people.data ?? []).filter((p) => p.role === 'head').map((p) => <option key={`h${p.name}`} value={p.name}>{p.name}</option>)}</optgroup>
                 <optgroup label={tc('excManagers')}>{(people.data ?? []).filter((p) => p.role === 'manager').map((p) => <option key={`m${p.name}${p.dept}`} value={p.name}>{p.name} · {p.dept}</option>)}</optgroup>
+                <optgroup label={tc('excSupervisors')}>{(people.data ?? []).filter((p) => p.role === 'supervisor').map((p) => <option key={`s${p.name}${p.dept}`} value={p.name}>{p.name} · {p.dept}</option>)}</optgroup>
               </select></td>
-              <td class="small muted">{(() => { const p = (people.data ?? []).find((x) => x.name.toLowerCase() === e.name.toLowerCase()); return p ? `${p.role === 'head' ? tc('lvHead') : tc('lvManager')} · ${p.dept}` : ''; })()}</td>
+              <td class="small muted">{(() => { const p = (people.data ?? []).find((x) => x.name.toLowerCase() === e.name.toLowerCase()); return p ? `${p.role === 'head' ? tc('lvHead') : p.role === 'manager' ? tc('lvManager') : tc('lvSupervisor')} · ${p.dept}` : ''; })()}</td>
               <td class="num"><input type="number" min={0} max={100} value={e.pct} aria-label={tc('excPct')} onInput={(ev) => setR({ ...r, exceptions: r.exceptions.map((x, j) => (j === i ? { ...x, pct: Number(ev.currentTarget.value) } : x)) })} /></td>
               <td><button type="button" class="btn link" onClick={() => setR({ ...r, exceptions: r.exceptions.filter((_x, j) => j !== i) })}>{tc('remove')}</button></td>
             </tr>
@@ -164,10 +182,10 @@ function DeptSetup() {
       <p class="muted small">{tc('deptSetupHelp')}</p>
       {(depts.error || orgs.error) && <div class="alert">{depts.error ?? orgs.error}</div>}
       {depts.data && orgs.data && (
-        <div class="tablewrap"><table class="ad-table cy-table">
+        <TableWrap><table class="ad-table cy-table">
           <thead><tr><th>{tc('head')}</th><th>{tc('workspace')}</th><th>{tc('order')}</th><th>{tc('channels')}</th><th /></tr></thead>
           <tbody>{depts.data.departments.map((d) => <DeptRow key={`${d.id}${d.workspace}${d.sort}${chans(d.id).map((c) => c.channel).join()}`} d={d} channels={chans(d.id)} onSaved={() => { depts.reload(); orgs.reload(); hist.reload(); }} />)}</tbody>
-        </table></div>
+        </table></TableWrap>
       )}
       <SetupHistory hist={hist} onUndone={() => { depts.reload(); orgs.reload(); hist.reload(); }} />
     </Section>
@@ -198,7 +216,7 @@ function SetupHistory({ hist, onUndone }: { hist: ReturnType<typeof useResource<
       {msg && <div class="banner ok" role="status">{msg}</div>}
       {err && <div class="alert" role="alert">{err}</div>}
       {list.length === 0 ? <p class="muted small">{tc('shNone')}</p> : (
-        <div class="tablewrap" style={{ maxHeight: '320px' }}><table class="ad-table cy-table">
+        <TableWrap style={{ maxHeight: '320px' }}><table class="ad-table cy-table">
           <thead><tr><th>{tc('shWhen')}</th><th>{tc('head')}</th><th>{tc('shWhat')}</th><th>{tc('shBefore')}</th><th>{tc('shAfter')}</th><th /></tr></thead>
           <tbody>{list.map((c) => (
             <tr key={c.id} data-testid="setup-change">
@@ -210,7 +228,7 @@ function SetupHistory({ hist, onUndone }: { hist: ReturnType<typeof useResource<
               <td>{c.undoable && <ConfirmButton label={tc('shUndo')} question={tc('shUndoQ', { dept: c.dept, value: c.before ?? '' })} yesLabel={tc('shUndo')} danger={false} testId="setup-undo" onConfirm={() => undo(c)} />}</td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></TableWrap>
       )}
     </details>
   );
@@ -238,7 +256,7 @@ function CdRoles() {
       <p class="muted small">{tc('cdRolesHelp')}</p>
       {err && <div class="alert" role="alert">{err}</div>}
       {users.data && roles.data && (
-        <div class="tablewrap"><table class="ad-table cy-table">
+        <TableWrap><table class="ad-table cy-table">
           <thead><tr><th>{tc('user')}</th><th>{WS_LABEL('ops')}</th><th>{WS_LABEL('ka')}</th></tr></thead>
           <tbody>{users.data.users.filter((u) => u.active).map((u) => (
             <tr key={u.id}>
@@ -248,7 +266,7 @@ function CdRoles() {
               ))}
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></TableWrap>
       )}
     </Section>
   );

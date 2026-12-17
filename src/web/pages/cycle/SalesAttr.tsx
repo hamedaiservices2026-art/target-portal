@@ -11,6 +11,7 @@ import { segmentChannel, type Grid } from '../../cycle/compute';
 import { tc } from '../../cycle/i18n';
 import { loadRouteData, useAsync } from '../../cycle/load';
 import { Section } from '../../cycle/ui';
+import { TableWrap } from '../../components/TableWrap';
 
 const RULES: [string, string][] = [['Modern Trade (Super / Hyper)', 'MT'], ['Self Service', 'MT SSV'], ['Wholesale', 'MT Bulk']];
 const total = (g: Grid | undefined) => Object.values(g ?? {}).reduce((s, n) => s + n, 0);
@@ -53,13 +54,13 @@ export function SalesAttrForm() {
       <p class="muted small">{tc('segHelp')}</p>
       {!head && <div class="banner warn small">{tc('segNoHead')}</div>}
       {head && !has && <div class="banner warn small">{tc('segNoData')}</div>}
-      <div class="tablewrap"><table class="ad-table cy-table" data-testid="segment-rules">
+      <TableWrap><table class="ad-table cy-table" data-testid="segment-rules">
         <thead><tr><th>{tc('segSegment')}</th><th>{tc('segChannel')}</th>{has && <th class="num">{tc('segCases', { m: month ?? '' })}</th>}</tr></thead>
         <tbody>
           {RULES.map(([s, c]) => <tr key={c}><td>{s}</td><td>{head ? `${head.name} › ${c}` : c}</td>{has && <td class="num">{fmtNum(Math.round(cases(c)))}</td>}</tr>)}
           <tr class="sub l1"><td><strong>{tc('segTotal')}</strong></td><td>{tc('segTotalHelp')}</td>{has && <td class="num"><strong>{fmtNum(Math.round(RULES.reduce((s, [, c]) => s + cases(c), 0)))}</strong></td>}</tr>
         </tbody>
-      </table></div>
+      </table></TableWrap>
       {has && found.size > 0 && (
         <p class="muted small" data-testid="segment-found">{tc('segFound')}{' '}
           {[...found].sort((a, b) => b[1] - a[1]).map(([x, n]) => `${x} → ${segmentChannel(x) ?? 'MT'} (${fmtNum(Math.round(n))})`).join(' · ')}

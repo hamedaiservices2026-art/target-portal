@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError } from './api';
 import { applyLang, getLang, langChosenWhileSignedOut, persistLang, setSignedIn, type Lang } from './i18n';
 
-export type User = { id: number; role: 'admin' | 'manager'; lang: Lang; name: string; cd?: ('ops' | 'ka')[]; mustChangePw?: boolean };
+export type User = { id: number; role: 'admin' | 'manager'; lang: Lang; name: string; cd?: ('ops' | 'ka')[]; mustChangePw?: boolean; lead?: boolean; actFor?: number[]; actingBy?: { id: number; name: string; until: string } };
 export type Session = { status: 'loading' | 'in' | 'out'; user: User | null };
 
 let state: Session = { status: 'loading', user: null };
@@ -44,7 +44,9 @@ export async function loadSession(): Promise<void> {
 export async function login(username: string, password: string): Promise<void> {
   const carry = langChosenWhileSignedOut();
   const chosen = getLang();
-  const { user } = await api<{ user: User }>('POST', '/api/auth/login', { username, password });
+  const { user: basic } = await api<{ user: User }>('POST', '/api/auth/login', { username, password });
+  // The full session (Assign Target: lead / acting for) comes from /api/me.
+  const user = await api<{ user: User }>('GET', '/api/me').then((r) => r.user, () => basic);
   if (carry && chosen !== user.lang) {
     // The person picked a language on the login screen: keep it and save it to the account.
     set({ status: 'in', user: { ...user, lang: chosen } });

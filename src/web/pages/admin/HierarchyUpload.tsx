@@ -13,6 +13,7 @@ import { readSheet, writeXlsx } from '../../excel';
 import { fmtNum, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
 import { HIERARCHY_COLUMNS, KA_HIERARCHY_COLUMNS, parseHierarchySheet, type HierarchyRow as Row } from '../../cycle/hierarchyFile';
+import { TableWrap } from '../../components/TableWrap';
 
 type State =
   | { kind: 'idle' }
@@ -156,7 +157,7 @@ export function HierarchyUpload({ depts, ws, onApplied }: { depts: DepartmentDto
               {(plan.removed?.length ?? 0) > 0 && <> {tc('hsRemovedHeads', { list: plan.removed!.map((r) => r.name).join(', ') })}</>}
             </p>
           )}
-          <div class="tablewrap"><table class="ad-table cy-table" data-testid="hier-plan">
+          <TableWrap><table class="ad-table cy-table" data-testid="hier-plan">
             <thead><tr>
               <th>{tc('lvHead')}</th><th>{tc('hsDepartment')}</th>
               <th class="num">{tc('hsManagers')}</th><th class="num">{tc('hsSupervisors')}</th><th class="num">{tc('hsRoutes')}</th>
@@ -190,7 +191,7 @@ export function HierarchyUpload({ depts, ws, onApplied }: { depts: DepartmentDto
               <td class="num">{fmtNum(sum('newRoutes'))}</td><td class="num">{fmtNum(sum('movedRoutes'))}</td>
               <td class="num">{fmtNum(plan.heads.reduce((s, h) => s + h.notInFile, 0))}</td>
             </tr></tfoot>
-          </table></div>
+          </table></TableWrap>
           {plan.heads.some((h) => h.notInFile > 0) && <p class="small muted">{tc('hsNotInFileHelp')}</p>}
           {plan.problems.length > 0 && (
             <div class="alert" role="alert" data-testid="hier-problems">

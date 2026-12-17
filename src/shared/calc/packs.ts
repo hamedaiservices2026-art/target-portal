@@ -175,12 +175,12 @@ export function subsOf(cat: Category, packs: readonly string[], subOf: (p: strin
 
 /**
  * Packs merged into another pack: every upload reads the alias as the target
- * pack (cases are added up). LIT_CANS320 and the combined "LIT_CANS310+320"
- * of the department file are one pack, LIT_CANS310.
+ * pack (cases are added up). LIT_CANS310 and the combined "LIT_CANS310+320"
+ * of the department file are one pack, LIT_CANS320.
  */
 export const PACK_ALIASES: Readonly<Record<string, string>> = {
-  LIT_CANS320: 'LIT_CANS310',
-  'LIT_CANS310+320': 'LIT_CANS310',
+  LIT_CANS310: 'LIT_CANS320',
+  'LIT_CANS310+320': 'LIT_CANS320',
   // CSD_SSPET500, CSD_SSPET400 and the combined row are one pack, CSD_SSPET400.
   CSD_SSPET500: 'CSD_SSPET400',
   'CSD_SSPET500/400': 'CSD_SSPET400',

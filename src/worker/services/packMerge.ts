@@ -5,10 +5,13 @@
 // managers' grids) gets the pack renamed and its cases added up.
 import { all, one } from '../db';
 
-const DONE = 'merge_sspet400_v1';
-const TO = 'CSD_SSPET400';
-const ALIAS = new Map<string, string>([['CSD_SSPET500', TO], ['CSD_SSPET500/400', TO], ['CSD_SSPET400/500', TO]]);
-const LIKE = `%SSPET500%`;
+// Each merge runs once: the pack it ends in, the names merged into it, and a LIKE that finds them.
+// LIT_CANS310 (which already held LIT_CANS320) is named LIT_CANS320.
+type Merge = { done: string; to: string; alias: Map<string, string>; like: string; has: string };
+const MERGES: Merge[] = [
+  { done: 'merge_sspet400_v1', to: 'CSD_SSPET400', alias: new Map([['CSD_SSPET500', 'CSD_SSPET400'], ['CSD_SSPET500/400', 'CSD_SSPET400'], ['CSD_SSPET400/500', 'CSD_SSPET400']]), like: '%SSPET500%', has: 'SSPET500' },
+  { done: 'merge_lit320_v1', to: 'LIT_CANS320', alias: new Map([['LIT_CANS310', 'LIT_CANS320'], ['LIT_CANS310+320', 'LIT_CANS320']]), like: '%LIT_CANS310%', has: 'LIT_CANS310' },
+];
 
 function add(a: unknown, b: unknown): unknown {
   if (typeof a === 'number' && typeof b === 'number') return a + b;
@@ -21,11 +24,13 @@ function add(a: unknown, b: unknown): unknown {
 }
 
 /** The value with merged packs renamed (keys, strings) and their numbers added up. */
-export function mergePacks(v: unknown): unknown {
+export function mergePacks(v: unknown, m: Merge = MERGES[0]!): unknown {
+  const TO = m.to;
+  const ALIAS = m.alias;
   if (typeof v === 'string') return ALIAS.get(v) ?? v;
   if (Array.isArray(v)) {
     const seen = new Set<string>();
-    return v.map(mergePacks).filter((x) => {
+    return v.map((x) => mergePacks(x, m)).filter((x) => {
       const id = typeof x === 'string' ? (x === TO ? `s:${x}` : null)
         : x && typeof x === 'object' && !Array.isArray(x) ? (((x as { code?: unknown }).code ?? (x as { p?: unknown }).p) === TO ? 'o' : null) : null;
       if (id === null) return true;
@@ -38,7 +43,7 @@ export function mergePacks(v: unknown): unknown {
     const o: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
       const nk = ALIAS.get(k) ?? k;
-      const nx = mergePacks(x);
+      const nx = mergePacks(x, m);
       o[nk] = nk in o ? add(o[nk], nx) : nx;
     }
     return o;
@@ -46,13 +51,20 @@ export function mergePacks(v: unknown): unknown {
   return v;
 }
 
-const fix = (s: string | null): string | null => {
-  if (!s || !s.includes('SSPET500')) return null;
-  try { const out = JSON.stringify(mergePacks(JSON.parse(s))); return out === s ? null : out; } catch { return null; }
+const fixWith = (m: Merge) => (s: string | null): string | null => {
+  if (!s || !s.includes(m.has)) return null;
+  try { const out = JSON.stringify(mergePacks(JSON.parse(s), m)); return out === s ? null : out; } catch { return null; }
 };
 
 export async function mergePacksOnce(db: D1Database): Promise<void> {
+  for (const m of MERGES) await mergeOnce(db, m);
+}
+
+async function mergeOnce(db: D1Database, m: Merge): Promise<void> {
+  const DONE = m.done;
+  const LIKE = m.like;
   if (await one(db, `SELECT 1 AS x FROM settings WHERE key = ?`, DONE)) return;
+  const fix = fixWith(m);
   const stmts: D1PreparedStatement[] = [];
   for (const r of await all<{ ws: string; period: string; cd_json: string | null; dept_json: string | null; calc_json: string | null }>(db,
     `SELECT ws, period, cd_json, dept_json, calc_json FROM cycles WHERE cd_json LIKE ? OR dept_json LIKE ? OR calc_json LIKE ?`, LIKE, LIKE, LIKE)) {
