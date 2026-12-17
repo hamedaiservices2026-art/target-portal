@@ -308,7 +308,7 @@ function deployCopies() {
     // Wrangler's own deploy output (no data in it): shown when it fails.
     const d = w(['deploy', '-c', cfg], { echo: false });
     if (d.status !== 0) {
-      console.error((d.stderr + d.stdout).split('\n').filter((x) => /error|✘|code:/i.test(x)).slice(0, 8).join('\n').slice(0, 1200));
+      console.error((d.stderr + d.stdout).split('\n').filter((x) => x.trim() && !/https?:\/\/\S+\?/.test(x)).slice(-25).join('\n').slice(0, 3000));
       console.error(`FAILED: ${tag}: deploy`);
       process.exit(1);
     }
