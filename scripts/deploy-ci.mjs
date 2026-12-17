@@ -143,11 +143,87 @@ function main() {
 
   const url = (deploy.stdout + deploy.stderr).match(/https:\/\/\S+\.workers\.dev\S*/);
   console.log(url ? `Deployed URL: ${url[0]}` : 'Deployed (URL line not found in wrangler output).');
+
+  deployCopies(listDatabases);
+}
+
+/**
+ * Copies of the portal (PORTAL_COPIES secret, a JSON list of {worker, db, name}): each is the same code as its
+ * own Worker with its own D1 database. A copy's database starts as a clone of the main one (first deploy only),
+ * with the portal name set; after that each copy keeps its own data and gets every later code deploy and
+ * migration. The names come from the secret, never from the code. Mail keys are not set on copies (their
+ * reminder emails are only logged), so nobody gets the same email twice.
+ */
+export function parseCopies(raw) {
+  if (!raw) return [];
+  let list;
+  try { list = JSON.parse(raw); } catch { throw new Error('PORTAL_COPIES must be JSON'); }
+  if (!Array.isArray(list)) throw new Error('PORTAL_COPIES must be a JSON list');
+  const ok = /^[a-z0-9][a-z0-9-]{1,62}$/;
+  return list.map((c, i) => {
+    if (!c || !ok.test(c.worker ?? '') || !ok.test(c.db ?? '') || c.worker === 'target-portal' || c.db === DB_NAME) throw new Error(`PORTAL_COPIES[${i}]: worker and db must be lowercase names, other than the main ones`);
+    return { worker: c.worker, db: c.db, name: typeof c.name === 'string' ? c.name.replace(/\s+/g, ' ').trim().slice(0, 60) : '' };
+  });
+}
+
+/** The main wrangler config with another Worker name and D1 database. */
+export function copyConfig(wranglerJsoncText, worker, dbName, dbId) {
+  const config = JSON.parse(stripJsonc(wranglerJsoncText));
+  config.name = worker;
+  const b = config.d1_databases.find((d) => d && d.database_name === DB_NAME);
+  b.database_name = dbName;
+  b.database_id = dbId;
+  return JSON.stringify(config, null, 2) + '\n';
+}
+
+const sqlStr = (s) => `'${String(s).replace(/'/g, "''")}'`;
+
+function deployCopies(listDatabases) {
+  // The list given to this run (secret or the manual run's input) is kept in the main database, so later
+  // deploys update the copies too; else the kept list is used.
+  let raw = process.env.PORTAL_COPIES || '';
+  if (raw) {
+    parseCopies(raw);
+    must(wrangler(['d1', 'execute', DB_NAME, '--remote', '--yes', '--command',
+      `INSERT INTO settings(key, value) VALUES ('portal_copies_json', ${sqlStr(raw)}) ON CONFLICT(key) DO UPDATE SET value = excluded.value`], { echo: false }), 'keep the copies list');
+  } else {
+    raw = query(`SELECT value FROM settings WHERE key = 'portal_copies_json'`)[0]?.value ?? '';
+  }
+  const copies = parseCopies(raw);
+  if (!copies.length) return;
+  copies.forEach((c, i) => {
+    const tag = `copy ${i + 1}`;
+    const find = () => { const d = listDatabases().find((x) => x && x.name === c.db); return d ? d.uuid ?? d.id : undefined; };
+    let id = find();
+    if (!id) {
+      console.log(`${tag}: new database, cloning the main one.`);
+      must(wrangler(['d1', 'create', c.db], { echo: false }), `${tag}: d1 create`);
+      id = find();
+      if (!id) { console.error(`FAILED: ${tag}: no database id`); process.exit(1); }
+      const dump = `/tmp/portal-clone-${i}.sql`;
+      must(wrangler(['d1', 'export', DB_NAME, '--remote', '--output', dump], { echo: false }), `${tag}: export`);
+      must(wrangler(['d1', 'execute', c.db, '--remote', '--yes', '--file', dump], { echo: false }), `${tag}: import`);
+      if (c.name) {
+        const v = `json_set(json_set(coalesce((SELECT value FROM settings WHERE key = 'portal_name_json'), '{}'), '$.en', ${sqlStr(c.name)}), '$.ar', ${sqlStr(c.name)})`;
+        must(wrangler(['d1', 'execute', c.db, '--remote', '--yes', '--command',
+          `INSERT INTO settings(key, value) VALUES ('portal_name_json', ${v}) ON CONFLICT(key) DO UPDATE SET value = excluded.value`], { echo: false }), `${tag}: name`);
+      }
+      console.log(`${tag}: cloned.`);
+    }
+    const cfg = `wrangler.copy-${i}.jsonc`;
+    writeFileSync(cfg, copyConfig(readFileSync(CONFIG_PATH, 'utf8'), c.worker, c.db, id));
+    must(wrangler(['d1', 'migrations', 'apply', c.db, '--remote', '-c', cfg], { echo: false }), `${tag}: migrations`);
+    runDataResets('scripts/data-reset', c.db, cfg);
+    const d = must(wrangler(['deploy', '-c', cfg], { echo: false }), `${tag}: deploy`);
+    const pw = process.env.BOOTSTRAP_ADMIN_PASSWORD;
+    if (pw) must(wrangler(['secret', 'put', 'BOOTSTRAP_ADMIN_PASSWORD', '-c', cfg], { input: pw, echo: false }), `${tag}: secret`);
+    console.log(`${tag}: deployed${/workers\.dev/.test(d.stdout + d.stderr) ? '' : ' (no URL line)'}.`);
+  });
 }
 
 /** Rows of one SQL query on the remote database (wrangler --json output). */
-function query(sql) {
-  const r = must(wrangler(['d1', 'execute', DB_NAME, '--remote', '--json', '--command', sql], { echo: false }), `query: ${sql}`);
+function query(sql, db = DB_NAME, cfg = null) {
+  const r = must(wrangler(['d1', 'execute', db, '--remote', '--json', '--command', sql, ...(cfg ? ['-c', cfg] : [])], { echo: false }), `query: ${sql}`);
   const parsed = parseDatabaseList(r.stdout); // the same tolerant parse: banner lines may come first
   return parsed[0] && Array.isArray(parsed[0].results) ? parsed[0].results : [];
 }
@@ -159,17 +235,18 @@ const RESET_TABLES = ['data_routes', 'data_months', 'cycles', 'head_approvals', 
  * file writes the marker settings row data_reset_<yyyymmdd> at its end.
  * Only row counts are printed.
  */
-export function runDataResets(dir = 'scripts/data-reset') {
+export function runDataResets(dir = 'scripts/data-reset', db = DB_NAME, cfg = null) {
   if (!existsSync(dir)) return;
+  const c = cfg ? ['-c', cfg] : [];
   for (const f of readdirSync(dir).filter((x) => x.endsWith('.sql')).sort()) {
     const key = `data_reset_${f.replace(/\D/g, '')}`;
-    if (query(`SELECT value FROM settings WHERE key = '${key}'`).length) {
+    if (query(`SELECT value FROM settings WHERE key = '${key}'`, db, cfg).length) {
       console.log(`Data reset ${f}: already done.`);
       continue;
     }
-    const counts = () => RESET_TABLES.map((t) => `${t}=${query(`SELECT COUNT(*) AS n FROM ${t}`)[0]?.n ?? '?'}`).join(' ');
+    const counts = () => RESET_TABLES.map((t) => `${t}=${query(`SELECT COUNT(*) AS n FROM ${t}`, db, cfg)[0]?.n ?? '?'}`).join(' ');
     console.log(`Data reset ${f}: before ${counts()}`);
-    must(wrangler(['d1', 'execute', DB_NAME, '--remote', '--yes', '--file', `${dir}/${f}`], { echo: false }), `data reset ${f}`);
+    must(wrangler(['d1', 'execute', db, '--remote', '--yes', '--file', `${dir}/${f}`, ...c], { echo: false }), `data reset ${f}`);
     console.log(`Data reset ${f}: after  ${counts()}`);
   }
 }

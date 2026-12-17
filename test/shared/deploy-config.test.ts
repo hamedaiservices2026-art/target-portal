@@ -63,3 +63,16 @@ describe('parseDatabaseList / findDatabaseId', () => {
     expect(findDatabaseId(parseDatabaseList('[]'))).toBeUndefined();
   });
 });
+
+describe('portal copies', () => {
+  it('reads the copies and writes a config with their Worker and database', async () => {
+    const { parseCopies, copyConfig } = await import('../../scripts/deploy-ci.mjs');
+    expect(parseCopies('')).toEqual([]);
+    expect(parseCopies('[{"worker":"copy-a","db":"copy-a-db","name":" A  Portal "}]')).toEqual([{ worker: 'copy-a', db: 'copy-a-db', name: 'A Portal' }]);
+    expect(() => parseCopies('[{"worker":"target-portal","db":"x-db"}]')).toThrow();
+    expect(() => parseCopies('{"worker":"a"}')).toThrow();
+    const cfg = JSON.parse(copyConfig('{"name":"target-portal","d1_databases":[{"binding":"DB","database_name":"target-portal","database_id":"0","migrations_dir":"migrations"}]}', 'copy-a', 'copy-a-db', 'id-1'));
+    expect(cfg.name).toBe('copy-a');
+    expect(cfg.d1_databases[0]).toEqual({ binding: 'DB', database_name: 'copy-a-db', database_id: 'id-1', migrations_dir: 'migrations' });
+  });
+});
