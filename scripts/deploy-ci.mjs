@@ -162,14 +162,17 @@ export function parseCopies(raw) {
   const ok = /^[a-z0-9][a-z0-9-]{1,62}$/;
   return list.map((c, i) => {
     if (!c || !ok.test(c.worker ?? '') || !ok.test(c.db ?? '') || c.worker === 'target-portal' || c.db === DB_NAME) throw new Error(`PORTAL_COPIES[${i}]: worker and db must be lowercase names, other than the main ones`);
-    return { worker: c.worker, db: c.db, name: typeof c.name === 'string' ? c.name.replace(/\s+/g, ' ').trim().slice(0, 60) : '' };
+    const domain = typeof c.domain === 'string' && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(c.domain) ? c.domain : undefined;
+    return { worker: c.worker, db: c.db, name: typeof c.name === 'string' ? c.name.replace(/\s+/g, ' ').trim().slice(0, 60) : '', ...(domain ? { domain } : {}) };
   });
 }
 
 /** The main wrangler config with another Worker name and D1 database. */
-export function copyConfig(wranglerJsoncText, worker, dbName, dbId) {
+export function copyConfig(wranglerJsoncText, worker, dbName, dbId, domain) {
   const config = JSON.parse(stripJsonc(wranglerJsoncText));
   config.name = worker;
+  // Its own address on a domain of the account (a Custom Domain: Cloudflare adds the DNS record and certificate).
+  if (domain) config.routes = [{ pattern: domain, custom_domain: true }];
   const b = config.d1_databases.find((d) => d && d.database_name === DB_NAME);
   b.database_name = dbName;
   b.database_id = dbId;
@@ -277,7 +280,7 @@ function deployCopies() {
       if (!id) { console.error(`FAILED: ${tag}: no database id`); process.exit(1); }
     }
     const cfg = `wrangler.copy-${i}.jsonc`;
-    writeFileSync(cfg, copyConfig(readFileSync(CONFIG_PATH, 'utf8'), c.worker, c.db, id));
+    writeFileSync(cfg, copyConfig(readFileSync(CONFIG_PATH, 'utf8'), c.worker, c.db, id, c.domain));
     const has = (() => {
       const r = must(w(['d1', 'execute', c.db, '--remote', '--json', '--command', `SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'users'`, '-c', cfg], { echo: false }), `${tag}: check`);
       return Number(parseDatabaseList(r.stdout)[0]?.results?.[0]?.n ?? 0) > 0;
@@ -315,7 +318,7 @@ function deployCopies() {
     const pw = process.env.BOOTSTRAP_ADMIN_PASSWORD;
     if (pw) must(w(['secret', 'put', 'BOOTSTRAP_ADMIN_PASSWORD', '-c', cfg], { input: pw, echo: false }), `${tag}: secret`);
     const url = (d.stdout + d.stderr).match(/https:\/\/\S+\.workers\.dev/);
-    console.log(`${tag}: deployed${url ? ` at ${url[0]}` : ''}.`);
+    console.log(`${tag}: deployed${url ? ` at ${url[0]}` : ''}${c.domain ? ` and https://${c.domain}` : ''}.`);
   });
 }
 

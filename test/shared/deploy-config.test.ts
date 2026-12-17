@@ -74,6 +74,10 @@ describe('portal copies', () => {
     const cfg = JSON.parse(copyConfig('{"name":"target-portal","d1_databases":[{"binding":"DB","database_name":"target-portal","database_id":"0","migrations_dir":"migrations"}]}', 'copy-a', 'copy-a-db', 'id-1'));
     expect(cfg.name).toBe('copy-a');
     expect(cfg.d1_databases[0]).toEqual({ binding: 'DB', database_name: 'copy-a-db', database_id: 'id-1', migrations_dir: 'migrations' });
+    expect(cfg.routes).toBeUndefined();
+    expect(JSON.parse(copyConfig('{"name":"x","d1_databases":[{"database_name":"target-portal"}]}', 'copy-a', 'd', 'i', 'a.example.com')).routes).toEqual([{ pattern: 'a.example.com', custom_domain: true }]);
+    expect(parseCopies('[{"worker":"copy-a","db":"copy-a-db","domain":"a.example.com"}]')[0]!.domain).toBe('a.example.com');
+    expect(parseCopies('[{"worker":"copy-a","db":"copy-a-db","domain":"bad domain"}]')[0]!.domain).toBeUndefined();
   });
 });
 
