@@ -305,7 +305,13 @@ function deployCopies() {
       console.log(`${tag}: cloned.`);
     }
     must(w(['d1', 'migrations', 'apply', c.db, '--remote', '-c', cfg], { echo: false }), `${tag}: migrations`);
-    const d = must(w(['deploy', '-c', cfg], { echo: false }), `${tag}: deploy`);
+    // Wrangler's own deploy output (no data in it): shown when it fails.
+    const d = w(['deploy', '-c', cfg], { echo: false });
+    if (d.status !== 0) {
+      console.error((d.stderr + d.stdout).split('\n').filter((x) => /error|✘|code:/i.test(x)).slice(0, 8).join('\n').slice(0, 1200));
+      console.error(`FAILED: ${tag}: deploy`);
+      process.exit(1);
+    }
     const pw = process.env.BOOTSTRAP_ADMIN_PASSWORD;
     if (pw) must(w(['secret', 'put', 'BOOTSTRAP_ADMIN_PASSWORD', '-c', cfg], { input: pw, echo: false }), `${tag}: secret`);
     const url = (d.stdout + d.stderr).match(/https:\/\/\S+\.workers\.dev/);
