@@ -1,0 +1,47 @@
+import { expect, test, type Page } from '@playwright/test';
+async function signIn(page: Page, username: string, password: string, path = '/') {
+  await page.goto(path);
+  await page.getByLabel('Username').fill(username);
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+}
+// A Head's CSD total typed beyond the CSD Target: Save and split by pack makes the Target follow it.
+test('the CD types a Head\'s CSD total, then Save and split by pack moves the New Target to it', async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const P = '2031-10';
+  await signIn(page, 'admin', 'admin-pass-123', `/admin/cycle/ops/${P}`);
+  await expect(page.getByTestId('admin-cycle')).toBeVisible();
+  const api = async (method: 'post' | 'put' | 'get', path: string, data?: unknown) => {
+    const res = await page.request[method](`/api${path}`, data === undefined ? undefined : { data });
+    expect(res.ok(), `${path}: ${await res.text()}`).toBe(true);
+    return res.json();
+  };
+  const { departments } = await api('get', '/admin/departments') as { departments: { id: number; code: string }[] };
+  const tt = departments.find((d) => d.code === 'TT')!;
+  const { users } = await api('get', '/admin/users') as { users: { id: number; username: string }[] };
+  const head = users.find((u) => u.username === 'head1')!;
+  await api('put', `/admin/departments/${tt.id}/workspace`, { workspace: 'ops' });
+  await api('put', `/admin/departments/${tt.id}/channels`, { channels: [{ channel: 'Presell – TT', grp: 'TT' }] });
+  await api('put', `/admin/users/${head.id}/cd`, { cd: ['ops'] });
+  await api('put', `/admin/cycle/ops/${P}/settings`, {});
+  const rows = ['2031-07', '2031-08', '2031-09'].map((month) => ({ month, routeCode: '314023', values: { CSD_CANS150: 30, CSD_CANS330: 60, CSD_NRB: 10, AquafinA_330: 10 } }));
+  await api('post', '/admin/data/ops/routes', { kind: 'sales', rows });
+  await page.reload();
+  await page.getByRole('button', { name: 'Work out the New Target' }).click();
+  await page.getByRole('button', { name: 'Send to the Commercial Director' }).click();
+  const cdCtx = await browser.newContext();
+  const cd = await cdCtx.newPage();
+  await cd.setViewportSize({ width: 1500, height: 1000 });
+  await signIn(cd, 'head1', 'manager-pass-123', `/cd/ops/${P}`);
+  await cd.getByTestId('approve-nt').click();
+  await expect(cd.getByTestId('dept-table')).toContainText('CSD_CANS150');
+  await cd.getByTestId('cd-dist-cat').check();
+  const csdTarget = cd.getByTestId('cd-by-category').getByLabel(/^CSD (?!Target)/).first();
+  await csdTarget.fill('1000');
+  await csdTarget.press('Tab');
+  await expect(cd.getByTestId('pack-rem-CSD_CANS150')).toHaveText('-270');
+  await cd.getByTestId('cd-save-split').click();
+  await expect(cd.getByTestId('pack-rem-CSD_CANS150')).toHaveText('0');
+  await expect(cd.getByTestId('dept-table').locator('tbody tr').filter({ hasText: 'Total CSD' })).toContainText('1,000');
+  await cdCtx.close();
+});

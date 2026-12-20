@@ -613,7 +613,33 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
     setWork({ ...work, dm: r.dm, basis: r.basis, splitNt: { ...work.nt }, catT: undefined });
   }
   /** The packs split again, each Head & channel keeping its category totals (the ones typed on the category table as typed). */
-  function splitWork(how: How): CdWork {
+  /**
+   * A category whose Heads were given totals that differ from its Target (Remaining not 0): its Target becomes
+   * what the Heads were given, spread over its packs by their share of the average sales of the months picked.
+   */
+  function catTargetsFromHeads(w: CdWork): CdWork {
+    if (!byCat || !w.catT) return w;
+    const nt = { ...w.nt };
+    let moved = false;
+    for (const c of CATEGORIES) {
+      const list = Object.keys(nt).filter((p) => (cats.get(p) ?? 'LRB-Others') === c);
+      if (!list.length) continue;
+      const typed = Object.values(w.catT).some((ch) => Object.values(ch).some((g) => g[c] !== undefined));
+      if (!typed) continue;
+      const heads = list.reduce((s, p) => s + Object.values(w.dm).reduce((a, ch) => a + Object.values(ch).reduce((b, g) => b + (g[p] ?? 0), 0), 0), 0);
+      const tgt = list.reduce((s, p) => s + (nt[p] ?? 0), 0);
+      if (heads === tgt) continue;
+      const avg = list.map((p) => Math.max(0, companyBench(p).avg));
+      const cur = list.map((p) => Math.max(0, nt[p] ?? 0));
+      const wt = avg.some((x) => x > 0) ? avg : cur.some((x) => x > 0) ? cur : list.map(() => 1);
+      const per = largestRemainder(list.map((p, i) => ({ key: p, value: wt[i]! })), Math.max(0, Math.round(heads)));
+      for (const p of list) nt[p] = per[p] ?? 0;
+      moved = true;
+    }
+    return moved ? { ...w, nt, splitNt: { ...nt } } : w;
+  }
+  function splitWork(how: How, from: CdWork = work): CdWork {
+    const work = from;
     const r = splitFor(work, l, work.nt, how);
     // The category table stays: each Head & channel keeps its category (sub category) totals; only the packs move.
     const old = withCatTargets(work.dm, work.catT, (p) => cats.get(p) ?? 'LRB-Others', Object.keys(work.nt));
@@ -626,7 +652,8 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
     // An uploaded split (Admin's target by pack & department, or the CD's own upload) with no category total
     // typed is saved as uploaded: it is not split again by sales.
     const uploaded = Object.keys(work.nt).length > 0 && Object.keys(work.nt).every((p) => (work.basis?.[p] ?? '').startsWith('uploaded'));
-    const next = uploaded && !work.catT ? work : splitWork('sales');
+    // Heads' category totals typed beyond the Target: the Target follows them (packs by sales contribution) first.
+    const next = uploaded && !work.catT ? work : splitWork('sales', catTargetsFromHeads(work));
     setWork(next);
     void onSave?.(next);
   }
