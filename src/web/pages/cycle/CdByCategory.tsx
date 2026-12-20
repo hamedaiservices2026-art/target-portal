@@ -6,7 +6,7 @@ import type { ComponentChildren } from 'preact';
 // Target stays and the Remaining column shows what is left to give.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { CATEGORIES, type Category } from '../../../shared/calc';
-import { subsOf } from '../../../shared/calc/packs';
+import { isCans, subsOf } from '../../../shared/calc/packs';
 import { largestRemainder } from '../../../shared/rounding';
 import type { CdWork } from '../../../shared/calc/cd';
 import { errText } from '../../components/AdminBits';
@@ -49,7 +49,8 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
 }) {
   useLang();
   const [err, setErr] = useState<string | null>(null);
-  const [open, setOpen] = useState<Set<string>>(new Set());
+  // Every category open: Total CSD, CAN, SSNR, MSPET, PMIX, Water, LRB Others, LIT, LRB Others Remaining.
+  const [open, setOpen] = useState<Set<string>>(new Set(CATEGORIES));
   const [upPct, setUpPct] = useState('');
   const [upScope, setUpScope] = useState<'all' | Category>('all');
   const [ownB, setOwnB] = useState(() => { try { return localStorage.getItem('cd-cat-bench') !== '0'; } catch { return true; } });
@@ -355,11 +356,18 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
           const expandable = subs.length > 1 || (subs.length === 1 && subs[0] !== c);
           const isOpen = open.has(c);
           const label = expandable
-            ? <button type="button" class="btn link" aria-expanded={isOpen} onClick={() => { const n = new Set(open); if (isOpen) n.delete(c); else n.add(c); setOpen(n); }}>{isOpen ? '▾' : '▸'} {c}</button>
+            ? <button type="button" class="btn link" aria-expanded={isOpen} onClick={() => { const n = new Set(open); if (isOpen) n.delete(c); else n.add(c); setOpen(n); }}>{isOpen ? '▾' : '▸'} {c === 'CSD' ? tc('catTotalCsd') : c === 'LRB-Others' ? tc('catLrbOthers') : c}</button>
             : c;
+          const ind = (t: string) => <span style={{ paddingInlineStart: '18px' }}>{t}</span>;
+          const subLabel = (x: string) => (x === 'LRB_Other' ? tc('catLrbRemaining') : x);
+          // CSD: the CAN packs of SSNR get their own row before SSNR (SSNR still counts them).
+          const cans = c === 'CSD' ? list.filter((p) => subOf(p) === 'SSNR' && isCans(p)) : [];
           return [
-            row(c, label, list, 'sub l1', true),
-            ...(isOpen ? subs.map((s) => row(`${c}/${s}`, <span style={{ paddingInlineStart: '18px' }}>{s}</span>, list.filter((p) => subOf(p) === s), '')) : []),
+            row(c, c === 'CSD' ? <>{label === c ? tc('catTotalCsd') : label}</> : c === 'LRB-Others' && !expandable ? tc('catLrbOthers') : label, list, 'sub l1', true),
+            ...(isOpen && expandable ? subs.flatMap((x) => [
+              ...(x === 'SSNR' && cans.length ? [row(`${c}/CAN`, ind('CAN'), cans, '')] : []),
+              row(`${c}/${x}`, ind(subLabel(x)), list.filter((p) => subOf(p) === x), ''),
+            ]) : []),
           ];
         })}
         {packs.length > 0 && row('all', <b>{tc('total')}</b>, packs, 'sub l1 cd-cat-total', true)}</tbody>

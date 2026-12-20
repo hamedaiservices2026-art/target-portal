@@ -1232,6 +1232,9 @@ export const CY = {
   dpConfirmDelete: ["Yes, delete it with its tree and routes", "نعم، احذفه مع الهيكل والمسارات"],
   dpDeleteHelp: ["Deletes the department, its tree, its routes and its month data. The people's accounts stay (delete them on Users).", "يحذف القسم وهيكله ومساراته وبيانات أشهره. حسابات الأشخاص تبقى (احذفها من صفحة المستخدمين)."],
   dpDeleted: ["{name} was deleted.", "تم حذف {name}."],
+  catTotalCsd: ["Total CSD", "إجمالي CSD"],
+  catLrbOthers: ["LRB Others", "LRB Others"],
+  catLrbRemaining: ["LRB Others Remaining", "باقي LRB Others"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],
