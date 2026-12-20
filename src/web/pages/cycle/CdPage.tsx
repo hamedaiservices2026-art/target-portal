@@ -31,7 +31,7 @@ import { packIndex, parseChannelGrid, type Check, type FileRow, type RouteMonthD
 import { readSheet } from '../../excel';
 import * as T from '../../cycle/templates';
 import { packKey } from '../../../shared/calc/packs';
-import { MethodSelect, methodNote } from './DistributeExtras';
+import { BenchCells, BenchHead, MethodSelect, methodNote } from './DistributeExtras';
 import { CdByCategory } from './CdByCategory';
 import { CdTargetVariance } from './TargetVariance';
 import { approvalLines } from '../../cycle/approval';
@@ -420,6 +420,8 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
   const [folded, setFolded] = useState<Set<string>>(new Set());
   // The table by department's own "Show average sales, YAGO and PAGO" (off until ticked).
   const [showB, setShowB] = useState(() => { try { return localStorage.getItem('cd-dept-bench') === '1'; } catch { return false; } });
+  // Avg sales, PAGO and YAGO as their own columns (as in the category table), with the tick box.
+  const benchCols = showB && view === 'cases';
   const toggleB = (on: boolean) => { setShowB(on); try { localStorage.setItem('cd-dept-bench', on ? '1' : '0'); } catch { /* ignore */ } };
   const [byCat, setByCat] = useState(() => !!work.catT);
   const [upChecks, setUpChecks] = useState<Check[] | null>(null);
@@ -495,26 +497,6 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
   const cellBench = (d: { id: string; chans: string[] }, c: string, p: string) => (d.chans.length > 1 ? chanBench(p, d.id, c) : headBench(p, d));
   const benchOf = (d: { id: string; chans: string[] }, c: string, list: string[]) => list.reduce((b, p) => { const x = cellBench(d, c, p); return { avg: b.avg + x.avg, pago: b.pago + x.pago, yago: b.yago + x.yago }; }, { avg: 0, pago: 0, yago: 0 });
   const allBench = (list: string[]) => cols.reduce((b, d) => d.chans.reduce((b2, c) => { const x = benchOf(d, c, list); return { avg: b2.avg + x.avg, pago: b2.pago + x.pago, yago: b2.yago + x.yago }; }, b), { avg: 0, pago: 0, yago: 0 });
-  const pct = (v: number, of: number) => (of > 0 ? `${(v / of * 100).toFixed(1)}%` : '—');
-  // Under the target box: each bench's sales (the cell's share of the pack's sales) and the target against it (green up, red down).
-  const contrib = (d: { id: string; chans: string[] }, c: string, list: string[], all: { avg: number; pago: number; yago: number }, v: number) => {
-    const b = benchOf(d, c, list);
-    const line = (label: string, x: number, of: number) => {
-      const g = x > 0 ? v / x - 1 : null;
-      return (
-        <div class="cd-cb-row" title={tc('cdCbHelp', { what: label })}>
-          <span class="cd-cb-l">{label}</span>
-          <span class="cd-cb-v">{fmtNum(Math.round(x))}<span class="cd-cb-s"> ({pct(x, of)})</span></span>
-          <span class={`cd-cb-g ${gapClass(g)}`}>{g === null ? '' : `${g >= 0 ? '▲' : '▼'} ${fmtGap(g)}`}</span>
-        </div>
-      );
-    };
-    return (
-      <div class="cd-cb" data-testid={`cd-cb-${d.id}-${c}`}>
-        {line('Avg', b.avg, all.avg)}{line('PAGO', b.pago, all.pago)}{line('YAGO', b.yago, all.yago)}
-      </div>
-    );
-  };
   // A category's total row: each cell against the category total typed in Distribute by category.
   const catGapOf = (r: CdRow, d: string, c: string, now: number) => {
     if (!isCatTotal(r)) return null;
@@ -817,16 +799,17 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
           </div>
         )}
         {hasSplit && (
-          <TableWrap class="cy-tall"><table class="ad-table cy-table cy-grid-table" data-testid="dept-table">
+          <TableWrap class="cy-tall"><table class={`ad-table cy-table cy-grid-table${benchCols ? ' cd-bench-cols' : ''}`} data-testid="dept-table">
             <thead>
               <tr><th rowSpan={2}>{tc('pack')}</th><th rowSpan={2} class="num cd-nt-col">{tc('newTarget')}</th>
+                {benchCols && <th colSpan={3} class="grp">{tc('cdAllSales')}</th>}
                 {heads.map((h) => (h.kind === 'dept'
-                  ? <th key={`h${h.d.id}`} colSpan={h.span} class="grp">{h.d.name}</th>
+                  ? <th key={`h${h.d.id}`} colSpan={h.span * (benchCols ? 4 : 1)} class="grp">{h.d.name}</th>
                   : <th key={`t${h.label}`} rowSpan={2} class="num tot cd-tot-col">{h.label}</th>))}
                 <th rowSpan={2} class="num">ABC</th><th rowSpan={2} class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>
                 {edit && <th rowSpan={2}><span class="visually-hidden">{tc('resetRow')}</span></th>}
               </tr>
-              <tr>{flat.filter((x) => x.kind === 'cell').map((x) => x.kind === 'cell' && <th key={`${x.d.id}${x.c}`} class="num">{x.c === NO_CHANNEL ? x.d.name : x.c}</th>)}</tr>
+              <tr>{benchCols && <BenchHead team />}{flat.filter((x) => x.kind === 'cell').map((x) => x.kind === 'cell' && [<th key={`${x.d.id}${x.c}`} class="num">{x.c === NO_CHANNEL ? x.d.name : x.c}</th>, benchCols ? <BenchHead key={`b${x.d.id}${x.c}`} /> : null])}</tr>
             </thead>
             <tbody>{rows.map((r) => {
               const list = r.kind === 'sub' ? r.packs : [r.pack];
@@ -834,8 +817,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
               const nt = list.reduce((s, p) => s + (work.nt[p] ?? 0), 0);
               const off = r.kind === 'pack' && abc !== nt;
               const abcBench = cols.reduce((s, d) => s + deptBench(d, list), 0);
-              const showCb = showB && view === 'cases';
-              const all = showCb ? allBench(list) : null;
+              const all = benchCols ? allBench(list) : null;
               return (
                 <tr key={r.kind === 'sub' ? r.label : r.pack} class={`${r.kind === 'sub' ? `sub l${r.level}` : off ? 'bad' : ''} cd-file`} style={rowColour(r.kind === 'sub' ? r.label : r.pack)}>
                   <td>{isCatTotal(r) ? (() => { const c = catOfRow(r)!; const open = !folded.has(c); return (
@@ -848,15 +830,16 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
                       ? <NumCell value={nt} label={`${r.pack} ${tc('newTarget')}`} onChange={(n) => setPackNt(r.pack, n)} />
                       : <b>{fmtNum(nt)}</b>}
                     {isCatTotal(r) && ntEdit && (() => { const g = nt - catRef(catOfRow(r) as Category); return g !== 0 && <div class="small warn-text" data-testid={`dept-cat-gap-${catOfRow(r)}-nt`}>{tc('catGap', { n: `${g > 0 ? '+' : ''}${fmtNum(g)}` })}</div>; })()}</td>
-                  {flat.map((x) => (x.kind === 'cell' ? (
+                  {benchCols && all && <BenchCells v={nt} b={all} team />}
+                  {flat.map((x) => (x.kind === 'cell' ? [
                     <td key={`${x.d.id}${x.c}`} class="num">
                       {r.kind === 'pack' && edit && view === 'cases'
                         ? <NumCell value={cell(x.d.id, x.c, list)} label={`${r.pack} ${x.c}`} onChange={(n) => setCell(x.d.id, x.c, r.pack, n)} />
                         : show(cell(x.d.id, x.c, list), x.d.id, x.c, list)}
                       {catGapOf(r, x.d.id, x.c, cell(x.d.id, x.c, list))}
-                      {showCb && all && contrib(x.d, x.c, list, all, cell(x.d.id, x.c, list))}
-                    </td>
-                  ) : (
+                    </td>,
+                    benchCols ? <BenchCells key={`b${x.d.id}${x.c}`} v={cell(x.d.id, x.c, list)} b={benchOf(x.d, x.c, list)} /> : null,
+                  ] : (
                     <td key={`t${x.label}`} class="num tot">{(() => {
                       const v = x.cells.reduce((s2, k) => s2 + cell(k.d, k.c, list), 0);
                       const b = x.cells.reduce((s2, k) => s2 + bench2(k.d, k.c, list), 0);
