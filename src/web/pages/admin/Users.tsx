@@ -257,6 +257,8 @@ export function Users() {
   const [adding, setAdding] = useState(false);
   const [sync, setSync] = useState<{ done: number; left: number } | null>(null);
   const [made, setMade] = useState<string[][]>([]);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [armMany, setArmMany] = useState(false);
 
   const accounts = res.data?.accounts ?? [];
   const shown = useMemo(() => {
@@ -278,6 +280,16 @@ export function Users() {
   const reset = (a: AccountDto) => act(async () => {
     const r = await api<{ password: string }>('POST', `/api/admin/users/${a.id}/password`, {});
     return tc('urResetDone', { u: a.username, pw: r.password });
+  });
+  // Select all: every shown account that can be deleted (not the admin's own, not an admin account).
+  const canPick = (a: AccountDto) => me?.id !== a.id && !a.roles.some((r) => r.kind === 'admin');
+  const pickable = shown.filter(canPick);
+  const allPicked = pickable.length > 0 && pickable.every((a) => picked.has(a.id));
+  const pick = (id: number, on: boolean) => { const n = new Set(picked); if (on) n.add(id); else n.delete(id); setPicked(n); setArmMany(false); };
+  const removeMany = () => act(async () => {
+    const r = await api<{ deleted: number }>('POST', '/api/admin/users/delete-many', { ids: [...picked] });
+    setPicked(new Set()); setArmMany(false);
+    return tc('urDeletedMany', { n: r.deleted });
   });
   const remove = (a: AccountDto) => act(async () => { await api('DELETE', `/api/admin/users/${a.id}`); setArmDel(null); return tc('urDeleted', { u: a.username }); });
   const actAs = async (a: AccountDto) => {
@@ -372,9 +384,20 @@ export function Users() {
           </div>
           <AllPasswords onDone={(text, ok) => { setFlash({ ok, text }); res.reload(); }} />
           {adding && <AddAccount taken={new Set(accounts.map((a) => a.username))} positions={posList} onPositions={setPositions} onDone={(m) => { setAdding(false); setFlash({ ok: true, text: m }); res.reload(); }} />}
+          {picked.size > 0 && (
+            <div class="banner warn" data-testid="users-picked">
+              {tc('urPicked', { n: picked.size })}
+              {armMany
+                ? <button type="button" class="btn danger" data-testid="confirm-delete-many" onClick={() => void removeMany()}>{tc('urConfirmDeleteMany', { n: picked.size })}</button>
+                : <button type="button" class="btn danger" data-testid="delete-many" onClick={() => setArmMany(true)}>{tc('urDeleteMany', { n: picked.size })}</button>}
+              <button type="button" class="btn" onClick={() => { setPicked(new Set()); setArmMany(false); }}>{tc('urClearPick')}</button>
+            </div>
+          )}
           <TableWrap style={{ maxHeight: '620px' }}>
             <table class="ad-table">
               <thead><tr>
+                <th><input type="checkbox" data-testid="pick-all" aria-label={tc('urPickAll')} title={tc('urPickAll')} checked={allPicked} disabled={!pickable.length}
+                  onChange={(e) => { setPicked(e.currentTarget.checked ? new Set(pickable.map((a) => a.id)) : new Set()); setArmMany(false); }} /></th>
                 <th>{tc('urEmpId')}</th><th>{tc('ppName')}</th><th>{t('username')}</th><th>{tc('urEmail')}</th><th>{tc('urRoles')}</th><th>{tc('status')}</th>
                 <th>{tc('urFirstPw')}</th><th>{tc('urLastLogin')}</th><th />
               </tr></thead>
@@ -384,6 +407,7 @@ export function Users() {
                   return (
                     <>
                       <tr key={a.id} data-testid="user-row">
+                        <td>{canPick(a) && <input type="checkbox" data-testid="pick-user" aria-label={a.name} checked={picked.has(a.id)} onChange={(e) => pick(a.id, e.currentTarget.checked)} />}</td>
                         <td data-testid="emp-id">{a.employeeId ? <code>{a.employeeId}</code> : <span class="muted">—</span>}</td>
                         <td><b>{a.name}</b></td>
                         <td><code>{a.username}</code></td>
@@ -410,10 +434,10 @@ export function Users() {
                         </td>
                       </tr>
                       {editing === a.id && (
-                        <tr key={`e${a.id}`}><td colSpan={9}><EditAccount a={a} taken={new Set(accounts.map((x) => x.username))} onDone={(m) => { setEditing(null); if (m) setFlash({ ok: true, text: m }); res.reload(); }} /></td></tr>
+                        <tr key={`e${a.id}`}><td colSpan={10}><EditAccount a={a} taken={new Set(accounts.map((x) => x.username))} onDone={(m) => { setEditing(null); if (m) setFlash({ ok: true, text: m }); res.reload(); }} /></td></tr>
                       )}
                       {setting === a.id && (
-                        <tr key={`p${a.id}`}><td colSpan={9}><SetPassword a={a} onDone={(m) => { setSetting(null); if (m) setFlash({ ok: true, text: m }); res.reload(); }} /></td></tr>
+                        <tr key={`p${a.id}`}><td colSpan={10}><SetPassword a={a} onDone={(m) => { setSetting(null); if (m) setFlash({ ok: true, text: m }); res.reload(); }} /></td></tr>
                       )}
                     </>
                   );

@@ -216,14 +216,17 @@ export async function setChannels(db: D1Database, actorId: number, deptId: numbe
     const name = o.channel.trim();
     if (seen.has(name.toLowerCase())) throw bad(`channel ${name} is listed twice`);
     seen.add(name.toLowerCase());
-    const grp = typeof o.grp === 'string' ? o.grp.trim().slice(0, 30) : '';
+    const grp = typeof o.grp === 'string' ? o.grp.trim().slice(0, 30) : null;
     return { channel: name, grp, sort: i };
   });
   const dept = await one<{ id: number }>(db, `SELECT id FROM departments WHERE id = ?`, deptId);
   if (!dept) throw new ApiError(404, { error: 'not_found' });
   const before = await all<{ channel: string; grp: string }>(db, `SELECT channel, grp FROM dept_channels WHERE dept_id = ? ORDER BY sort, channel`, deptId);
+  // A list sent without groups keeps the Head's group (the hierarchy file's Dep, such as SMALL FORMAT).
+  const keptGrp = before.find((b) => b.grp)?.grp ?? '';
+  for (const c of channels) if (c.grp === null) c.grp = before.find((b) => b.channel === c.channel)?.grp ?? keptGrp;
   if (before.length === channels.length && before.every((b, i) => b.channel === channels[i]!.channel && b.grp === channels[i]!.grp)) {
-    return { channels: channels.map(({ channel, grp }) => ({ channel, grp })) };
+    return { channels: channels.map(({ channel, grp }) => ({ channel, grp: grp ?? '' })) };
   }
   await writeBatch(db, [
     db.prepare(`DELETE FROM dept_channels WHERE dept_id = ?`).bind(deptId),
@@ -233,7 +236,7 @@ export async function setChannels(db: D1Database, actorId: number, deptId: numbe
     ).bind(deptId, JSON.stringify(channels))] : []),
     auditStatement(db, actorId, 'dept.channels', {}, { deptId, channels, before: before.map((b, i) => ({ ...b, sort: i })) }),
   ], 'a channel name is already used by another Head of Department');
-  return { channels: channels.map(({ channel, grp }) => ({ channel, grp })) };
+  return { channels: channels.map(({ channel, grp }) => ({ channel, grp: grp ?? '' })) };
 }
 
 /** Workspace and order of a department (Admin > Departments). */

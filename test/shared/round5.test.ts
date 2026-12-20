@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultDeptSplit, type Org } from '../../src/web/cycle/compute';
-import { channelRank, deptColumns, sortChannels } from '../../src/web/cycle/deptOrder';
+import { channelRank, deptColumns, orderedDeptCols, sortChannels } from '../../src/web/cycle/deptOrder';
 import { parseHierarchySheet } from '../../src/web/cycle/hierarchyFile';
 import { achievement, upliftPct } from '../../src/web/cycle/kaUplift';
 import { packIndex, parseChannelGrid, parsePrevTargets, parseSales } from '../../src/web/cycle/parsers';
@@ -18,6 +18,23 @@ describe('department target file order', () => {
     const { flat, heads } = deptColumns(cols, (n) => `Total ${n}`);
     expect(flat.map((x) => (x.kind === 'cell' ? x.c : x.label))).toEqual(['TT DMM', 'TT Outer', 'Total TT', 'MT', 'MT SSV', 'MT Bulk', 'Total MT', 'HoReCa', 'WS']);
     expect(heads.map((h) => (h.kind === 'dept' ? `${h.d.name}:${h.span}` : h.label))).toEqual(['Amir:1', 'Agwa:1', 'Total TT', 'Shehata:3', 'Total MT', 'Samer:1', 'Samir:1']);
+  });
+});
+
+describe('Heads that share a department (hierarchy file Dep)', () => {
+  it('keeps them side by side with one "Total <Dep>", and reads the Dep column', () => {
+    const depts = [
+      { id: 1, name: 'Head A', code: 'A', channels: [{ channel: 'Head A', grp: 'SMALL FORMAT' }] },
+      { id: 2, name: 'Head W', code: 'W', channels: [{ channel: 'Head W', grp: 'WHOLESALE' }] },
+      { id: 3, name: 'Head B', code: 'B', channels: [{ channel: 'Head B', grp: 'SMALL FORMAT' }] },
+      { id: 4, name: 'Head T', code: 'T', channels: [{ channel: 'TT DMM', grp: 'TT' }] },
+      { id: 5, name: 'Head U', code: 'U', channels: [{ channel: 'TT Outer', grp: 'TT' }] },
+    ];
+    const cols = orderedDeptCols(depts, '_');
+    const { flat } = deptColumns(cols, (n) => `Total ${n}`);
+    expect(flat.map((x) => (x.kind === 'cell' ? x.c : x.label))).toEqual(['TT DMM', 'TT Outer', 'Total TT', 'Head A', 'Head B', 'Total SMALL FORMAT', 'Head W']);
+    const sheet = parseHierarchySheet([['HOD Name', 'Manager Name', 'Supervisor Name', 'Route Code', 'Dep'], ['Head A', 'M', 'S', 'R1', 'SMALL FORMAT']]);
+    expect(sheet.rows[0]).toMatchObject({ head: 'Head A', route: 'R1', dep: 'SMALL FORMAT' });
   });
 });
 

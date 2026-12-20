@@ -405,6 +405,20 @@ describe('whole hierarchy from one file', () => {
     expect((await one<{ node: string }>(env.DB, `SELECT n.name AS node FROM leaves l JOIN nodes n ON n.id = l.node_id WHERE route_code = '314038'`))!.node).toBe('Ali');
   });
 
+  it('groups Heads of one Dep through their channels, and keeps the group when channels are saved', async () => {
+    const dep = [
+      { head: 'Amir Elnagar', manager: 'Hussain', supervisor: 'Mahdi', route: '314037', dep: 'SMALL FORMAT' },
+      { head: 'Samir Najm', manager: 'Omar', supervisor: 'Ali', route: '514001', dep: 'SMALL FORMAT' },
+    ];
+    await run(env.DB, `DELETE FROM dept_channels`);
+    await run(env.DB, `INSERT INTO dept_channels(dept_id, channel, grp, sort) VALUES (?, 'TT DMM', 'TT', 0)`, tt);
+    expect((await call('POST', '/hierarchy/sync/apply', { rows: dep, depts: { 'Amir Elnagar': tt, 'Samir Najm': kam } })).status).toBe(200);
+    const ch = await all<{ dept_id: number; channel: string; grp: string }>(env.DB, `SELECT dept_id, channel, grp FROM dept_channels ORDER BY dept_id`);
+    expect(ch).toEqual([{ dept_id: tt, channel: 'TT DMM', grp: 'SMALL FORMAT' }, { dept_id: kam, channel: 'Samir Najm', grp: 'SMALL FORMAT' }]);
+    expect((await SELF.fetch(`http://x/api/admin/departments/${tt}/channels`, { method: 'PUT', headers: { 'content-type': 'application/json', cookie: `sid=${sid}` }, body: JSON.stringify({ channels: [{ channel: 'TT DMM' }, { channel: 'TT Outer' }] }) })).status).toBe(200);
+    expect((await all<{ grp: string }>(env.DB, `SELECT grp FROM dept_channels WHERE dept_id = ?`, tt)).map((r) => r.grp)).toEqual(['SMALL FORMAT', 'SMALL FORMAT']);
+  });
+
   it('creates a new department for a Channel Head when asked', async () => {
     const one1 = [{ head: 'Samir Najm', manager: 'Omar', supervisor: '', route: 'R9' }];
     const r = await json(await call('POST', '/hierarchy/sync/preview', { rows: one1, depts: { 'Samir Najm': 'new' } }));
@@ -455,5 +469,20 @@ describe('whole hierarchy from one file', () => {
     const cd = acc.accounts.find((a: Json) => a.username === 'commercial.director');
     expect(cd.roles.map((r: Json) => r.kind)).toEqual(['cd', 'cd']);
     await sidFor('commercial.director', made[0]!.password);
+  });
+});
+
+describe('delete many users', () => {
+  it('deletes the chosen accounts but keeps admins and the admin\'s own account', async () => {
+    const a = await addUser('u1');
+    const b = await addUser('u2');
+    const admin2 = await addUser('boss2', 'admin');
+    const me = (await one<{ id: number }>(env.DB, `SELECT id FROM users WHERE username = 'boss'`))!.id;
+    const res = await call('POST', '/users/delete-many', { ids: [a, b, admin2, me, mgrId] });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ deleted: 3, kept: 2 });
+    const left = await all<{ username: string }>(env.DB, `SELECT username FROM users WHERE deleted_at IS NULL ORDER BY username`);
+    expect(left.map((u) => u.username)).toEqual(['boss', 'boss2']);
+    expect((await call('POST', '/users/delete-many', { ids: 'all' })).status).toBe(400);
   });
 });

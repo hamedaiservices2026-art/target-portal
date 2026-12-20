@@ -1218,6 +1218,12 @@ export const CY = {
   cdSegMissing: ["No customer segment in the sales uploaded for {months}: {ssv} and {bulk} show no sales for these months. Upload these months' sales again with the Customer Segment column.", "لا توجد شريحة عميل في المبيعات المرفوعة لـ {months}: لا تظهر مبيعات {ssv} و{bulk} لهذه الأشهر. أعد رفع مبيعات هذه الأشهر مع عمود شريحة العميل."],
   cdCbHelp: ["{what} sales of this cell (its share of the pack's sales), and the target against them: green above, red below.", "مبيعات {what} لهذه الخلية (حصتها من مبيعات العبوة)، والهدف مقارنة بها: أخضر أعلى، أحمر أقل."],
   cdNtDirectHelp: ["You can type any pack's New Target: it is spread over the departments by their cases now, so the pack adds up.", "يمكنك كتابة الهدف الجديد لأي عبوة: يُوزّع على الإدارات حسب كمياتها الحالية فيبقى مجموع العبوة مطابقاً."],
+  urPickAll: ["Select all users (admins and you are not selected)", "تحديد كل المستخدمين (لا يشمل المدراء وحسابك)"],
+  urPicked: ["{n} user(s) selected.", "تم تحديد {n} مستخدم."],
+  urDeleteMany: ["Delete {n} selected", "حذف {n} محدد"],
+  urConfirmDeleteMany: ["Yes, delete {n} users", "نعم، احذف {n} مستخدم"],
+  urClearPick: ["Clear selection", "إلغاء التحديد"],
+  urDeletedMany: ["{n} user(s) deleted. Their places in the hierarchy are open again.", "تم حذف {n} مستخدم. أماكنهم في الهيكل أصبحت شاغرة."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

@@ -8,7 +8,7 @@ import { requireAdmin, requireUser, type AppEnv } from '../auth';
 import { h, p } from './handler';
 import { backupIndex, backupPage, listAudit } from '../services/export';
 import importRoutes from './imports';
-import { deleteUser, getPositions, listAccounts, listKaLinks, setEmployeeId, setEmployeeIds, setKaLink, setPositions, syncNextAccount, unlockUser, usernamesFromIds, usernamesFromIdsOnce } from '../services/accounts';
+import { deleteUser, deleteUsers, getPositions, listAccounts, listKaLinks, setEmployeeId, setEmployeeIds, setKaLink, setPositions, syncNextAccount, unlockUser, usernamesFromIds, usernamesFromIdsOnce } from '../services/accounts';
 import { applyHierarchySync, deleteHead, deleteHierarchy, listPeople, previewHierarchySync, removeKaFromOps } from '../services/hierarchySync';
 import monthRoutes from './months';
 import {
@@ -42,6 +42,7 @@ admin.delete('/api/admin/login-images/:id', h(async (c, db, me) => c.json(await 
 admin.get('/api/admin/accounts', h(async (c, db, me) => { await usernamesFromIdsOnce(db, me); return c.json(await listAccounts(db)); }));
 admin.post('/api/admin/users/:id/unlock', h(async (c, db, me) => c.json(await unlockUser(db, me, parseId(p(c, 'id'))))));
 admin.post('/api/admin/accounts/sync', h(async (c, db, me) => c.json(await syncNextAccount(db, me))));
+admin.post('/api/admin/users/delete-many', h(async (c, db, me, body) => c.json(await deleteUsers(db, me, await body()))));
 admin.delete('/api/admin/users/:id', h(async (c, db, me) => c.json(await deleteUser(db, me, parseId(p(c, 'id'))))));
 admin.get('/api/admin/positions', h(async (c, db) => c.json({ positions: await getPositions(db) })));
 admin.put('/api/admin/positions', h(async (c, db, me, body) => c.json(await setPositions(db, me, await body()))));
