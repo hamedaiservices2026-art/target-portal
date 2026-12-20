@@ -25,7 +25,7 @@ test('the CD types a Head\'s CSD total, then Save and split by pack moves the Ne
   await api('put', `/admin/users/${head.id}/cd`, { cd: ['ops'] });
   await api('put', `/admin/cycle/ops/${P}/settings`, {});
   const rows = ['2031-07', '2031-08', '2031-09'].map((month) => ({ month, routeCode: '314023', values: { CSD_CANS150: 30, CSD_CANS330: 60, CSD_NRB: 10, AquafinA_330: 10 } }));
-  await api('post', '/admin/data/ops/routes', { kind: 'sales', rows });
+  await api('post', '/admin/data/ops/routes', { kind: 'sales', rows: [...rows, { month: '2031-06', routeCode: '314023', values: { CSD_CANS150: 400 } }] });
   await page.reload();
   await page.getByRole('button', { name: 'Work out the New Target' }).click();
   await page.getByRole('button', { name: 'Send to the Commercial Director' }).click();
@@ -51,6 +51,12 @@ test('the CD types a Head\'s CSD total, then Save and split by pack moves the Ne
   await tgt.press('Tab');
   await expect(cd.getByTestId('dept-table').locator('tbody tr').filter({ hasText: 'Total CSD' })).toContainText('1,500');
   await expect(cd.getByTestId('pack-rem-CSD_CANS150')).toHaveText('0');
+  // Another month picked: the CSD total stays, its packs move to the new months' sales (CANS150 sold more in June).
+  const cans = cd.getByTestId('dept-table').locator('tbody tr').filter({ hasText: 'CSD_CANS150' }).getByLabel(/CSD_CANS150 New Target|Presell/).first();
+  const before = await cans.inputValue();
+  await cd.getByTestId('month-picker').locator('.cy-mp-row', { hasText: '2031' }).locator('label', { hasText: /Jun/ }).locator('input').check();
+  await expect(cans).not.toHaveValue(before);
+  await expect(cd.getByTestId('dept-table').locator('tbody tr').filter({ hasText: 'Total CSD' })).toContainText('1,500');
   await cdCtx.close();
   // head1 is a Head again (other files check that a Head cannot open the CD page).
   await api('put', `/admin/users/${head.id}/cd`, { cd: [] });

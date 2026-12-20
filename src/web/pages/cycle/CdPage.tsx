@@ -663,6 +663,23 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
     // New months: the split by sales is made again with them.
     const next = { ...work, avgMonths: m };
     if (!m.length) return setWork(next);
+    if (byCat) {
+      // By category: each category keeps its total; its packs (CAN, SSNR, MSPET…) by their share of the sales of
+      // the new months (every pack of the category with sales), then each pack to the Heads by their sales share.
+      const avg = (p: string) => m.reduce((a, mo) => a + Math.max(0, companyByMonth[mo]?.[p] ?? 0), 0) / m.length;
+      const sold = [...new Set(m.flatMap((mo) => Object.keys(companyByMonth[mo] ?? {})))];
+      const nt: Grid = { ...work.nt };
+      for (const c of CATEGORIES) {
+        const list = [...new Set([...Object.keys(nt), ...sold])].filter((p) => (cats.get(p) ?? 'LRB-Others') === c && ((nt[p] ?? 0) > 0 || avg(p) > 0));
+        const tgt = list.reduce((a, p) => a + Math.round(nt[p] ?? 0), 0);
+        const w = list.map(avg);
+        if (!tgt || !w.some((x) => x > 0)) continue;
+        const per = largestRemainder(list.map((p, i) => ({ key: p, value: w[i]! })), tgt);
+        for (const p of list) nt[p] = per[p] ?? 0;
+      }
+      const r = splitFor(next, l, nt, 'sales');
+      return setWork({ ...next, nt, splitNt: { ...nt }, dm: r.dm, basis: r.basis, catT: {} });
+    }
     const r = splitFor(next, l, work.nt, 'sales');
     keepCategoryTotals(r.dm, work.dm, work.nt, cols.flatMap((d) => d.chans.map((c): [string, string] => [d.id, c])), (p) => cats.get(p) ?? 'LRB-Others', subOf);
     setWork({ ...next, dm: r.dm, basis: r.basis, splitNt: { ...work.nt } });
