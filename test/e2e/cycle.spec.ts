@@ -153,10 +153,16 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(cell).toHaveValue(/^30$/);
   // The Total row of all categories.
   await expect(cd.getByTestId('cd-by-category').locator('tr.cd-cat-total')).toContainText('Total');
-  // Reset all categories: every pack back to the uploaded target.
+  // Reset all categories: a typed Total CSD stays and is split again by sales; Reset on the category drops it,
+  // and every pack is back to the uploaded target.
   await raise('500');
   await expect(cd.getByTestId('reset-all-cat')).toBeEnabled();
+  await cell.fill('400');
+  await cell.press('Tab');
   await cd.getByTestId('reset-all-cat').click();
+  await expect(csdTarget).toHaveValue(/^500$/);
+  await expect(cell).toHaveValue(/^500$/);
+  await cd.getByTestId('cat-reset-CSD').click();
   await expect(cell).toHaveValue(/^30$/);
   await expect(cd.getByTestId('reset-all-cat')).toBeDisabled();
   // A change of the split by department only (the target stays): Reset all categories undoes it too.
