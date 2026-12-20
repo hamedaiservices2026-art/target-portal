@@ -30,7 +30,10 @@ export function DeptColumnsStep({ org, onSaved }: { org: OrgDto; onSaved: () => 
   const d = draft ?? saved;
   const done = org.depts.length > 0 && org.depts.every((x) => x.channels.length > 0);
   const extra = [...new Set(Object.values(d).flat())].filter((c) => !STANDARD_CHANNELS.some((s) => s.toLowerCase() === c.toLowerCase()));
-  const all = [...STANDARD_CHANNELS, ...extra];
+  // Only the channels in use: a portal whose Heads have their own channels (ABP: SMALL FORMAT, LARGE FORMAT…)
+  // does not list the standard ones (TT DMM … WS); a portal with none yet starts from the standard list.
+  const used = Object.values(d).flat().map((c) => c.toLowerCase());
+  const all = extra.length && !STANDARD_CHANNELS.some((s) => used.includes(s.toLowerCase())) ? extra : [...STANDARD_CHANNELS, ...extra];
   const owner = (c: string) => Object.entries(d).find(([, list]) => list.some((x) => x.toLowerCase() === c.toLowerCase()))?.[0] ?? null;
 
   function toggle(dept: string, c: string, on: boolean) {
