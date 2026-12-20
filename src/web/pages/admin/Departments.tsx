@@ -5,6 +5,7 @@ import { api } from '../../api';
 import { errText, Field, LoadError, PageHead, useResource } from '../../components/AdminBits';
 import { t, useLang } from '../../i18n';
 import { TableWrap } from '../../components/TableWrap';
+import { tc } from '../../cycle/i18n';
 
 function Row({ d, onSaved }: { d: DepartmentDto; onSaved: (msg: string) => void }) {
   useLang();
@@ -13,6 +14,22 @@ function Row({ d, onSaved }: { d: DepartmentDto; onSaved: (msg: string) => void 
   const [name, setName] = useState(d.name);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [armDel, setArmDel] = useState(false);
+
+  /** Deletes the department with its tree, routes and month data (the people's accounts stay). */
+  async function remove() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api('DELETE', `/api/admin/departments/${d.id}`);
+      onSaved(tc('dpDeleted', { name: d.name }));
+    } catch (x) {
+      setErr(errText(x));
+    } finally {
+      setBusy(false);
+      setArmDel(false);
+    }
+  }
 
   async function save(e: Event) {
     e.preventDefault();
@@ -38,6 +55,11 @@ function Row({ d, onSaved }: { d: DepartmentDto; onSaved: (msg: string) => void 
         <td class="s act">
           <button type="button" class="btn" onClick={() => setEditing(true)}>{t('adEdit')}</button>
           <a class="btn" href={`/admin/hierarchy?dept=${d.id}`}>{t('adOpenTree')}</a>
+          {armDel
+            ? <><button type="button" class="btn danger" data-testid="dept-confirm-delete" disabled={busy} onClick={() => void remove()}>{tc('dpConfirmDelete')}</button>
+                <button type="button" class="btn" onClick={() => setArmDel(false)}>{t('dsCancel')}</button></>
+            : <button type="button" class="btn danger" data-testid="dept-delete" title={tc('dpDeleteHelp')} onClick={() => setArmDel(true)}>{tc('dpDelete')}</button>}
+          {err && <div class="alert" role="alert">{err}</div>}
         </td>
       </tr>
     );

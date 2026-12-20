@@ -1228,6 +1228,10 @@ export const CY = {
   dcAddColBtn: ["Add column", "إضافة عمود"],
   upTargetDepHelp: ["The target by pack and Dep (sheet \"Format\"): Packages, the month, the Dep row and the channel row (MT, SSV, TOTAL…). A channel column goes to the Head whose column has that name (MT, SSV); a Dep's total is shared by its Heads as their sales contribution of the average months.", "الهدف حسب العبوة والقسم (ورقة \"Format\"): العبوات، الشهر، صف الأقسام وصف القنوات (MT, SSV, TOTAL…). عمود القناة يذهب للرئيس الذي يحمل عموده نفس الاسم (MT, SSV)؛ وإجمالي القسم يوزع على رؤسائه حسب مساهمتهم في المبيعات لأشهر المتوسط."],
   sheetRead: ["Sheet {sheet}:", "الورقة {sheet}:"],
+  dpDelete: ["Delete", "حذف"],
+  dpConfirmDelete: ["Yes, delete it with its tree and routes", "نعم، احذفه مع الهيكل والمسارات"],
+  dpDeleteHelp: ["Deletes the department, its tree, its routes and its month data. The people's accounts stay (delete them on Users).", "يحذف القسم وهيكله ومساراته وبيانات أشهره. حسابات الأشخاص تبقى (احذفها من صفحة المستخدمين)."],
+  dpDeleted: ["{name} was deleted.", "تم حذف {name}."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],
