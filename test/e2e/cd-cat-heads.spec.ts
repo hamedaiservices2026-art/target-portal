@@ -45,6 +45,15 @@ test('the CD types a Head\'s CSD total, then Save and split by pack moves the Ne
   await expect(cd.getByTestId('dept-table').locator('tbody tr').filter({ hasText: 'Total CSD' })).toContainText('1,000');
   await expect(cd.getByRole('status').filter({ hasText: 'Saved' }).first()).toBeVisible();
   await cd.waitForLoadState('networkidle');
+  // A pack of the Head changed in the table by pack: the Head's Total CSD row shows the cases left to reach its total.
+  const pc = cd.getByTestId('dept-table').getByLabel(/^CSD_CANS150 (?!New Target)/).first();
+  const pv = Number((await pc.inputValue()).replace(/[^0-9.-]/g, ''));
+  await pc.fill(String(pv - 50));
+  await pc.press('Tab');
+  await expect(cd.getByTestId('dept-table').locator('[data-testid^="dept-cat-gap-CSD-"]').first()).toContainText('50 cases left to reach the total');
+  await pc.fill(String(pv));
+  await pc.press('Tab');
+  await expect(cd.getByTestId('dept-table').locator('[data-testid^="dept-cat-gap-CSD-"]')).toHaveCount(0);
   // The CSD Target typed: every CSD pack by its share of the CSD sales, so the packs add up to it.
   const tgt = cd.getByTestId('cd-by-category').getByLabel('CSD Target', { exact: true });
   await tgt.fill('1500');

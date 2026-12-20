@@ -230,6 +230,8 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
     // A sub row (CAN, SSNR…) keeps the category total; any other change (uplift) drops it.
     const fix = { ...(work.catFix ?? {}) };
     if (isCat(key)) fix[key] = Math.max(0, Math.round(n));
+    // A sub row changed first: its category keeps the total it had before.
+    else if (key.includes('/')) { const c = key.split('/')[0]!; fix[c] ??= inCat(c as Category).reduce((a, p) => a + (work.nt[p] ?? 0), 0); }
     else if (!key.includes('/')) for (const p of list) delete fix[cats.get(p) ?? 'LRB-Others'];
     return { ...work, nt, splitNt: { ...nt }, dm, catT: dropCatT(list, work.catT), catFix: fix };
   }

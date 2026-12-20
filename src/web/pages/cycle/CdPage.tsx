@@ -502,8 +502,8 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
     if (!isCatTotal(r)) return null;
     const want = work.catT?.[d]?.[c]?.[catOfRow(r) as Category];
     if (want === undefined || want === now) return null;
-    const g = now - want;
-    return <div class="small warn-text" data-testid={`dept-cat-gap-${catOfRow(r)}-${d}-${c}`} title={tc('catGapHelp')}>{tc('catGap', { n: `${g > 0 ? '+' : ''}${fmtNum(g)}` })}</div>;
+    const left = want - now;
+    return <div class="small warn-text" data-testid={`dept-cat-gap-${catOfRow(r)}-${d}-${c}`} title={tc('catGapHelp')}>{tc(left > 0 ? 'catLeft' : 'catOver', { n: fmtNum(Math.abs(left)) })}</div>;
   };
   const deptCols = cols.flatMap((d) => d.chans.map((c): [string, string] => [d.id, c]));
   const catRef = (c: Category) => {
@@ -610,7 +610,8 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
       if (!list.length) continue;
       const typed = Object.values(w.catT).some((ch) => Object.values(ch).some((g) => g[c] !== undefined));
       if (!typed) continue;
-      const heads = list.reduce((s, p) => s + Object.values(w.dm).reduce((a, ch) => a + Object.values(ch).reduce((b, g) => b + (g[p] ?? 0), 0), 0), 0);
+      // Each Head's (channel's) category total typed, else its packs now.
+      const heads = Object.entries(w.dm).reduce((a, [d, ch]) => a + Object.entries(ch).reduce((b, [cc, g]) => b + (w.catT?.[d]?.[cc]?.[c] ?? list.reduce((x, p) => x + (g[p] ?? 0), 0)), 0), 0);
       const tgt = list.reduce((s, p) => s + (nt[p] ?? 0), 0);
       if (heads === tgt) continue;
       const avg = list.map((p) => Math.max(0, companyBench(p).avg));
@@ -621,6 +622,15 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
       moved = true;
     }
     return moved ? { ...w, nt, splitNt: { ...nt } } : w;
+  }
+  function headCatTotals(w: CdWork): NonNullable<CdWork['catT']> {
+    const out: NonNullable<CdWork['catT']> = {};
+    for (const [d, ch] of Object.entries(w.dm)) for (const [c, g] of Object.entries(ch)) for (const [p, v] of Object.entries(g)) {
+      const cat = cats.get(p) ?? 'LRB-Others';
+      const o = ((out[d] ??= {})[c] ??= {});
+      o[cat] = (o[cat] ?? 0) + (v ?? 0);
+    }
+    return out;
   }
   function splitWork(how: How, from: CdWork = work): CdWork {
     const work = from;
@@ -637,7 +647,10 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
     // typed is saved as uploaded: it is not split again by sales.
     const uploaded = Object.keys(work.nt).length > 0 && Object.keys(work.nt).every((p) => (work.basis?.[p] ?? '').startsWith('uploaded'));
     // Heads' category totals typed beyond the Target: the Target follows them (packs by sales contribution) first.
-    const next = uploaded && !work.catT ? work : splitWork('sales', catTargetsFromHeads(work));
+    const split = uploaded && !work.catT ? work : splitWork('sales', catTargetsFromHeads(work));
+    // Each Head's (channel's) category totals as split: they stay, so a change of a pack in the table by pack
+    // shows on the category's total row how many cases that Head still needs to reach its total.
+    const next = byCat ? { ...split, catT: headCatTotals(split) } : split;
     setWork(next);
     void onSave?.(next);
   }
