@@ -44,4 +44,6 @@ test('the CD types a Head\'s CSD total, then Save and split by pack moves the Ne
   await expect(cd.getByTestId('pack-rem-CSD_CANS150')).toHaveText('0');
   await expect(cd.getByTestId('dept-table').locator('tbody tr').filter({ hasText: 'Total CSD' })).toContainText('1,000');
   await cdCtx.close();
+  // head1 is a Head again (other files check that a Head cannot open the CD page).
+  await api('put', `/admin/users/${head.id}/cd`, { cd: [] });
 });
