@@ -481,8 +481,10 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
   function setPackNt(p: string, n: number) {
     const v = Math.max(0, Math.round(n));
     const keys = cols.flatMap((d) => d.chans.map((c) => ({ key: `${d.id}\u0000${c}`, d: d.id, c })));
-    let w = keys.map((k) => Math.max(0, work.dm[k.d]?.[k.c]?.[p] ?? 0));
-    if (!w.some((x) => x > 0)) { const sp = splitFor(work, l, { [p]: v }, 'sales').dm; w = keys.map((k) => sp[k.d]?.[k.c]?.[p] ?? 0); }
+    // The pack's new target goes to the Heads by their sales contribution of the pack (else as split now).
+    const sp = splitFor(work, l, { [p]: v }, 'sales').dm;
+    let w = keys.map((k) => Math.max(0, sp[k.d]?.[k.c]?.[p] ?? 0));
+    if (!w.some((x) => x > 0)) w = keys.map((k) => Math.max(0, work.dm[k.d]?.[k.c]?.[p] ?? 0));
     if (!w.some((x) => x > 0)) w = keys.map(() => 1);
     const per = largestRemainder(keys.map((k, i) => ({ key: k.key, value: w[i]! })), v);
     const dm = structuredClone(work.dm);

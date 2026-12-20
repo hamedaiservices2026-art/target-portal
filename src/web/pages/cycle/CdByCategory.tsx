@@ -191,9 +191,25 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
     const per = largestRemainder(list.map((p, i) => ({ key: p, value: w[i]! })), Math.max(0, Math.round(n)));
     const dm = structuredClone(work.dm);
     const nt = { ...work.nt };
+    // A total typed on the row: each pack's new target goes to the Heads by their sales contribution of that pack.
+    const done = new Set<string>();
+    if (bySales && salesSplit) {
+      const sp = salesSplit(Object.fromEntries(list.map((p) => [p, per[p] ?? 0])));
+      for (const p of list) {
+        const v = per[p] ?? 0;
+        const got = heads.reduce((a, h) => a + h.chans.reduce((b, c) => b + (sp[h.id]?.[c]?.[p] ?? 0), 0), 0);
+        if (got !== v) continue; // no sales of this pack: it keeps its split, resized below
+        for (const h of heads) for (const c of h.chans) {
+          const x = sp[h.id]?.[c]?.[p] ?? 0;
+          if (x || dm[h.id]?.[c]?.[p] !== undefined) ((dm[h.id] ??= {})[c] ??= {})[p] = x;
+        }
+        nt[p] = v;
+        done.add(p);
+      }
+    }
     for (const p of list) {
       const v = per[p] ?? 0;
-      if (v === (work.nt[p] ?? 0)) continue;
+      if (done.has(p) || v === (work.nt[p] ?? 0)) continue;
       // A pack with no split yet goes to the Heads evenly (first channel of each).
       if (!heads.some((h) => val(p, h) > 0)) heads.forEach((h) => { const c = h.chans[0]; if (c) ((dm[h.id] ??= {})[c] ??= {})[p] = 1; });
       rescalePack(dm, p, v);
