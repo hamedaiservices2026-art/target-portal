@@ -69,6 +69,20 @@ const sharedGrp = (d: OrgDept) => {
   return g && !/^(tt|mt|horeca|ws|non.?retail|kam|kae)$/i.test(g) ? g : '';
 };
 
+/**
+ * The hierarchy file's Deps (SMALL FORMAT with five Heads…): each Dep with the channels of its Heads, in Head order.
+ * Empty when the portal has none (the ABC set-up with TT / MT channels).
+ */
+export function depGroups(depts: OrgDept[]): { dep: string; chans: string[] }[] {
+  const out = new Map<string, string[]>();
+  for (const d of depts) {
+    const g = sharedGrp(d);
+    if (!g) continue;
+    out.set(g, [...(out.get(g) ?? []), ...d.channels.map((c) => c.channel)]);
+  }
+  return [...out].map(([dep, chans]) => ({ dep, chans }));
+}
+
 /** Departments and their channels in the order of the department target file (one column per department without channels). */
 export function orderedDeptCols(depts: OrgDept[], none: string): DeptCol[] {
   const sorted = depts

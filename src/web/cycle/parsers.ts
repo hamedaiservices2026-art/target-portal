@@ -249,6 +249,103 @@ export function parseChannelGrid(rows: unknown[][], channels: string[], idx: Pac
   return { byChannel, abc, checks };
 }
 
+// ---------- New Target by pack and Dep (the hierarchy file's Deps: LARGE FORMAT, SMALL FORMAT…) ----------
+
+export type DepGrid = { byDep: Record<string, Record<string, number>>; bySub: Record<string, Record<string, Record<string, number>>>; total: Record<string, number>; checks: Check[] };
+
+/**
+ * Packages | the month on the first row; the Deps on the next row (a Dep over several columns is written once,
+ * often merged); the channel row under them (MT, SSV, TOTAL…). A Dep's value is its TOTAL column, else the sum of
+ * its columns. A column under a name that is no Dep (FRANCHISE TOTAL) is the grand total, used only to check.
+ * Rows with no known pack (the LRB total at the bottom, Total …) are skipped.
+ */
+export function parseDepGrid(rows: unknown[][], deps: string[], idx: PackIndex): DepGrid {
+  const key = (s: unknown) => squash(s).replace(/[^a-z0-9]/g, '');
+  // WHOLESALER in the file and WHOLESALE in the hierarchy are one Dep.
+  const depOf = (s: unknown): string | null => {
+    const k = key(s);
+    if (!k) return null;
+    return deps.find((d) => key(d) === k) ?? deps.find((d) => k.startsWith(key(d)) || key(d).startsWith(k)) ?? null;
+  };
+  let dRow = -1;
+  for (let i = 0; i < Math.min(rows.length, 15); i++) {
+    const r = rows[i];
+    if (Array.isArray(r) && r.some((c) => depOf(c))) { dRow = i; break; }
+  }
+  if (dRow < 0) return { byDep: {}, bySub: {}, total: {}, checks: [{ level: 'error', text: `No row with the Dep names (${deps.join(', ')}) was found.` }] };
+  const depRow = rows[dRow]!;
+  const subRow = (Array.isArray(rows[dRow + 1]) ? rows[dRow + 1] : []) as unknown[];
+  const width = Math.max(depRow.length, subRow.length);
+  // The pack column: the first column with known packs under the header.
+  let packCol = 0;
+  for (let c = 0; c < width; c++) if (rows.slice(dRow + 2, dRow + 12).some((r) => Array.isArray(r) && idx.get(packKey(cellText(r[c]))))) { packCol = c; break; }
+  // Each column's owner: the last name written on the Dep row at or before it.
+  const cols = new Map<string, { tot: number | null; parts: number[] }>();
+  const grand: number[] = [];
+  const strange: string[] = [];
+  let owner: string | null = null;
+  let other = false;
+  for (let c = 0; c < width; c++) {
+    if (c === packCol) continue;
+    const head = cellText(depRow[c]);
+    if (head) { owner = depOf(head); other = !owner; if (other) strange.push(head); }
+    const sub = cellText(subRow[c]);
+    if (!sub && !head) continue;
+    if (other || !owner) { if (/total/i.test(sub) || /total/i.test(head)) grand.push(c); continue; }
+    const e = cols.get(owner) ?? { tot: null, parts: [] };
+    if (/total/i.test(sub)) e.tot ??= c; else e.parts.push(c);
+    cols.set(owner, e);
+  }
+  const byDep: Record<string, Record<string, number>> = {};
+  const bySub: Record<string, Record<string, Record<string, number>>> = {};
+  const total: Record<string, number> = {};
+  const unknown = new Map<string, number>();
+  let off = 0;
+  for (const r of rows.slice(dRow + 2)) {
+    if (!Array.isArray(r)) continue;
+    const name = cellText(r[packCol]);
+    if (!name || isSubtotal(name)) continue;
+    const code = idx.get(packKey(name));
+    const vals: [string, number][] = [];
+    for (const [dep, e] of cols) {
+      const n = e.tot !== null ? cellNumber(r[e.tot]) ?? 0 : e.parts.reduce((a, c) => a + (cellNumber(r[c]) ?? 0), 0);
+      vals.push([dep, n]);
+    }
+    if (!code) {
+      // The category total rows (LRB, CSD…) are not packs: left out quietly.
+      if (!/^(lrb|csd|water|lrb.?others|all)$/i.test(name.trim())) unknown.set(name, (unknown.get(name) ?? 0) + vals.reduce((a, [, n]) => a + n, 0));
+      continue;
+    }
+    // The channel columns of a Dep (LARGE FORMAT: MT, SSV), kept apart: a Head whose channel has that name takes it.
+    for (const [dep, e] of cols) for (const c of e.parts) {
+      const n = cellNumber(r[c]);
+      const sub = cellText(subRow[c]);
+      if (!n || !sub) continue;
+      const g = ((bySub[dep] ??= {})[sub] ??= {});
+      g[code] = (g[code] ?? 0) + n;
+    }
+    let sum = 0;
+    for (const [dep, n] of vals) {
+      if (!n) continue;
+      (byDep[dep] ??= {})[code] = (byDep[dep]![code] ?? 0) + n;
+      sum += n;
+    }
+    const g = grand.length ? cellNumber(r[grand[grand.length - 1]!]) : null;
+    if (g !== null) { total[code] = (total[code] ?? 0) + g; if (Math.abs(g - sum) > 2) off++; }
+  }
+  // Whole cases, each Dep keeping its total.
+  for (const d of Object.keys(byDep)) byDep[d] = roundKeepTotal(byDep[d]!);
+  for (const subs of Object.values(bySub)) for (const k of Object.keys(subs)) subs[k] = roundKeepTotal(subs[k]!);
+  const checks: Check[] = [...unknownTargetPacks(unknown)];
+  const missing = deps.filter((d) => !cols.has(d));
+  if (missing.length) checks.push({ level: 'warning', text: `Dep column(s) not in the file: ${missing.join(', ')} (taken as 0).` });
+  // The last name that is no Dep is the grand total (FRANCHISE); any other is a Dep the portal does not have.
+  if (strange.length > 1) checks.push({ level: 'warning', text: `Column(s) not matched to a Dep of the hierarchy and not read: ${strange.slice(0, -1).join(', ')}. Deps: ${deps.join(', ')}.` });
+  if (off) checks.push({ level: 'warning', text: `${off} pack(s): the Deps do not add up to the total column. The Dep numbers are used.` });
+  if (!Object.keys(byDep).length) checks.push({ level: 'error', text: 'No pack target was read.' });
+  return { byDep, bySub, total, checks };
+}
+
 // ---------- step 2C (Key Accounts): New Target by pack, KAM and KAE ----------
 
 export type NewTargetByLeaf = {

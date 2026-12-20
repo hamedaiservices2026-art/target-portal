@@ -33,9 +33,12 @@ export function DeptColumnsStep({ org, onSaved }: { org: OrgDto; onSaved: () => 
   // Only the channels in use: a portal whose Heads have their own channels (ABP: SMALL FORMAT, LARGE FORMAT…)
   // does not list the standard ones (TT DMM … WS); a portal with none yet starts from the standard list.
   const used = Object.values(d).flat().map((c) => c.toLowerCase());
-  const [showStd, setShowStd] = useState(false);
-  const hideStd = !showStd && extra.length > 0 && !STANDARD_CHANNELS.some((s) => used.includes(s.toLowerCase()));
-  const all = hideStd ? extra : [...STANDARD_CHANNELS, ...extra];
+  // Columns the admin adds by name (ABP: MT for one LARGE FORMAT Head, SSV for the other, as in the target file).
+  const [added, setAdded] = useState<string[]>([]);
+  const [newCol, setNewCol] = useState('');
+  const base = extra.length > 0 && !STANDARD_CHANNELS.some((s) => used.includes(s.toLowerCase())) ? extra : [...STANDARD_CHANNELS, ...extra];
+  const all = [...base, ...added.filter((a) => !base.some((b) => b.toLowerCase() === a.toLowerCase()))];
+  const addCol = () => { const v = newCol.trim(); if (v && v.length <= 60) setAdded([...added, v]); setNewCol(''); };
   const owner = (c: string) => Object.entries(d).find(([, list]) => list.some((x) => x.toLowerCase() === c.toLowerCase()))?.[0] ?? null;
 
   function toggle(dept: string, c: string, on: boolean) {
@@ -123,7 +126,9 @@ export function DeptColumnsStep({ org, onSaved }: { org: OrgDto; onSaved: () => 
         {notMatched.length > 0 && <div class="banner warn small">{tc('dcNotMatched', { list: notMatched.join('; ') })}</div>}
         <div class="toolbar">
           <label class="btn">{tc('dcReadFile')}<input type="file" accept=".xlsx,.xls" class="visually-hidden" data-testid="dc-file" onChange={readFile} /></label>
-          {hideStd && <button type="button" class="btn link" data-testid="dc-show-std" onClick={() => setShowStd(true)}>{tc('dcShowStd', { list: STANDARD_CHANNELS.join(', ') })}</button>}
+          <input type="text" class="small" aria-label={tc('dcAddCol')} placeholder={tc('dcAddCol')} data-testid="dc-new-col" value={newCol} maxLength={60}
+            onInput={(e) => setNewCol(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') addCol(); }} />
+          <button type="button" class="btn" data-testid="dc-add-col" disabled={!newCol.trim()} onClick={addCol}>{tc('dcAddColBtn')}</button>
           <span class="spacer" />
           {draft && <button type="button" class="btn" onClick={() => { setDraft(null); setNotMatched([]); }}>{tc('undoAll')}</button>}
           <button type="button" class="btn primary" data-testid="dc-save" disabled={busy || !draft} onClick={() => void save()}>{tc('save')}</button>

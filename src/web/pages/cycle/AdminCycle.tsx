@@ -21,7 +21,7 @@ import type { DataStatus, OrgDto } from '../../../worker/services/cycleData';
 import type { KaLink } from '../../../worker/services/accounts';
 import { KaCalcTab } from './KaCalc';
 import { DeptColumnsStep } from './DeptColumns';
-import { deptColumns, orderedDeptCols } from '../../cycle/deptOrder';
+import { depGroups, deptColumns, orderedDeptCols } from '../../cycle/deptOrder';
 import { NextStep, type TabId } from './NextStep';
 import type { ExportResult } from '../../../worker/services/export';
 import { api } from '../../api';
@@ -29,12 +29,12 @@ import { ConfirmButton, errText, PageHead } from '../../components/AdminBits';
 import { readSheet, readSheets } from '../../excel';
 import { fmtDateTime } from '../../format';
 import { fmtNum, useLang } from '../../i18n';
-import { catMap, cdRows, defaultDeptSplit, NO_CHANNEL, prevTargetMonths, startNewTarget, subMap, sumCat, total, withSalesPacks, type Grid, type NtSource } from '../../cycle/compute';
+import { catMap, cdRows, defaultDeptSplit, groupSales, NO_CHANNEL, salesChannelKey, splitDepBySales, prevTargetMonths, startNewTarget, subMap, sumCat, total, withSalesPacks, type Grid, type NtSource } from '../../cycle/compute';
 import { hasLayout } from '../../../shared/calc/packOrder';
 import { tc } from '../../cycle/i18n';
 import { clearRouteCache, getCycle, getOrg, loadMonthData, loadRouteData, useAsync } from '../../cycle/load';
 import {
-  fileLayout, packIndex, parseAop, parsePeopleIds, parseChannelGrid, parseNewTargetByLeaf, parseNewTargetByPack, parsePrevTargets, parseKamTtSales, parseAopByDept, parseSales, sheetMonth,
+  fileLayout, packIndex, parseAop, parseDepGrid, parsePeopleIds, parseChannelGrid, parseNewTargetByLeaf, parseNewTargetByPack, parsePrevTargets, parseKamTtSales, parseAopByDept, parseSales, sheetMonth,
   type Check, type FileRow, type RouteMonthData,
 } from '../../cycle/parsers';
 import { Checks, defaultPeriod, rowColour, PacksAdded, PacksVersion, downloadCsv, fmtCases, NumCell, Section, Tabs, writeWorkbook, WsPeriod } from '../../cycle/ui';
@@ -1132,6 +1132,8 @@ function StartTab({ ws, period, l, reload, part }: { ws: Workspace; period: stri
   const of = done.length;
   // Uploaded files › Upload target: by pack, or by pack and department.
   const [targetUp, setTargetUp] = useState<'pack' | 'dept'>('pack');
+  // The hierarchy file's Deps (ABP): the target by department file is by Dep.
+  const deps = depGroups(org.depts);
   const targetChoice = (
     <div class="toolbar" role="radiogroup" aria-label={tc('upTargetBy')} data-testid="target-upload-by">
       <b class="small">{tc('upTargetBy')}</b>
@@ -1141,6 +1143,34 @@ function StartTab({ ws, period, l, reload, part }: { ws: Workspace; period: stri
     </div>
   );
   const tuLoaded = status.some((x) => x.kind === 'target_upload' && x.month === period);
+  // The target by pack and Dep (ABP), for Operation (Format sheet) and Key Accounts (Delivery sheet).
+  const depStep = !deps.length ? null : (
+              <UploadStep key="tu-dep" ws={ws} clearKind={{ table: 'months', kind: 'target_upload' }} n={3} title={tc('upTargetTitle')} help={tc('upTargetDepHelp')} template={() => T.newTargetByDep(org, period)} done={tuLoaded} locked={false} multiSheet
+                parse={({ sheets }) => {
+                  // Operation: the "Format" sheet; Key Accounts: the "Delivery" sheet; else the first sheet.
+                  const sh = sheets!.find((x) => (ka ? /deliver/i : /format/i).test(x.sheet)) ?? sheets![0]!;
+                  const r = parseDepGrid(sh.data, deps.map((d) => d.dep), idx);
+                  const byPack: Grid = {};
+                  for (const g of Object.values(r.byDep)) for (const [p, v] of Object.entries(g)) byPack[p] = (byPack[p] ?? 0) + v;
+                  const per = deps.map((d) => `${d.dep} ${fmtNum(total(r.byDep[d.dep] ?? {}))}`).join(' · ');
+                  return { checks: [{ level: 'info' as const, text: `${tc('sheetRead', { sheet: sh.sheet })} ${per}` }, ...r.checks], summary: tc('sumPacks', { n: Object.keys(byPack).length, total: fmtNum(total(byPack)) }), payload: { by: 'dept', byPack, byDep: r.byDep, bySub: r.bySub, layout: fileLayout(sh.data, idx) } };
+                }}
+                upload={async (payload, file) => {
+                  // Each Head of a Dep gets its share by sales contribution (the average months of the cycle).
+                  const x = payload as { byPack: Grid; byDep: Record<string, Grid>; bySub: Record<string, Record<string, Grid>>; layout: FileRow[] };
+                  const sales = await loadRouteData(ws, 'sales', cycle.settings.avgMonths);
+                  const byKey = groupSales(sales.data, salesChannelKey(org));
+                  const keyOf = new Map(org.depts.flatMap((d) => d.channels.map((c) => [c.channel, `${d.id}\u0000${c.channel}`] as const)));
+                  const salesOf = (c: string) => { const g: Grid = {}; for (const mo of Object.values(byKey)) for (const [p, n] of Object.entries(mo[keyOf.get(c) ?? ''] ?? {})) g[p] = (g[p] ?? 0) + n; return g; };
+                  const byChannel = splitDepBySales(x.byDep, deps, salesOf, (p) => cats.get(p) ?? 'LRB-Others', x.bySub);
+                  // The packs' totals are what the Heads got (MT and SSV are rounded on their own).
+                  const byPack: Grid = {};
+                  for (const g of Object.values(byChannel)) for (const [p, v] of Object.entries(g)) byPack[p] = (byPack[p] ?? 0) + v;
+                  return after(tc('savedMonths', { n: await uploadMonths(ws, 'target_upload', { [period]: { by: 'dept', byPack, byChannel, byDep: x.byDep, bySub: x.bySub, layout: x.layout, file } }) }));
+                }}>
+                {ka ? null : targetChoice}
+              </UploadStep>
+  );
   // Uploaded files › AOP: upload it by pack, or by pack and department.
   const [aopUp, setAopUp] = useState<'pack' | 'dept'>(cycle.settings.aopBy === 'dept' ? 'dept' : 'pack');
   const aopChoice = (
@@ -1257,6 +1287,7 @@ function StartTab({ ws, period, l, reload, part }: { ws: Workspace; period: stri
             }} />
           {ka ? (
             <>
+            {depStep}
             <UploadStep ws={ws} clearKind={{ table: 'routes', kind: 'prev_target' }} n={2} title={tc('stepPrevKa')} help={tc('stepPrevKaHelp')} template={() => T.kaPrevTargets(org, period)} done={prevDone} locked={false}
               loaded={prevLoaded(status, 'prev_target')}
               parse={({ rows }) => {
@@ -1293,6 +1324,9 @@ function StartTab({ ws, period, l, reload, part }: { ws: Workspace; period: stri
                 {targetChoice}
               </UploadStep>
             ) : (
+              deps.length ? (
+              depStep
+              ) : (
               <UploadStep key="tu-dept" ws={ws} clearKind={{ table: 'months', kind: 'target_upload' }} n={3} title={tc('upTargetTitle')} help={tc('upTargetFileHelp')} template={() => T.newTargetByDept(org, period)} done={tuLoaded} locked={false}
                 parse={({ rows }) => {
                   const r = parseChannelGrid(rows!, channels, idx, groups);
@@ -1303,6 +1337,7 @@ function StartTab({ ws, period, l, reload, part }: { ws: Workspace; period: stri
                 upload={async (payload, file) => after(tc('savedMonths', { n: await uploadMonths(ws, 'target_upload', { [period]: { ...(payload as object), file } }) }))}>
                 {targetChoice}
               </UploadStep>
+              )
             )}
             <UploadStep ws={ws} clearKind={{ table: 'months', kind: 'dept_channel' }} n={4} title={tc('stepPrevDept')} help={tc('stepPrevDeptHelp')} template={() => T.deptChannelTargets(org, period)} done={prevDone} locked={false} multiSheet
               loaded={prevLoaded(status, 'dept_channel')}

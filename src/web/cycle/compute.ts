@@ -1002,3 +1002,39 @@ export function channelFixed(args: {
   }
   return out;
 }
+
+/**
+ * A Dep's target (SMALL FORMAT) shared by its Heads' channels as their sales contribution: of the pack, else of
+ * the pack's category, else of all their sales, else equally. Whole cases; each pack keeps the Dep's number.
+ */
+export function splitDepBySales(byDep: Record<string, Grid>, groups: { dep: string; chans: string[] }[], salesOf: (chan: string) => Grid, catOf: (p: string) => string,
+  bySub: Record<string, Record<string, Grid>> = {}): Record<string, Grid> {
+  const out: Record<string, Grid> = {};
+  const k = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  for (const { dep, chans } of groups) {
+    for (const c of chans) out[c] ??= {};
+    // The file's own channel columns (LARGE FORMAT: MT, SSV), when every one of them is a channel of the Dep: as written.
+    const subs = Object.entries(bySub[dep] ?? {});
+    const own = subs.map(([name, g]) => [chans.find((c) => k(c) === k(name)), g] as const);
+    if (subs.length && own.every(([c]) => c)) {
+      for (const [c, g] of own) for (const [p, n] of Object.entries(g)) out[c!]![p] = (out[c!]![p] ?? 0) + n;
+      continue;
+    }
+    const g = byDep[dep];
+    if (!g || !chans.length) continue;
+    const s = chans.map((c) => salesOf(c));
+    const catSum = (x: Grid, cat: string) => Object.entries(x).reduce((a, [p, n]) => a + (catOf(p) === cat ? Math.max(0, n) : 0), 0);
+    const all = s.map((x) => Object.values(x).reduce((a, n) => a + Math.max(0, n), 0));
+    for (const [p, n] of Object.entries(g)) {
+      if (!n) continue;
+      let w = s.map((x) => Math.max(0, x[p] ?? 0));
+      if (!w.some((v) => v > 0)) w = s.map((x) => catSum(x, catOf(p)));
+      if (!w.some((v) => v > 0)) w = all;
+      if (!w.some((v) => v > 0)) w = chans.map(() => 1);
+      const target = Math.round(n);
+      const parts = largestRemainder(chans.map((c, i) => ({ key: c, value: w[i]! })), Math.max(0, target));
+      for (const c of chans) if (parts[c]) out[c]![p] = parts[c]!;
+    }
+  }
+  return out;
+}

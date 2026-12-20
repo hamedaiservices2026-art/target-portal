@@ -7,7 +7,7 @@ import type { Workspace } from '../../worker/auth';
 import { packKey } from '../../shared/calc/packs';
 import { subMap, type Org } from './compute';
 import { kamNodes } from './kaTt';
-import { deptColumns, orderedDeptCols } from './deptOrder';
+import { depGroups, deptColumns, orderedDeptCols } from './deptOrder';
 
 type Cell = { value: string | number; type?: unknown; fontWeight?: 'bold'; format?: string } | null;
 type Sheet = { sheet: string; data: Cell[][] };
@@ -170,6 +170,42 @@ export function channelGridSheet(org: Org, sheet: string, title: string | null):
 /** Step 2B: New Target by pack & department (the CD's split starts from these numbers). */
 export function newTargetByDept(org: Org, period: string): Promise<void> {
   return save(`new_target_by_pack_and_department_${period}.xlsx`, [channelGridSheet(org, 'New target', null)]);
+}
+
+/**
+ * The target by pack and Dep (ABP layout), sheet "Format": Packages | month on row 1, the Deps on row 2, the
+ * channel row under them (a Dep whose Heads have their own column names, such as MT and SSV, gets those and a
+ * TOTAL; any other Dep one TOTAL), then a grand TOTAL; a Total row at the bottom.
+ */
+export function newTargetByDep(org: Org, period: string): Promise<void> {
+  const deps = depGroups(org.depts);
+  const headName = new Set(org.depts.map((d) => d.name.toLowerCase()));
+  type Col = { dep: string; label: string; sums?: number[] };
+  const cols: Col[] = [];
+  for (const g of deps) {
+    const own = g.chans.filter((c) => !headName.has(c.toLowerCase()));
+    const first = cols.length + 1;
+    for (const c of own) cols.push({ dep: g.dep, label: c });
+    cols.push({ dep: own.length ? '' : g.dep, label: 'TOTAL', ...(own.length ? { sums: own.map((_, i) => first + i) } : {}) });
+  }
+  const depTotals = cols.map((c, i) => ({ c, i: i + 1 })).filter((x) => x.c.label === 'TOTAL').map((x) => x.i);
+  const month = new Date(`${period}-01T00:00:00Z`).toLocaleString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const data: Cell[][] = [];
+  data.push([bold('Packages'), bold(month)]);
+  data.push([null, ...cols.map((c, i) => (c.dep && (i === 0 || cols[i - 1]!.dep !== c.dep) ? bold(c.dep) : null)), bold('TOTAL')]);
+  data.push([null, ...cols.map((c) => bold(c.label)), bold('TOTAL')]);
+  const packs = templatePacks(org);
+  packs.forEach((p, k) => {
+    const row = 4 + k;
+    data.push([
+      str(p.code),
+      ...cols.map((c) => (c.sums ? formula(c.sums.map((i) => `${colName(i)}${row}`).join('+')) : num(0))),
+      formula(depTotals.map((i) => `${colName(i)}${row}`).join('+') || '0'),
+    ]);
+  });
+  const last = 3 + packs.length;
+  data.push([bold('Total'), ...Array.from({ length: cols.length + 1 }, (_, j) => ({ value: `SUM(${colName(j + 1)}4:${colName(j + 1)}${last})`, type: 'Formula', fontWeight: 'bold' as const }))]);
+  return save(`new_target_by_pack_and_dep_${period}.xlsx`, [{ sheet: 'Format', data }]);
 }
 
 /** Previous targets by department: one sheet per month (named like "Oct-26"), the 3 months before the target month. */
