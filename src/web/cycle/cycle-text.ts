@@ -1236,6 +1236,9 @@ export const CY = {
   catLrbOthers: ["LRB Others", "LRB Others"],
   catLrbRemaining: ["LRB Others Remaining", "باقي LRB Others"],
   cdAllSales: ["All Heads' sales", "مبيعات كل الرؤساء"],
+  catLeft: ["{n} cases left to reach the total", "{n} حالة متبقية للوصول إلى الإجمالي"],
+  catOver: ["{n} cases over the total", "{n} حالة زائدة عن الإجمالي"],
+  catLeftHelp: ["The total typed on this row stays. Changing a sub row (CAN, SSNR…) shows here the cases still to give to reach it. Type the total again to spread it over the packs by sales.", "الإجمالي المكتوب في هذا الصف يبقى كما هو. عند تعديل صف فرعي (CAN، SSNR…) يظهر هنا عدد الحالات المتبقية للوصول إليه. اكتب الإجمالي مرة أخرى لتوزيعه على العبوات حسب المبيعات."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

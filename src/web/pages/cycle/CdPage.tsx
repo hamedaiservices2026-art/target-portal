@@ -671,7 +671,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
       const nt: Grid = { ...work.nt };
       for (const c of CATEGORIES) {
         const list = [...new Set([...Object.keys(nt), ...sold])].filter((p) => (cats.get(p) ?? 'LRB-Others') === c && ((nt[p] ?? 0) > 0 || avg(p) > 0));
-        const tgt = list.reduce((a, p) => a + Math.round(nt[p] ?? 0), 0);
+        const tgt = work.catFix?.[c] ?? list.reduce((a, p) => a + Math.round(nt[p] ?? 0), 0);
         const w = list.map(avg);
         if (!tgt || !w.some((x) => x > 0)) continue;
         const per = largestRemainder(list.map((p, i) => ({ key: p, value: w[i]! })), tgt);

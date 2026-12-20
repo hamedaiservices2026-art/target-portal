@@ -75,6 +75,8 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
   const val = (p: string, h: CdHead) => deptPack(work.dm, h.id, p);
   // The category totals typed (they stay when packs change in the table by pack; the difference shows as a variance).
   const catT = work.catT ?? {};
+  /** The category total typed, while its packs are in the table. */
+  const fixOf = (c: string): number | undefined => (inCat(c as Category).length ? work.catFix?.[c] : undefined);
   const chanSum = (h: CdHead, c: string, list: string[]) => list.reduce((s, p) => s + (work.dm[h.id]?.[c]?.[p] ?? 0), 0);
   const isCat = (key: string): key is Category => (CATEGORIES as readonly string[]).includes(key);
   /** What a Head's channel shows on a row: on a category row the total typed (else its packs); the Total row adds the categories. */
@@ -221,7 +223,12 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
       rescalePack(dm, p, v);
       nt[p] = v;
     }
-    setWork({ ...work, nt, splitNt: { ...nt }, dm, catT: dropCatT(list) });
+    // The category row typed (Total CSD…): its total stays as typed when a sub row is changed later.
+    // A sub row (CAN, SSNR…) keeps the category total; any other change (uplift) drops it.
+    const fix = { ...(work.catFix ?? {}) };
+    if (isCat(key)) fix[key] = Math.max(0, Math.round(n));
+    else if (!key.includes('/')) for (const p of list) delete fix[cats.get(p) ?? 'LRB-Others'];
+    setWork({ ...work, nt, splitNt: { ...nt }, dm, catT: dropCatT(list), catFix: fix });
   }
   function uplift() {
     const pct = Number(upPct.replace(',', '.'));
@@ -242,7 +249,9 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
       for (const [d, ch] of Object.entries(snap.dm)) for (const [c, g] of Object.entries(ch)) if (p in g) ((dm[d] ??= {})[c] ??= {})[p] = g[p]!;
       nt[p] = snap.nt[p] ?? 0;
     }
-    setWork({ ...work, nt, splitNt: { ...nt }, dm, catT: dropCatT(list) });
+    const fix = { ...(work.catFix ?? {}) };
+    for (const p of list) delete fix[cats.get(p) ?? 'LRB-Others'];
+    setWork({ ...work, nt, splitNt: { ...nt }, dm, catT: dropCatT(list), catFix: fix });
   }
   /**
    * Every category back: each pack to the uploaded target (else the target last saved) and its split by Head
@@ -263,7 +272,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
       nt[p] = v;
     }
     setPreUp(null);
-    setWork({ ...work, nt, splitNt: { ...nt }, dm, catT: undefined });
+    setWork({ ...work, nt, splitNt: { ...nt }, dm, catT: undefined, catFix: undefined });
   }
   const offUploaded = () => (Object.keys(uploaded).length > 0 && [...new Set([...Object.keys(work.nt), ...Object.keys(uploaded)])].some((p) => (work.nt[p] ?? 0) !== Math.round(uploaded[p] ?? 0)))
     || changed([...new Set([...Object.keys(work.nt), ...Object.keys(base.nt)])]);
@@ -276,15 +285,21 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
   const changed = (list: string[]) => catTouched(list) || list.some((p) => (work.nt[p] ?? 0) !== (base.nt[p] ?? 0) || heads.some((h) => val(p, h) !== deptPack(base.dm, h.id, p)));
 
   const row = (key: string, label: preact.ComponentChild, list: string[], cls: string, reset = false) => {
-    const tgt = list.reduce((s, p) => s + (work.nt[p] ?? 0), 0);
+    const sum = list.reduce((s, p) => s + (work.nt[p] ?? 0), 0);
+    // A category total typed (Total CSD…) stays; the cases still to reach it show under it.
+    const fixed = isCat(key) ? fixOf(key) : key === 'all' && CATEGORIES.some((c) => fixOf(c) !== undefined)
+      ? CATEGORIES.reduce((s, c) => s + (fixOf(c) ?? inCat(c).reduce((a, p) => a + (work.nt[p] ?? 0), 0)), 0) : undefined;
+    const tgt = fixed ?? sum;
+    const left = fixed === undefined ? 0 : fixed - sum;
     const bl = withSales(list, key);
     // Each Head's (channel's) share of the row's target.
     const share = (v: number) => (tgt > 0 ? `${(v / tgt * 100).toFixed(1)}%` : '—');
     return (
       <tr key={key} class={cls}>
         <td>{label}</td>
-        <td class="num">{editable ? <NumCell value={tgt} sameFires label={`${key} ${tc('target')}`} onChange={(n) => setTotal(list, n, true, key)} /> : fmtNum(tgt)}</td>
-        {(() => { const rem = tgt - heads.reduce((t, h) => t + shownHead(h, key, list), 0); return <td class={`num cd-rem${rem ? ' bad' : ''}`} data-testid={`cat-rem-${key}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>; })()}
+        <td class="num">{editable ? <NumCell value={tgt} sameFires label={`${key} ${tc('target')}`} onChange={(n) => setTotal(list, n, true, key)} /> : fmtNum(tgt)}
+          {left !== 0 && <div class="small warn-text" data-testid={`cat-left-${key}`} title={tc('catLeftHelp')}>{tc(left > 0 ? 'catLeft' : 'catOver', { n: fmtNum(Math.abs(left)) })}</div>}</td>
+        {(() => { const rem = sum - heads.reduce((t, h) => t + shownHead(h, key, list), 0); return <td class={`num cd-rem${rem ? ' bad' : ''}`} data-testid={`cat-rem-${key}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>; })()}
         {showB && <BenchCells v={tgt} b={company ? sumBench(bl.map(company)) : sumBench(bl.flatMap((p) => heads.map((h) => bench(p, h))))} team />}
         {heads.map((h) => {
           const v = shownHead(h, key, list);

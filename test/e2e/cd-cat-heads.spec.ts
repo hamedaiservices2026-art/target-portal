@@ -57,6 +57,13 @@ test('the CD types a Head\'s CSD total, then Save and split by pack moves the Ne
   await cd.getByTestId('month-picker').locator('.cy-mp-row', { hasText: '2031' }).locator('label', { hasText: /Jun/ }).locator('input').check();
   await expect(cans).not.toHaveValue(before);
   await expect(cd.getByTestId('dept-table').locator('tbody tr').filter({ hasText: 'Total CSD' })).toContainText('1,500');
+  // A sub row of CSD changed by hand: Total CSD stays 1,500 and the cases over (or left to reach) it show.
+  const sub = cd.getByTestId('cd-by-category').getByLabel(/^CSD\/.+ Target$/).first();
+  const was = Number((await sub.inputValue()).replace(/[^0-9.-]/g, ''));
+  await sub.fill(String(was + 100));
+  await sub.press('Tab');
+  await expect(tgt).toHaveValue(/1,?500/);
+  await expect(cd.getByTestId('cat-left-CSD')).toContainText('100 cases over the total');
   await cdCtx.close();
   // head1 is a Head again (other files check that a Head cannot open the CD page).
   await api('put', `/admin/users/${head.id}/cd`, { cd: [] });

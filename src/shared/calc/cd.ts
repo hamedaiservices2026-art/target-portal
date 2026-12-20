@@ -27,6 +27,11 @@ export type CdWork = {
    * when packs change in the table by pack (the difference shows as a variance) and the pack split keeps them.
    */
   catT?: Record<string, Record<string, Record<string, number>>>;
+  /**
+   * A category total typed on the category table (e.g. Total CSD): it stays as typed when a sub row (CAN, SSNR…)
+   * is changed by hand, and the table shows the cases left to reach it.
+   */
+  catFix?: Record<string, number>;
   /** Sales contribution: (average sales + PAGO) ÷ 2 (default), or the average sales only. */
   method?: 'mix' | 'avg' | 'sum';
 };
