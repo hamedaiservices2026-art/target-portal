@@ -172,19 +172,24 @@ export function Tabs<T extends string>({ value, items, onChange }: { value: T; i
 }
 
 /** A whole-case input that keeps the text while typing and reports a number (or null) on change. */
-export function NumCell({ value, onChange, disabled, label, invalid }: {
+export function NumCell({ value, onChange, disabled, label, invalid, sameFires }: {
   value: number; onChange: (n: number) => void; disabled?: boolean; label: string; invalid?: boolean;
+  /** Typing the same number again still counts (the CD's category Target: spread again by sales). */
+  sameFires?: boolean;
 }) {
   const [text, setText] = useState(fmtNum(value));
+  const [typed, setTyped] = useState(false);
   useEffect(() => setText(fmtNum(value)), [value]);
   const bad = parseCaseInput(text) === null;
   return (
     <input
       class={`cy-num${bad || invalid ? ' bad' : ''}`} inputMode="numeric" value={text} disabled={disabled} aria-label={label}
-      onInput={(e) => setText(e.currentTarget.value)}
+      onInput={(e) => { setText(e.currentTarget.value); setTyped(true); }}
       onBlur={() => {
         const n = parseCaseInput(text);
-        if (n === null || n === value) setText(fmtNum(value));
+        const again = sameFires && typed && n === value;
+        setTyped(false);
+        if (n === null || (n === value && !again)) setText(fmtNum(value));
         else onChange(n);
       }}
       onKeyDown={(e) => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }}

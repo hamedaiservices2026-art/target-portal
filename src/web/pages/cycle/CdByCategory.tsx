@@ -68,7 +68,9 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
   const withSales = (list: string[], key: string) => {
     if (key === 'all') return [...list, ...extra];
     const [c, sub] = key.split('/');
-    return [...list, ...extra.filter((p) => (cats.get(p) ?? 'LRB-Others') === c && (sub === undefined || subOf(p) === sub))];
+    // CAN: the can packs of SSNR.
+    const inSub = (p: string) => (sub === undefined || (sub === 'CAN' ? subOf(p) === 'SSNR' && isCans(p) : subOf(p) === sub));
+    return [...list, ...extra.filter((p) => (cats.get(p) ?? 'LRB-Others') === c && inSub(p))];
   };
   const val = (p: string, h: CdHead) => deptPack(work.dm, h.id, p);
   // The category totals typed (they stay when packs change in the table by pack; the difference shows as a variance).
@@ -182,8 +184,11 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
   });
 
   /** A new total for a group of packs: spread over its packs (by their target), each pack keeps its split by Head and channel. */
-  function setTotal(list: string[], n: number, bySales = false) {
+  function setTotal(list0: string[], n: number, bySales = false, key = '') {
     setErr(null);
+    // A total typed on a row: every pack of the row with sales counts (a pack with sales and no target gets one),
+    // so each pack's share is its sales over the row's whole sales, as the Avg sales column shows it.
+    const list = bySales && key && company ? withSales(list0, key) : list0;
     const cur = list.map((p) => work.nt[p] ?? 0);
     const any = cur.some((x) => x > 0);
     // A total typed on the row: its packs by their average sales of the months picked (else their target now).
@@ -278,7 +283,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
     return (
       <tr key={key} class={cls}>
         <td>{label}</td>
-        <td class="num">{editable ? <NumCell value={tgt} label={`${key} ${tc('target')}`} onChange={(n) => setTotal(list, n, true)} /> : fmtNum(tgt)}</td>
+        <td class="num">{editable ? <NumCell value={tgt} sameFires label={`${key} ${tc('target')}`} onChange={(n) => setTotal(list, n, true, key)} /> : fmtNum(tgt)}</td>
         {(() => { const rem = tgt - heads.reduce((t, h) => t + shownHead(h, key, list), 0); return <td class={`num cd-rem${rem ? ' bad' : ''}`} data-testid={`cat-rem-${key}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>; })()}
         {showB && <BenchCells v={tgt} b={company ? sumBench(bl.map(company)) : sumBench(bl.flatMap((p) => heads.map((h) => bench(p, h))))} team />}
         {heads.map((h) => {
