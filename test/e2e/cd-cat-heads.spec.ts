@@ -64,6 +64,8 @@ test('the CD types a Head\'s CSD total, then Save and split by pack moves the Ne
   await sub.press('Tab');
   await expect(tgt).toHaveValue(/1,?500/);
   await expect(cd.getByTestId('cat-left-CSD')).toContainText('100 cases over the total');
+  await expect(cd.getByTestId('cat-of-CSD')).toContainText('%');
+  await expect(cd.getByTestId('dept-left-CSD')).toContainText('100 cases over the total');
   // Reset all categories: Total CSD stays 1,500 and is split again by sales, so nothing is left over.
   await cd.getByTestId('reset-all-cat').click();
   await expect(tgt).toHaveValue(/1,?500/);

@@ -846,6 +846,17 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
                     : r.kind === 'pack' && ntDirect
                       ? <NumCell value={nt} label={`${r.pack} ${tc('newTarget')}`} onChange={(n) => setPackNt(r.pack, n)} />
                       : <b>{fmtNum(nt)}</b>}
+                    {(() => {
+                      // The row's share of its category total (Total CSD typed in Distribute by category, else its packs).
+                      const c = catOfRow(r);
+                      if (!c || !byCat) return null;
+                      const of = work.catFix?.[c] ?? catNt(c as Category);
+                      if (isCatTotal(r)) {
+                        const left = (work.catFix?.[c] ?? nt) - nt;
+                        return left !== 0 && <div class="small warn-text" data-testid={`dept-left-${c}`}>{tc(left > 0 ? 'catLeft' : 'catOver', { n: fmtNum(Math.abs(left)) })}</div>;
+                      }
+                      return of > 0 && <div class="small muted" data-testid={`dept-share-${r.kind === 'pack' ? r.pack : r.label}`} title={tc('cdShareOfHelp')}>{(nt / of * 100).toFixed(1)}%</div>;
+                    })()}
                     {isCatTotal(r) && ntEdit && (() => { const g = nt - catRef(catOfRow(r) as Category); return g !== 0 && <div class="small warn-text" data-testid={`dept-cat-gap-${catOfRow(r)}-nt`}>{tc('catGap', { n: `${g > 0 ? '+' : ''}${fmtNum(g)}` })}</div>; })()}</td>
                   {benchCols && all && <BenchCells v={nt} b={all} team />}
                   {flat.map((x) => (x.kind === 'cell' ? [

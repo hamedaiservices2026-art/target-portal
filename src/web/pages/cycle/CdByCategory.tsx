@@ -297,6 +297,9 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
       ? CATEGORIES.reduce((s, c) => s + (fixOf(c) ?? inCat(c).reduce((a, p) => a + (work.nt[p] ?? 0), 0)), 0) : undefined;
     const tgt = fixed ?? sum;
     const left = fixed === undefined ? 0 : fixed - sum;
+    // The row's share: a sub row (CAN, SSNR…) of its category total, a category of the whole total.
+    const catTgt = (c: string) => fixOf(c) ?? inCat(c as Category).reduce((a, p) => a + (work.nt[p] ?? 0), 0);
+    const of = key === 'all' ? tgt : isCat(key) ? CATEGORIES.reduce((a, c) => a + catTgt(c), 0) : catTgt(key.split('/')[0]!);
     const bl = withSales(list, key);
     // Each Head's (channel's) share of the row's target.
     const share = (v: number) => (tgt > 0 ? `${(v / tgt * 100).toFixed(1)}%` : '—');
@@ -305,6 +308,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
         <td>{label}</td>
         <td class="num">{editable ? <NumCell value={tgt} sameFires label={`${key} ${tc('target')}`} onChange={(n) => setTotal(list, n, true, key)} /> : fmtNum(tgt)}
           {left !== 0 && <div class="small warn-text" data-testid={`cat-left-${key}`} title={tc('catLeftHelp')}>{tc(left > 0 ? 'catLeft' : 'catOver', { n: fmtNum(Math.abs(left)) })}</div>}</td>
+        <td class="num small" data-testid={`cat-of-${key}`}>{of > 0 ? `${((key.includes('/') ? sum : tgt) / of * 100).toFixed(1)}%` : '—'}</td>
         {(() => { const rem = sum - heads.reduce((t, h) => t + shownHead(h, key, list), 0); return <td class={`num cd-rem${rem ? ' bad' : ''}`} data-testid={`cat-rem-${key}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>; })()}
         {showB && <BenchCells v={tgt} b={company ? sumBench(bl.map(company)) : sumBench(bl.flatMap((p) => heads.map((h) => bench(p, h))))} team />}
         {heads.map((h) => {
@@ -373,7 +377,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
         {editable && fixable && <>{' '}<button type="button" class="btn" data-testid="cd-balance-packs" title={tc('cdBalanceHelp')} onClick={balanceAll}>{tc('cdBalance')}</button></>}</p>}
       {err && <div class="alert" role="alert">{err}</div>}
       <TableWrap><table class="ad-table cy-table">
-        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>{showB && <BenchHead team />}{heads.map((h) => [<th key={h.id} class="num"><bdi>{split(h) ? tc('totalOf', { name: h.name }) : h.name}</bdi></th>, <th key={`s${h.id}`} class="num share" title={tc('shareHelp')}>{tc('shareCol')}</th>, showB ? <BenchHead key={`b${h.id}`} /> : null,
+        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdShareOfHelp')}>{tc('cdShareOf')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>{showB && <BenchHead team />}{heads.map((h) => [<th key={h.id} class="num"><bdi>{split(h) ? tc('totalOf', { name: h.name }) : h.name}</bdi></th>, <th key={`s${h.id}`} class="num share" title={tc('shareHelp')}>{tc('shareCol')}</th>, showB ? <BenchHead key={`b${h.id}`} /> : null,
           ...(split(h) ? h.chans.flatMap((c) => [<th key={`${h.id}-${c}`} class="num cd-chan"><bdi>{c}</bdi></th>, <th key={`s${h.id}-${c}`} class="num cd-chan share" title={tc('shareHelp')}>{tc('shareCol')}</th>, showB ? <BenchHead key={`b${h.id}-${c}`} /> : null]) : [])])}{editable && <th><span class="visually-hidden">{tc('catReset')}</span></th>}</tr></thead>
         <tbody>{CATEGORIES.flatMap((c) => {
           const list = inCat(c);
