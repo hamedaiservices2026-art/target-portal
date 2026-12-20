@@ -5,7 +5,7 @@
 import type { OrgDto } from '../../worker/services/cycleData';
 import { averageSales } from '../../shared/calc/averages';
 import { cascade, reconcile, type CascadeNode, type CascadeResult } from '../../shared/calc/cascade';
-import { brandFamily, categoryByName, cdSubtotals, packKey, subCategoryByName, type Category, CATEGORIES } from '../../shared/calc/packs';
+import { brandFamily, canonSub as canonSubOf, categoryByName, cdSubtotals, packKey, subCategoryByName, type Category, CATEGORIES } from '../../shared/calc/packs';
 import { approvalLines, orderPacks } from '../../shared/calc/packOrder';
 import { addMonths, pago as pagoOf, yago as yagoOf, type Month } from '../../shared/calc/periods';
 import { channelSplit, departmentSplit, splitByWeights } from '../../shared/calc/splits';
@@ -24,15 +24,9 @@ export function catMap(org: Org): Map<string, Category> {
 }
 
 /** Pack -> sub category (SSNR, MSPET, PMIX, Water, LIT, LRB_Other): the pack master's, else by name. */
-/** One name per sub category: "CSD_SSNR", "CSD SSNR" and "ssnr" are SSNR (the same for MSPET, PMIX, LIT…). */
-export function canonSub(sub: string): string {
-  const k = sub.replace(/[\s_\-]+/g, '').toUpperCase();
-  const x = k.startsWith('CSD') && k.length > 3 ? k.slice(3) : k;
-  const known: Record<string, string> = { SSNR: 'SSNR', MSPET: 'MSPET', MPT: 'MSPET', PMIX: 'PMIX', WATER: 'Water', LIT: 'LIT', LRBOTHER: 'LRB_Other', LRBOTHERS: 'LRB_Other' };
-  return known[x] ?? sub;
-}
+export { canonSub } from '../../shared/calc/packs';
 export function subMap(packs: { code: string; grp: string; sub?: string | null }[]): (pack: string) => string {
-  const m = new Map(packs.map((p) => [p.code, p.sub ? canonSub(p.sub) : subCategoryByName(p.code, p.grp as Category)]));
+  const m = new Map(packs.map((p) => [p.code, p.sub ? canonSubOf(p.sub) : subCategoryByName(p.code, p.grp as Category)]));
   return (pack) => m.get(pack) ?? subCategoryByName(pack);
 }
 

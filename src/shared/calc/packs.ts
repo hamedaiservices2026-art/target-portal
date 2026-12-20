@@ -186,3 +186,11 @@ export const PACK_ALIASES: Readonly<Record<string, string>> = {
   'CSD_SSPET500/400': 'CSD_SSPET400',
   'CSD_SSPET400/500': 'CSD_SSPET400',
 };
+
+/** One name per sub category: "CSD_SSNR", "CSD SSNR" and "ssnr" are SSNR (the same for MSPET, PMIX, LIT…). */
+export function canonSub(sub: string): string {
+  const k = sub.replace(/[\s_\-]+/g, '').toUpperCase();
+  const x = k.startsWith('CSD') && k.length > 3 ? k.slice(3) : k;
+  const known: Record<string, string> = { SSNR: 'SSNR', MSPET: 'MSPET', MPT: 'MSPET', PMIX: 'PMIX', WATER: 'Water', LIT: 'LIT', LRBOTHER: 'LRB_Other', LRBOTHERS: 'LRB_Other' };
+  return known[x] ?? sub;
+}

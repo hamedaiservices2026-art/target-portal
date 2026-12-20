@@ -9,6 +9,7 @@ import type { Workspace } from '../auth';
 import { all, insertJsonStatement, MAX_INSERT_ROWS, one } from '../db';
 import { auditStatement } from './audit';
 import { ApiError, bad, writeBatch, type Obj } from './masters';
+import { canonSub } from '../../shared/calc/packs';
 
 export const ROUTE_KINDS = ['sales', 'prev_target'] as const;
 export type RouteKind = (typeof ROUTE_KINDS)[number];
@@ -373,7 +374,7 @@ export async function setPackSubs(db: D1Database, actorId: number, body: Obj): P
   const list = Object.entries(raw as Obj).map(([code, sub]) => {
     if (!code || code.length > 100) throw bad('bad pack code');
     if (sub !== null && (typeof sub !== 'string' || sub.trim().length > 40)) throw bad(`sub category of ${code} must be a text of at most 40 characters`);
-    return { code, sub: typeof sub === 'string' && sub.trim() ? sub.trim() : null };
+    return { code, sub: typeof sub === 'string' && sub.trim() ? canonSub(sub.trim()) : null };
   });
   if (list.length > 2000) throw bad('at most 2000 packs at once');
   if (!list.length) return { updated: commChanged };
