@@ -143,3 +143,14 @@ describe('Key Accounts', () => {
     expect(upliftPct(mid, 'CSD_CANS150', 1, 3)).toBeCloseTo(2);
   });
 });
+
+describe('sub category names', () => {
+  it('CSD_SSNR and SSNR are one sub category', async () => {
+    const { subMap, canonSub } = await import('../../src/web/cycle/compute');
+    expect(canonSub('CSD_SSNR')).toBe('SSNR');
+    expect(canonSub('csd mspet')).toBe('MSPET');
+    expect(canonSub('Test Sub')).toBe('Test Sub');
+    const of = subMap([{ code: 'CSD_NRB', grp: 'CSD', sub: 'CSD_SSNR' }, { code: 'CSD_CANS150', grp: 'CSD', sub: null }]);
+    expect([of('CSD_NRB'), of('CSD_CANS150')]).toEqual(['SSNR', 'SSNR']);
+  });
+});
