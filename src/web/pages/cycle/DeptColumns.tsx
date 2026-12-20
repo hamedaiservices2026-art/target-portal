@@ -33,7 +33,9 @@ export function DeptColumnsStep({ org, onSaved }: { org: OrgDto; onSaved: () => 
   // Only the channels in use: a portal whose Heads have their own channels (ABP: SMALL FORMAT, LARGE FORMAT…)
   // does not list the standard ones (TT DMM … WS); a portal with none yet starts from the standard list.
   const used = Object.values(d).flat().map((c) => c.toLowerCase());
-  const all = extra.length && !STANDARD_CHANNELS.some((s) => used.includes(s.toLowerCase())) ? extra : [...STANDARD_CHANNELS, ...extra];
+  const [showStd, setShowStd] = useState(false);
+  const hideStd = !showStd && extra.length > 0 && !STANDARD_CHANNELS.some((s) => used.includes(s.toLowerCase()));
+  const all = hideStd ? extra : [...STANDARD_CHANNELS, ...extra];
   const owner = (c: string) => Object.entries(d).find(([, list]) => list.some((x) => x.toLowerCase() === c.toLowerCase()))?.[0] ?? null;
 
   function toggle(dept: string, c: string, on: boolean) {
@@ -121,6 +123,7 @@ export function DeptColumnsStep({ org, onSaved }: { org: OrgDto; onSaved: () => 
         {notMatched.length > 0 && <div class="banner warn small">{tc('dcNotMatched', { list: notMatched.join('; ') })}</div>}
         <div class="toolbar">
           <label class="btn">{tc('dcReadFile')}<input type="file" accept=".xlsx,.xls" class="visually-hidden" data-testid="dc-file" onChange={readFile} /></label>
+          {hideStd && <button type="button" class="btn link" data-testid="dc-show-std" onClick={() => setShowStd(true)}>{tc('dcShowStd', { list: STANDARD_CHANNELS.join(', ') })}</button>}
           <span class="spacer" />
           {draft && <button type="button" class="btn" onClick={() => { setDraft(null); setNotMatched([]); }}>{tc('undoAll')}</button>}
           <button type="button" class="btn primary" data-testid="dc-save" disabled={busy || !draft} onClick={() => void save()}>{tc('save')}</button>

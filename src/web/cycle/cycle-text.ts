@@ -1224,6 +1224,7 @@ export const CY = {
   urConfirmDeleteMany: ["Yes, delete {n} users", "نعم، احذف {n} مستخدم"],
   urClearPick: ["Clear selection", "إلغاء التحديد"],
   urDeletedMany: ["{n} user(s) deleted. Their places in the hierarchy are open again.", "تم حذف {n} مستخدم. أماكنهم في الهيكل أصبحت شاغرة."],
+  dcShowStd: ["Show the standard channels too ({list})", "إظهار القنوات القياسية أيضًا ({list})"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

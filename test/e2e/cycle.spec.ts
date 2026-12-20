@@ -363,6 +363,8 @@ test('admin sets the department columns of the CD screen', async ({ page }) => {
   await page.getByRole('button', { name: 'Open the cycle' }).click();
   const step = page.getByTestId('dept-columns');
   await expect(step).toBeVisible();
+  // Only the channels in use are listed; the standard ones come back on request.
+  if (await step.getByTestId('dc-show-std').isVisible()) await step.getByTestId('dc-show-std').click();
   const boxes = step.locator('tbody tr').first().getByRole('checkbox');
   await boxes.nth(1).check(); // TT Outer
   await boxes.nth(0).check(); // TT DMM
