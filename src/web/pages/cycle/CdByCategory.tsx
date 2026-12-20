@@ -87,11 +87,11 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
   };
   const shownHead = (h: CdHead, key: string, list: string[]) => h.chans.reduce((s, c) => s + shown(h, c, key, list), 0);
   /** The category totals typed, without the categories of these packs (their totals follow the packs again). */
-  const dropCatT = (list: string[] | null): CdWork['catT'] => {
-    if (!list) return undefined;
+  const dropCatT = (list: string[] | null, from: CdWork['catT'] = catT): CdWork['catT'] => {
+    if (!list || !from) return undefined;
     const gone = new Set(list.map((p) => cats.get(p) ?? 'LRB-Others'));
     const out: NonNullable<CdWork['catT']> = {};
-    for (const [d, ch] of Object.entries(catT)) for (const [c, g] of Object.entries(ch)) {
+    for (const [d, ch] of Object.entries(from)) for (const [c, g] of Object.entries(ch)) {
       const kept = Object.fromEntries(Object.entries(g).filter(([k]) => !gone.has(k as Category)));
       if (Object.keys(kept).length) ((out[d] ??= {})[c] = kept);
     }
@@ -188,6 +188,9 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
   /** A new total for a group of packs: spread over its packs (by their target), each pack keeps its split by Head and channel. */
   function setTotal(list0: string[], n: number, bySales = false, key = '') {
     setErr(null);
+    setWork(spreadTotal(work, list0, n, bySales, key));
+  }
+  function spreadTotal(work: CdWork, list0: string[], n: number, bySales: boolean, key: string): CdWork {
     // A total typed on a row: every pack of the row with sales counts (a pack with sales and no target gets one),
     // so each pack's share is its sales over the row's whole sales, as the Avg sales column shows it.
     const list = bySales && key && company ? withSales(list0, key) : list0;
@@ -219,7 +222,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
       const v = per[p] ?? 0;
       if (done.has(p) || v === (work.nt[p] ?? 0)) continue;
       // A pack with no split yet goes to the Heads evenly (first channel of each).
-      if (!heads.some((h) => val(p, h) > 0)) heads.forEach((h) => { const c = h.chans[0]; if (c) ((dm[h.id] ??= {})[c] ??= {})[p] = 1; });
+      if (!heads.some((h) => deptPack(dm, h.id, p) > 0)) heads.forEach((h) => { const c = h.chans[0]; if (c) ((dm[h.id] ??= {})[c] ??= {})[p] = 1; });
       rescalePack(dm, p, v);
       nt[p] = v;
     }
@@ -228,7 +231,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
     const fix = { ...(work.catFix ?? {}) };
     if (isCat(key)) fix[key] = Math.max(0, Math.round(n));
     else if (!key.includes('/')) for (const p of list) delete fix[cats.get(p) ?? 'LRB-Others'];
-    setWork({ ...work, nt, splitNt: { ...nt }, dm, catT: dropCatT(list), catFix: fix });
+    return { ...work, nt, splitNt: { ...nt }, dm, catT: dropCatT(list, work.catT), catFix: fix };
   }
   function uplift() {
     const pct = Number(upPct.replace(',', '.'));
@@ -272,7 +275,10 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
       nt[p] = v;
     }
     setPreUp(null);
-    setWork({ ...work, nt, splitNt: { ...nt }, dm, catT: undefined, catFix: undefined });
+    // A category total typed (Total CSD…) stays: spread again over its packs by sales contribution.
+    let w: CdWork = { ...work, nt, splitNt: { ...nt }, dm, catT: undefined, catFix: undefined };
+    for (const c of CATEGORIES) { const f = fixOf(c); if (f !== undefined) w = spreadTotal(w, inCat(c), f, true, c); }
+    setWork(w);
   }
   const offUploaded = () => (Object.keys(uploaded).length > 0 && [...new Set([...Object.keys(work.nt), ...Object.keys(uploaded)])].some((p) => (work.nt[p] ?? 0) !== Math.round(uploaded[p] ?? 0)))
     || changed([...new Set([...Object.keys(work.nt), ...Object.keys(base.nt)])]);

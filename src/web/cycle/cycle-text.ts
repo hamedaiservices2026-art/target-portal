@@ -821,7 +821,7 @@ export const CY = {
   resetUploadedHelp: ["Every pack back to the uploaded target (the Uploaded column). Approve the New Target again to update the split.", "كل العبوات تعود إلى الهدف المرفوع (عمود المرفوع). اعتمد الهدف الجديد مرة أخرى لتحديث التوزيع."],
   catTotal: ["Total", "الإجمالي"],
   resetAllCat: ["Reset all categories", "إعادة ضبط كل الفئات"],
-  resetAllCatHelp: ["Every category back: each pack to the uploaded target, and its split by Head and channel back to the split last saved.", "كل الفئات تعود: كل عبوة إلى الهدف المرفوع، وتوزيعها حسب الرئيس والقناة إلى آخر توزيع محفوظ."],
+  resetAllCatHelp: ["Every category back: each pack to the uploaded target, and its split by Head and channel back to the split last saved. A category total typed (Total CSD…) stays and is split again by sales contribution.", "كل الفئات تعود: كل عبوة إلى الهدف المرفوع، وتوزيعها حسب الرئيس والقناة إلى آخر توزيع محفوظ. الإجمالي المكتوب للفئة (إجمالي CSD…) يبقى ويُوزع مرة أخرى حسب نسبة المبيعات."],
   srcTitle: ["Target source", "مصدر الهدف"],
   srcSystem: ["Use the system calculation", "استخدام حساب النظام"],
   srcUploadOps: ["Upload the target by route (MTFL file)", "رفع الهدف موزعاً على المسارات (ملف MTFL)"],
