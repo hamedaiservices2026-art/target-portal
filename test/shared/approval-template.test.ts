@@ -92,6 +92,24 @@ describe('approval template: a pack the template has no row for', () => {
   });
 });
 
+describe('approval template: packs with no target', () => {
+  it('lose their row, and a combined row left with one pack takes its name', () => {
+    const codes = new Map([['CSD_CANS150', 'CSD_CANS150'], ['CSD_SSPET500', 'CSD_SSPET500'], ['CSD_SSPET400', 'CSD_SSPET400']]);
+    const r = fillApprovalTemplate(template(), {
+      period: '2027-01', target: { CSD_SSPET400: 5 }, yago: {}, pago: {}, plan: {},
+      channels: [{ label: 'TT DMM', g: { CSD_SSPET400: 5 } }], catOf: () => 'CSD', codeOf: (n) => codes.get(n) ?? null,
+    });
+    expect(r.removed).toEqual(['CSD_CANS150']);
+    expect(r.added).toEqual([]);
+    const z = unzipSync(r.data);
+    const s1 = strFromU8(z['xl/worksheets/sheet1.xml']!);
+    expect(s1).toContain('<c r="B7" t="inlineStr"><is><t>CSD_SSPET400</t></is></c><c r="C7" s="8"><v>5</v></c>');
+    expect(s1).toContain('<c r="C9" s="12"><f>SUM(C7)</f></c>');
+    expect(s1).toContain('<c r="C12"><f>IFERROR(0/C9,0)</f></c>');
+    expect(strFromU8(z['xl/workbook.xml']!)).toContain('January!$B$1:$I$76');
+  });
+});
+
 describe('approval template v2: YAGO by channel and the Mix sheet', () => {
   const str = ['Pack', 'New TARGET', 'YAGO Sales', 'PAGO Sales', 'AOP', 'CSD_CANS150', 'Water_500', 'Total CSD', 'TT DMM', 'MT', 'Total', 'DEPARTMENT',
     'FY 2025 Sales', 'PAGO Sales', 'YAGO Sales', 'DEC Target', 'YTD Nov Growth %', 'TT DMM - Ali', 'Other', 'Grand Total', 'CSD Target', 'DEC SOM'];

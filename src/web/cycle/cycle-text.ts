@@ -1273,6 +1273,7 @@ export const CY = {
   tplNoColumn: ["Not on the By Manager sheet, so its totals leave them out (add a column named like the channel): {names}.", "غير موجودة في ورقة By Manager فلا تدخل في مجاميعها (أضف عموداً باسم القناة): {names}."],
   tplBmMissing: ["Have a target but no row on the By Manager sheet (add a row for them): {packs}.", "لها هدف لكن لا صف لها في ورقة By Manager (أضف لها صفاً): {packs}."],
   tplAdded: ["Rows added to the template for packs it didn't have: {packs}. Every total includes them.", "أُضيفت صفوف في القالب لعبوات لم تكن فيه: {packs}. كل المجاميع تشملها."],
+  tplRemoved: ["Rows taken out of the template (no target this month): {packs}.", "صفوف حُذفت من القالب (بدون هدف هذا الشهر): {packs}."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],
