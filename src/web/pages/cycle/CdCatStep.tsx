@@ -20,6 +20,42 @@ export function useMonthCols(): [boolean, (on: boolean) => void] {
   const [on, setOn] = useState(() => { try { return localStorage.getItem('cd-month-cols') === '1'; } catch { return false; } });
   return [on, (v: boolean) => { setOn(v); try { localStorage.setItem('cd-month-cols', v ? '1' : '0'); } catch { /* ignore */ } }];
 }
+export type HistRow = { key: string; label: ComponentChildren; list: string[]; cls: string };
+/**
+ * Sales history by month: its own table and its own months (kept in this browser), apart from the months the
+ * target is split by, so looking at the history never changes the target.
+ */
+export function SalesHistory({ period, sales, available, rows, target, testid }: {
+  period: string; sales: RouteMonthData; available: Set<string>; rows: HistRow[]; target: (list: string[]) => number; testid: string;
+}) {
+  useLang();
+  const key = `cd-hist-months:${period}`;
+  const [months, setMonthsState] = useState<string[]>(() => {
+    try { const v = JSON.parse(localStorage.getItem(key) ?? 'null') as string[] | null; if (Array.isArray(v)) return v; } catch { /* ignore */ }
+    return [...available].filter((m) => m < period).sort().slice(-3);
+  });
+  const setMonths = (m: string[]) => { setMonthsState(m); try { localStorage.setItem(key, JSON.stringify(m)); } catch { /* ignore */ } };
+  const ms = [...months].sort();
+  const byMonth = useMemo(() => Object.fromEntries(ms.map((m) => [m, companyMonth(sales, m)])), [ms.join(), sales]);
+  const of = (m: string, list: string[]) => list.reduce((a, p) => a + (byMonth[m]?.[p] ?? 0), 0);
+  return (
+    <section class="card cy-section" data-testid={testid}>
+      <div class="cy-section-head"><h2>{tc('histTitle')}</h2><span class="muted small">{tc('histHelp')}</span></div>
+      <MonthPicker testid={`${testid}-months`} period={period} months={months} available={available} onChange={setMonths} title={tc('histMonths')} />
+      <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid={`${testid}-table`}>
+        <thead><tr><th /><th class="num">{tc('newTarget')}</th>{ms.map((m) => <th key={m} class="num bench">{tc('salesOf', { m })}</th>)}<th class="num bench">{tc('avgSales')}</th></tr></thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.key} class={r.cls}>
+            <td>{r.label}</td><td class="num">{fmtNum(Math.round(target(r.list)))}</td>
+            {ms.map((m) => <td key={m} class="num">{fmtNum(Math.round(of(m, r.list)))}</td>)}
+            <td class="num">{fmtNum(Math.round(ms.length ? ms.reduce((a, m) => a + of(m, r.list), 0) / ms.length : 0))}</td>
+          </tr>
+        ))}</tbody>
+      </table></TableWrap>
+    </section>
+  );
+}
+
 export function MonthColsToggle({ on, set, testid }: { on: boolean; set: (v: boolean) => void; testid: string }) {
   useLang();
   return <label class="small cy-bench-toggle"><input type="checkbox" data-testid={testid} checked={on} onChange={(e) => set(e.currentTarget.checked)} /> {tc('showMonthSales')}</label>;
@@ -77,7 +113,6 @@ export function CdCatStep({ work, edit, period, months, available, sales, catOf,
     setWork({ ...next, nt });
   }
   const [byMo, flipMo] = useMonthCols();
-  const moCols = byMo ? [...months].sort() : [];
   // Start over: every pack empty, from the AOP or from the uploaded target; the split and approval are undone.
   const [from, setFrom] = useState<'empty' | 'aop' | 'uploaded'>('aop');
   function startOver() {
@@ -104,7 +139,6 @@ export function CdCatStep({ work, edit, period, months, available, sales, catOf,
           {left !== 0 && <div class="small warn-text" data-testid={`step-left-${key}`} title={tc('catLeftHelp')}>{tc(left > 0 ? 'catLeft' : 'catOver', { n: fmtNum(Math.abs(left)) })}</div>}</td>
         <td class="num small" data-testid={`step-of-${key}`}>{of > 0 ? `${((key.includes('/') ? s : tgt) / of * 100).toFixed(1)}%` : '—'}</td>
         <td class="num">{fmtNum(Math.round(list.reduce((a, p) => a + avg(p), 0)))}</td>
-        {moCols.map((m) => <td key={m} class="num small cd-mo">{fmtNum(Math.round(sum(byMonth[m] ?? {}, list)))}</td>)}
         <td class="num">{fmtNum(Math.round(y))}</td><td class="num"><Gap v={gap(tgt, y)} /></td>
         <td class="num">{fmtNum(Math.round(pg))}</td><td class="num"><Gap v={gap(tgt, pg)} /></td>
         <td class="num">{fmtNum(Math.round(ao))}</td><td class="num"><Gap v={gap(tgt, ao)} /></td>
@@ -113,7 +147,7 @@ export function CdCatStep({ work, edit, period, months, available, sales, catOf,
     );
   };
 
-  const body = CATEGORIES.flatMap((c) => {
+  const defs: HistRow[] = CATEGORIES.flatMap((c): HistRow[] => {
     const list = inCat(c);
     if (!list.length) return [];
     const subs = subsOf(c, list, subOf);
@@ -122,13 +156,15 @@ export function CdCatStep({ work, edit, period, months, available, sales, catOf,
     const cans = c === 'CSD' ? list.filter((p) => subOf(p) === 'SSNR' && isCans(p)) : [];
     const ind = (t: string) => <span style={{ paddingInlineStart: '18px' }}>{t}</span>;
     return [
-      row(c, <b>{label}</b>, list, 'sub l1'),
-      ...(expandable ? subs.flatMap((x) => [
-        ...(x === 'SSNR' && cans.length ? [row(`${c}/CAN`, ind('CAN'), cans, '')] : []),
-        row(`${c}/${x}`, ind(x === 'LRB_Other' ? tc('catLrbRemaining') : x), list.filter((p) => subOf(p) === x), ''),
+      { key: c, label: <b>{label}</b>, list, cls: 'sub l1' },
+      ...(expandable ? subs.flatMap((x): HistRow[] => [
+        ...(x === 'SSNR' && cans.length ? [{ key: `${c}/CAN`, label: ind('CAN'), list: cans, cls: '' }] : []),
+        { key: `${c}/${x}`, label: ind(x === 'LRB_Other' ? tc('catLrbRemaining') : x), list: list.filter((p) => subOf(p) === x), cls: '' },
       ]) : []),
     ];
   });
+  if (all.length) defs.push({ key: 'all', label: <b>{tc('total')}</b>, list: all, cls: 'sub l1 cd-cat-total' });
+  const body = defs.map((d) => row(d.key, d.label, d.list, d.cls));
 
   return (
     <Section title={tc('stepCatTitle', { period })} right={edit && (
@@ -145,11 +181,12 @@ export function CdCatStep({ work, edit, period, months, available, sales, catOf,
       <MonthPicker period={period} months={months} available={available} disabled={!editable} onChange={setMonths} title={tc('avgBasedOn')} />
       {top}
       <MonthColsToggle on={byMo} set={flipMo} testid="step-month-cols" />
+      {byMo && <SalesHistory period={period} sales={sales} available={available} rows={defs} testid="step-hist"
+        target={(list) => { const d = defs.find((x) => x.list === list); const c = d?.key.split('/')[0] ?? ''; return d && !d.key.includes('/') && d.key !== 'all' ? catTgt(c) : sum(work.nt, list); }} />}
       <TableWrap><table class="ad-table cy-table" data-testid="step-cat-table">
         <thead><tr>
           <th>{tc('category')}</th><th class="num">{tc('newTarget')}</th><th class="num" title={tc('cdShareOfHelp')}>{tc('cdShareOf')}</th>
           <th class="num bench">{tc('avgSales')}</th>
-          {moCols.map((m) => <th key={m} class="num bench cd-mo">{tc('salesOf', { m })}</th>)}
           <th class="num bench">{tc('yagoSales')}<div class="small muted">{tc('salesOf', { m: yagoOf(period) })}</div></th><th class="num">{tc('targetVsYago')}</th>
           <th class="num bench">{tc('pagoSales')}<div class="small muted">{tc('salesOf', { m: pagoOf(period) })}</div></th><th class="num">{tc('targetVsPago')}</th>
           <th class="num bench">AOP<div class="small muted">AOP {period}</div></th><th class="num">{tc('targetVsAop')}</th>
@@ -157,7 +194,6 @@ export function CdCatStep({ work, edit, period, months, available, sales, catOf,
         </tr></thead>
         <tbody>
           {body}
-          {all.length > 0 && row('all', <b>{tc('total')}</b>, all, 'sub l1 cd-cat-total')}
         </tbody>
       </table></TableWrap>
       <div class="toolbar" style={{ marginTop: '8px' }}>

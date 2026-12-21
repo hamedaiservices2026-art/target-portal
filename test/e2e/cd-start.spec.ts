@@ -57,15 +57,22 @@ test('the CD starts the target, types it by category and moves on to the target 
   await expect(cd.getByTestId('step-left-CSD')).toHaveCount(0);
   await expect(csd).toHaveValue(/1,?000/);
   await expect(sub).not.toHaveValue(before);
-  // Sales by month: a column for each month picked.
+  // Sales history by month: its own table and months; picking a month there leaves the target as it is.
   await cd.getByTestId('step-month-cols').check();
-  await expect(table).toContainText('Sales 2032-07');
+  await expect(cd.getByTestId('step-hist-table')).toContainText('Sales 2032-10');
+  await cd.waitForTimeout(300);
+  const vals = () => table.locator('input').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value).join('|'));
+  const snap = await vals();
+  await cd.getByTestId('step-hist-months').locator('.cy-mp-row', { hasText: '2032' }).locator('label', { hasText: /Jul/ }).locator('input').check();
+  await expect(cd.getByTestId('step-hist-table')).toContainText('Sales 2032-07');
+  await cd.waitForTimeout(300);
+  expect(await vals()).toBe(snap);
   // PAGO: no sales of last month's target here, the picker offers the other sources.
   await expect(cd.getByTestId('pago-src-pick')).toBeVisible();
   await cd.getByTestId('step-cat-next').click();
   await expect(cd.getByTestId('gm-table')).toContainText('CSD_CANS150');
   await expect(cd.getByTestId('gm-share-CSD_CANS150')).toContainText('%');
-  await expect(cd.getByTestId('gm-table')).toContainText('Sales 2032-07');
+  await expect(cd.getByTestId('gm-hist-table')).toContainText('Sales 2032-07');
   // Approved: step 3 starts from the approved total (1,050), and Reopen goes back to step 2.
   const pk = cd.getByTestId('gm-table').getByLabel('New Target CSD_CANS150', { exact: true });
   const pv = Number((await pk.inputValue()).replace(/[^0-9.-]/g, ''));

@@ -1267,6 +1267,9 @@ export const CY = {
   reopenNtHelp: ["Back to step 2 to change the New Target by pack; approve it again to come back here.", "العودة إلى الخطوة 2 لتعديل الهدف الجديد حسب العبوة؛ اعتمده مرة أخرى للعودة هنا."],
   startOver: ["Start over", "البدء من جديد"],
   startOverHelp: ["Every pack back to empty, the AOP or the uploaded target; the split and the approval are undone (Undo brings it back).", "كل العبوات تعود فارغة أو إلى AOP أو إلى الهدف المرفوع؛ ويُلغى التوزيع والاعتماد (يمكن التراجع)."],
+  histTitle: ["Sales history by month", "المبيعات التاريخية حسب الشهر"],
+  histHelp: ["Its own months: picking them here does not change the target or its split.", "أشهر خاصة بها: اختيارها هنا لا يغير الهدف ولا توزيعه."],
+  histMonths: ["Months to show", "الأشهر المعروضة"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

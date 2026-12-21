@@ -29,7 +29,7 @@ function spread(cur: Record<string, Grid>, chans: string[], p: string, v: number
   return Object.fromEntries(chans.map((c) => [c, r[c] ?? 0]));
 }
 
-export function CdByCategory({ monthCols = [], work, heads, cats, subOf, bench, company, salesPacks = [], chanBench, editable, targetEditable = editable, setWork, saved, uploaded, salesSplit, onSaveSplit, saving, splitBar, showBench, onShowBench }: {
+export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPacks = [], chanBench, editable, targetEditable = editable, setWork, saved, uploaded, salesSplit, onSaveSplit, saving, splitBar, showBench, onShowBench }: {
   /** Save and split by pack: the packs split by sales contribution within the category totals, then saved. */
   onSaveSplit?: () => void; saving?: boolean; splitBar?: ComponentChildren;
   /** The split of some packs by the average sales of the months picked: how the packs of a row are spread. */
@@ -43,7 +43,6 @@ export function CdByCategory({ monthCols = [], work, heads, cats, subOf, bench, 
   salesPacks?: string[];
   /** One channel's sales of a pack (a Head with several channels shows each, e.g. MT, MT SSV, MT Bulk, beside its total). */
   chanBench?: (p: string, headId: string, channel: string) => Bench;
-  monthCols?: { m: string; g: Record<string, number> }[];
   editable: boolean; targetEditable?: boolean; setWork: (w: CdWork) => void;
   /** "Show average sales, YAGO and PAGO", when the page keeps it (the table by pack follows it too). */
   showBench?: boolean; onShowBench?: (on: boolean) => void;
@@ -314,7 +313,6 @@ export function CdByCategory({ monthCols = [], work, heads, cats, subOf, bench, 
         <td class="num small" data-testid={`cat-of-${key}`}>{of > 0 ? `${((key.includes('/') ? sum : tgt) / of * 100).toFixed(1)}%` : '—'}</td>
         {(() => { const rem = sum - heads.reduce((t, h) => t + shownHead(h, key, list), 0); return <td class={`num cd-rem${rem ? ' bad' : ''}`} data-testid={`cat-rem-${key}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>; })()}
         {showB && <BenchCells v={tgt} b={company ? sumBench(bl.map(company)) : sumBench(bl.flatMap((p) => heads.map((h) => bench(p, h))))} team />}
-        {monthCols.map((x) => <td key={x.m} class="num small cd-mo">{fmtNum(Math.round(bl.reduce((a, p) => a + (x.g[p] ?? 0), 0)))}</td>)}
         {heads.map((h) => {
           const v = shownHead(h, key, list);
           const gap = v - list.reduce((s, p) => s + val(p, h), 0);
@@ -381,7 +379,7 @@ export function CdByCategory({ monthCols = [], work, heads, cats, subOf, bench, 
         {editable && fixable && <>{' '}<button type="button" class="btn" data-testid="cd-balance-packs" title={tc('cdBalanceHelp')} onClick={balanceAll}>{tc('cdBalance')}</button></>}</p>}
       {err && <div class="alert" role="alert">{err}</div>}
       <TableWrap><table class="ad-table cy-table">
-        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdShareOfHelp')}>{tc('cdShareOf')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>{showB && <BenchHead team />}{monthCols.map((x) => <th key={x.m} class="num bench cd-mo">{tc('salesOf', { m: x.m })}</th>)}{heads.map((h) => [<th key={h.id} class="num"><bdi>{split(h) ? tc('totalOf', { name: h.name }) : h.name}</bdi></th>, <th key={`s${h.id}`} class="num share" title={tc('shareHelp')}>{tc('shareCol')}</th>, showB ? <BenchHead key={`b${h.id}`} /> : null,
+        <thead><tr><th>{tc('category')}</th><th class="num">{tc('target')}</th><th class="num" title={tc('cdShareOfHelp')}>{tc('cdShareOf')}</th><th class="num" title={tc('cdRemainingHelp')}>{tc('cdRemaining')}</th>{showB && <BenchHead team />}{heads.map((h) => [<th key={h.id} class="num"><bdi>{split(h) ? tc('totalOf', { name: h.name }) : h.name}</bdi></th>, <th key={`s${h.id}`} class="num share" title={tc('shareHelp')}>{tc('shareCol')}</th>, showB ? <BenchHead key={`b${h.id}`} /> : null,
           ...(split(h) ? h.chans.flatMap((c) => [<th key={`${h.id}-${c}`} class="num cd-chan"><bdi>{c}</bdi></th>, <th key={`s${h.id}-${c}`} class="num cd-chan share" title={tc('shareHelp')}>{tc('shareCol')}</th>, showB ? <BenchHead key={`b${h.id}-${c}`} /> : null]) : [])])}{editable && <th><span class="visually-hidden">{tc('catReset')}</span></th>}</tr></thead>
         <tbody>{CATEGORIES.flatMap((c) => {
           const list = inCat(c);

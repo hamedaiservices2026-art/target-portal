@@ -33,7 +33,7 @@ import * as T from '../../cycle/templates';
 import { packKey } from '../../../shared/calc/packs';
 import { BenchCells, BenchHead, MethodSelect, methodNote } from './DistributeExtras';
 import { CdByCategory } from './CdByCategory';
-import { CdCatStep, MonthColsToggle, useMonthCols } from './CdCatStep';
+import { CdCatStep, MonthColsToggle, SalesHistory, useMonthCols } from './CdCatStep';
 import { CdTargetVariance } from './TargetVariance';
 import { approvalLines } from '../../cycle/approval';
 import { hasLayout, orderPacks } from '../../../shared/calc/packOrder';
@@ -348,8 +348,6 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
   const editable = edit && !work.ntOk;
   const [byMo, flipMo] = useMonthCols();
   const [hideZero, setHideZero] = useState(true);
-  const moCols = byMo ? [...cdMonths(work, l)].sort() : [];
-  const byMonth = useMemo(() => Object.fromEntries(moCols.map((m) => [m, companyMonth(bench.sales, m)])), [moCols.join(), bench.sales]);
   // Each pack's (and Total row's) share of its category total (typed in step 1, else its packs).
   const catTot = (c: string) => work.catFix?.[c] ?? packs.reduce((a, p) => a + ((cats.get(p) ?? 'LRB-Others') === c ? work.nt[p] ?? 0 : 0), 0);
   const shareOf = (list: string[], v: number) => {
@@ -433,11 +431,13 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
             <div key={x.c}><b>{x.c === 'CSD' ? tc('catTotalCsd') : x.c === 'LRB-Others' ? tc('catLrbOthers') : x.c}:</b> {tc(x.left > 0 ? 'catLeft' : 'catOver', { n: fmtNum(Math.abs(x.left)) })}</div>
           ))}</div>;
         })()}
+        {byMo && <SalesHistory period={l.cycle.period} sales={bench.sales} available={bench.available} testid="gm-hist" target={(list) => sum(work.nt, list)}
+          rows={rows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0).map((r) => (r.kind === 'sub'
+            ? { key: r.label, label: r.label, list: r.packs, cls: `sub l${r.level}` } : { key: r.pack, label: <bdi>{r.pack}</bdi>, list: [r.pack], cls: '' }))} />}
         {over.size > 0 && <div class="banner bad" role="alert">{tc('overCapPacks', { n: over.size, cap: cap ?? 0, list: [...over].slice(0, 8).join(', ') })}</div>}
         <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="gm-table">
           <thead><tr>
             <th>{tc('pack')}</th><th class="num">{tc('newTarget')}</th><th class="num" title={tc('cdShareOfHelp')}>{tc('cdShareOf')}</th>
-            {moCols.map((m) => <th key={m} class="num bench cd-mo">{tc('salesOf', { m })}</th>)}
             <th class="num bench">{tc('yagoSales')}<div class="small muted">{tc('salesOf', { m: yagoOf(l.cycle.period) })}</div></th><th class="num">{tc('targetVsYago')}</th>
             <th class="num bench">{tc('pagoSales')}<div class="small muted">{tc('salesOf', { m: pagoOf(l.cycle.period) })}</div></th><th class="num">{tc('targetVsPago')}</th>
             <th class="num bench">AOP<div class="small muted">AOP {l.cycle.period}</div></th><th class="num">{tc('targetVsAop')}</th>
@@ -449,7 +449,6 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
               return (
                 <tr key={r.label} class={`sub l${r.level}${file ? ' cd-file' : ''}`} style={file ? rowColour(r.label) : undefined}>
                   <td>{r.label}</td><td class="num">{fmtNum(nt)}</td><td class="num small">{shareOf(r.packs, nt) ?? '—'}</td>
-                  {moCols.map((m) => <td key={m} class="num small cd-mo">{fmtNum(Math.round(sum(byMonth[m] ?? {}, r.packs)))}</td>)}
                   <td class="num">{fmtNum(Math.round(sum(bench.yagoSales, r.packs)))}</td><td class="num"><Gap v={gap(nt, sum(bench.yagoSales, r.packs))} /></td>
                   <td class="num">{fmtNum(Math.round(sum(pago, r.packs)))}</td><td class="num"><Gap v={gap(nt, sum(pago, r.packs))} /></td>
                   <td class="num">{fmtNum(sum(bench.aopNow, r.packs))}</td><td class="num"><Gap v={gap(nt, sum(bench.aopNow, r.packs))} /></td>
@@ -466,7 +465,6 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
                   ? <NumCell value={nt} invalid={over.has(p)} label={`${tc('newTarget')} ${p}`} onChange={(n) => setWork({ ...work, nt: { ...work.nt, [p]: n } })} />
                   : fmtNum(nt)}</td>
                 <td class="num small" data-testid={`gm-share-${p}`}>{shareOf([p], nt) ?? '—'}</td>
-                {moCols.map((m) => <td key={m} class="num small cd-mo">{fmtNum(Math.round(byMonth[m]?.[p] ?? 0))}</td>)}
                 <td class="num">{fmtNum(Math.round(bench.yagoSales[p] ?? 0))}</td><td class="num"><Gap v={gap(nt, bench.yagoSales[p])} /></td>
                 <td class="num">{fmtNum(Math.round(pago[p] ?? 0))}</td><td class="num"><Gap v={gap(nt, pago[p])} /></td>
                 <td class="num">{fmtNum(bench.aopNow[p] ?? 0)}</td><td class="num"><Gap v={gap(nt, bench.aopNow[p])} /></td>
@@ -525,7 +523,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
   if (!work.ntOk) return <p class="card muted">{tc('splitNeedsNt')}</p>;
   const months = cdMonths(work, l);
   const packMonths = work.packMonths?.length ? work.packMonths : months;
-  const moCols = byMo ? [...packMonths].sort() : [];
+
   // Departments and channels in the order of the department target file (TT, MT, HoReCa, WS…).
   const cols = orderedDeptCols(org.depts, NO_CHANNEL);
   // Columns as in the department target file: TT DMM, TT Outer, Total TT, MT, MT SSV, MT Bulk, Total MT, HoReCa, WS.
@@ -856,7 +854,9 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
         </div>
       )}
       {hasSplit && <MonthColsToggle on={byMo} set={flipMo} testid="dept-month-cols" />}
-      {hasSplit && byCat && <CdByCategory monthCols={byMo ? [...months].sort().map((m) => ({ m, g: companyByMonth[m] ?? {} })) : []} salesSplit={(nt) => splitFor(work, l, nt, 'sales').dm} saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} targetEditable={edit && ntOpen} setWork={setWork} onSaveSplit={edit && calcOn && onSave ? saveSplit : undefined} splitBar={edit && calcOn ? (
+      {hasSplit && byMo && <SalesHistory period={cycle.period} sales={bench.sales} available={bench.available} testid="dept-hist" target={(list) => list.reduce((a, p) => a + (work.nt[p] ?? 0), 0)}
+        rows={rows.map((r) => (r.kind === 'sub' ? { key: r.label, label: r.label, list: r.packs, cls: `sub l${r.level}` } : { key: r.pack, label: <bdi>{r.pack}</bdi>, list: [r.pack], cls: '' }))} />}
+      {hasSplit && byCat && <CdByCategory salesSplit={(nt) => splitFor(work, l, nt, 'sales').dm} saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} targetEditable={edit && ntOpen} setWork={setWork} onSaveSplit={edit && calcOn && onSave ? saveSplit : undefined} splitBar={edit && calcOn ? (
         <div class="toolbar cd-split-bar" data-testid="split-bar-cat">
           <b class="small">{tc('splitAllTitle')}</b>
           {prevOk && <button type="button" class="btn" data-testid="split-prev-cat" onClick={() => splitWhole('prev')}>{tc('splitByPrev')}</button>}
@@ -936,7 +936,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
             <thead>
               <tr><th rowSpan={2}>{tc('pack')}</th><th rowSpan={2} class="num cd-nt-col">{tc('newTarget')}</th>
                 {benchCols && <th colSpan={3} class="grp">{tc('cdAllSales')}</th>}
-                {moCols.map((m) => <th key={m} rowSpan={2} class="num bench cd-mo">{tc('salesOf', { m })}</th>)}
+
                 {heads.map((h) => (h.kind === 'dept'
                   ? <th key={`h${h.d.id}`} colSpan={h.span * (benchCols ? 4 : 1)} class="grp">{h.d.name}</th>
                   : <th key={`t${h.label}`} rowSpan={2} class="num tot cd-tot-col">{h.label}</th>))}
@@ -976,7 +976,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
                     })()}
                     {isCatTotal(r) && ntEdit && (() => { const g = nt - catRef(catOfRow(r) as Category); return g !== 0 && <div class="small warn-text" data-testid={`dept-cat-gap-${catOfRow(r)}-nt`}>{tc('catGap', { n: `${g > 0 ? '+' : ''}${fmtNum(g)}` })}</div>; })()}</td>
                   {benchCols && all && <BenchCells v={nt} b={all} team />}
-                  {moCols.map((m) => <td key={m} class="num small cd-mo">{fmtNum(Math.round(list.reduce((a, p) => a + (companyByMonth[m]?.[p] ?? 0), 0)))}</td>)}
+
                   {flat.map((x) => (x.kind === 'cell' ? [
                     <td key={`${x.d.id}${x.c}`} class="num">
                       {r.kind === 'pack' && edit && view === 'cases'
