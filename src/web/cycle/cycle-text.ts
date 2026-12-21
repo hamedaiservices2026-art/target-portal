@@ -1274,6 +1274,10 @@ export const CY = {
   tplBmMissing: ["Have a target but no row on the By Manager sheet (add a row for them): {packs}.", "لها هدف لكن لا صف لها في ورقة By Manager (أضف لها صفاً): {packs}."],
   tplAdded: ["Rows added to the template for packs it didn't have: {packs}. Every total includes them.", "أُضيفت صفوف في القالب لعبوات لم تكن فيه: {packs}. كل المجاميع تشملها."],
   tplRemoved: ["Rows taken out of the template (no target this month): {packs}.", "صفوف حُذفت من القالب (بدون هدف هذا الشهر): {packs}."],
+  tplTotalsOk: ["Totals match: target {target}, first sheet {first}, By Manager {bm}.", "المجاميع متطابقة: الهدف {target}، الورقة الأولى {first}، By Manager {bm}."],
+  tplTotalsOff: ["Totals differ: target {target}, first sheet {first}, By Manager {bm}.", "المجاميع مختلفة: الهدف {target}، الورقة الأولى {first}، By Manager {bm}."],
+  tplStale: ["{n} packs: the department split no longer added up to the target by pack (it was made before the last change). By Manager spreads the step 2 target by the split's shares; approve step 2 again to save a new split.", "{n} عبوات: توزيع الأقسام لم يعد يساوي الهدف حسب العبوة (تم قبل آخر تعديل). ورقة By Manager توزّع هدف الخطوة 2 بنسب التوزيع؛ اعتمد الخطوة 2 مجدداً لحفظ توزيع جديد."],
+  tplHidden: ["Have a split but are not a Head or channel on the screen any more, so they are not in By Manager: {names}.", "لها توزيع لكنها لم تعد رئيساً أو قناة في الشاشة، فلا تظهر في By Manager: {names}."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

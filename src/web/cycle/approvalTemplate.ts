@@ -37,6 +37,8 @@ export type TemplateResult = {
   bmMissing: string[];
   /** Packs the template had no row for: a row was added for them. */
   added: string[];
+  /** The target's total, and what the first sheet and By Manager add up to (By Manager: null when it has no packs). */
+  check: { target: number; first: number; byMgr: number | null };
   /** Rows taken out of the template: their packs have no target. */
   removed: string[];
   /** The template is a macro-enabled workbook (.xlsm). */
@@ -393,6 +395,10 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
   // target and no row gets one (after the nearest pack of its category, so the totals that hold that row hold it),
   // and a row left with one pack of the target ("AquafinA_NRB_330/250") is named after that pack -----
   const added: string[] = [];
+  // What each sheet adds up to (every pack once), to check against the target.
+  const check = { target: Object.values(inp.target).reduce((t, n) => t + n, 0), first: 0, byMgr: null as number | null };
+  const firstSeen = new Set<string>();
+  const bmSeen = new Set<string>();
   const removed: string[] = [];
   const sheetRels = (path: string) => `${path.replace(/[^/]+$/, '')}_rels/${path.split('/').pop()}.rels`;
   /** Puts in a copy of row `at` below it (`add`), or takes row `at` out, on sheet `sh`: every reference follows. */
@@ -583,6 +589,7 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
         if (!codes.length) unknown.push(name);
         codes.forEach((c) => used.add(c));
         for (const [c, g] of cols) if (c) setNumber(row, c, codes.length ? sumOf(g, codes) : null);
+        if (codes.some((c) => !firstSeen.has(c))) { codes.forEach((c) => firstSeen.add(c)); check.first += sumOf(inp.target, codes) ?? 0; }
       }
       if (inp.catOf) fixTotals(s, h);
     }
@@ -620,9 +627,14 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
         if (/^(som|pack mix)$/i.test(name)) break;
         const codes = codesOf(name);
         codes.forEach((c) => bmUsed.add(c));
+        const counted = codes.some((c) => !bmSeen.has(c));
+        codes.forEach((c) => bmSeen.add(c));
+        if (counted) check.byMgr ??= 0;
         for (const col of chanCols) {
           const gs = colGrids.get(col) ?? [];
-          setNumber(row, col, codes.length ? gs.reduce((t, g) => t + (sumOf(g, codes) ?? 0), 0) : null);
+          const v = codes.length ? gs.reduce((t, g) => t + (sumOf(g, codes) ?? 0), 0) : null;
+          setNumber(row, col, v);
+          if (counted && v) check.byMgr = (check.byMgr ?? 0) + v;
         }
       }
       for (const c of inp.channels) for (const [p, n] of Object.entries(c.g)) if (n && !bmUsed.has(p) && !bmMissing.includes(p)) bmMissing.push(p);
@@ -894,5 +906,5 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
 
   const missing = Object.keys(inp.target).filter((p) => (inp.target[p] ?? 0) !== 0 && !used.has(p));
   const macro = /macroEnabled/i.test(text('[Content_Types].xml') ?? '');
-  return { data: zipSync(zip, { level: 6 }), missing, unknown, unmatched, noColumn, bmMissing, added: added.sort(), removed: removed.sort(), macro };
+  return { data: zipSync(zip, { level: 6 }), missing, unknown, unmatched, noColumn, bmMissing, added: added.sort(), removed: removed.sort(), check, macro };
 }

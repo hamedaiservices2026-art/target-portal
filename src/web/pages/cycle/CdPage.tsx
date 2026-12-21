@@ -1115,12 +1115,29 @@ export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc |
     // Last month's target as PAGO: each Head & channel's split of that cycle.
     if (src === 'target') byChan[pmo] = Object.fromEntries(Object.entries(bench.pagoTargetDm).flatMap(([d, ch]) => Object.entries(ch).map(([c, g]) => [`${d}\u0000${c}`, g])));
     const salesOf = (key: string) => Object.fromEntries(Object.entries(byChan).map(([m, k]) => [m, k[key] ?? {}]));
+    // By Manager follows the target by pack (step 2): a pack whose department split no longer adds up to it (the
+    // split was made before the last change) is spread again by the split's shares.
+    const cols = orderedDeptCols(org.depts, NO_CHANNEL);
+    const shown = new Set(cols.flatMap((d) => d.chans.map((c) => `${d.id}\u0000${c}`)));
+    const dmT: Record<string, Record<string, Grid>> = {};
+    for (const d of cols) for (const c of d.chans) ((dmT[d.id] ??= {})[c] = { ...(final.dm[d.id]?.[c] ?? {}) });
+    const stale: string[] = [];
+    const allPacks = new Set([...Object.keys(final.nt), ...cols.flatMap((d) => d.chans.flatMap((c) => Object.keys(dmT[d.id]![c]!)))]);
+    for (const p of allPacks) {
+      const want = final.nt[p] ?? 0;
+      let got = 0;
+      for (const d of cols) for (const c of d.chans) got += dmT[d.id]![c]![p] ?? 0;
+      if (Math.abs(got - want) < 0.5) continue;
+      stale.push(p);
+      if (got > 0) for (const d of cols) for (const c of d.chans) { const g = dmT[d.id]![c]!; if (g[p]) g[p] = Math.round(((g[p]! * want) / got) * 100) / 100; }
+    }
+    const hidden = Object.entries(final.dm).flatMap(([d, ch]) => Object.entries(ch).filter(([c, g]) => !shown.has(`${d}\u0000${c}`) && Object.values(g).some((n) => n)).map(([c]) => org.depts.find((x) => String(x.id) === d)?.name ?? c));
     const r = fillApprovalTemplate(Uint8Array.from(atob(tpl.data), (ch) => ch.charCodeAt(0)), {
       period: cycle.period, target: final.nt, yago: bench.yagoSales, pago: bench.pagoSales, plan: bench.aopNow,
-      channels: orderedDeptCols(org.depts, NO_CHANNEL).flatMap((d) => {
+      channels: cols.flatMap((d) => {
         const dept = org.depts.find((x) => String(x.id) === d.id);
         return d.chans.map((c) => ({
-          label: c === NO_CHANNEL ? dept?.name ?? c : c, g: final.dm[d.id]?.[c] ?? {},
+          label: c === NO_CHANNEL ? dept?.name ?? c : c, g: dmT[d.id]?.[c] ?? {},
           // A Head with one channel: the Mix sheet may name the Head instead of the channel.
           alias: d.chans.length === 1 ? [dept?.name ?? '', dept?.code ?? ''] : [],
           sales: salesOf(`${d.id}\u0000${c}`),
@@ -1143,6 +1160,11 @@ export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc |
       r.missing.length ? tc('tplMissing', { packs: r.missing.join(', ') }) : '',
       r.unknown.length ? tc('tplUnknown', { packs: r.unknown.join(', ') }) : '',
       r.unmatched.length ? tc('tplUnmatched', { names: r.unmatched.join(', ') }) : '',
+      tc(Math.abs(r.check.first - r.check.target) < 1 && (r.check.byMgr === null || Math.abs(r.check.byMgr - r.check.target) < 1) ? 'tplTotalsOk' : 'tplTotalsOff', {
+        target: fmtNum(Math.round(r.check.target)), first: fmtNum(Math.round(r.check.first)), bm: r.check.byMgr === null ? '-' : fmtNum(Math.round(r.check.byMgr)),
+      }),
+      stale.length ? tc('tplStale', { n: String(stale.length) }) : '',
+      hidden.length ? tc('tplHidden', { names: [...new Set(hidden)].join(', ') }) : '',
       r.added.length ? tc('tplAdded', { packs: r.added.join(', ') }) : '',
       r.removed.length ? tc('tplRemoved', { packs: r.removed.join(', ') }) : '',
       r.noColumn.length ? tc('tplNoColumn', { names: r.noColumn.join(', ') }) : '',

@@ -187,6 +187,7 @@ describe('approval template v2: YAGO by channel and the Mix sheet', () => {
     expect(a.m).toContain('<c r="C2"><v>60</v></c>');
     expect(a.m).toContain('<c r="D2"><v>30</v></c>');
     expect(a.r.noColumn).toEqual(['Other X']);
+    expect(a.r.check).toEqual({ target: 100, first: 100, byMgr: 90 });
     expect(a.r.bmMissing).toEqual(['Water_500']);
     // No MT channel in the portal: the template's old 2 goes to 0, so the Total adds up to the target.
     const b = run([{ label: 'TT DMM', g: { CSD_CANS150: 100 } }]);
