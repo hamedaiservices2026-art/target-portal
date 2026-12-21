@@ -347,6 +347,7 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
   const sum = (g: Grid, list: string[]) => list.reduce((s, p) => s + (g[p] ?? 0), 0);
   const editable = edit && !work.ntOk;
   const [byMo, flipMo] = useMonthCols();
+  const [hideZero, setHideZero] = useState(true);
   const moCols = byMo ? [...cdMonths(work, l)].sort() : [];
   const byMonth = useMemo(() => Object.fromEntries(moCols.map((m) => [m, companyMonth(bench.sales, m)])), [moCols.join(), bench.sales]);
   // Each pack's (and Total row's) share of its category total (typed in step 1, else its packs).
@@ -416,7 +417,10 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
       )}>
         <p class="muted small">{work.ntOk ? tc('ntApproved') : tc('ntHelp')}{cap !== null && <> {tc('capRule', { n: cap })}</>}</p>
         {top}
-        <MonthColsToggle on={byMo} set={flipMo} testid="gm-month-cols" />
+        <div class="toolbar">
+          <MonthColsToggle on={byMo} set={flipMo} testid="gm-month-cols" />
+          <label class="small"><input type="checkbox" data-testid="gm-hide-zero" checked={hideZero} onChange={(e) => setHideZero(e.currentTarget.checked)} /> {tc('hideZero')}</label>
+        </div>
         {(() => {
           // The category totals typed in step 1: the cases still to give (or over) after a change of a pack here.
           const off = CATEGORIES.flatMap((c) => {
@@ -439,7 +443,7 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
             <th class="num bench">AOP<div class="small muted">AOP {l.cycle.period}</div></th><th class="num">{tc('targetVsAop')}</th>
             <th class="num">{tc('uploadedCol')}</th>
           </tr></thead>
-          <tbody>{rows.map((r) => {
+          <tbody>{rows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0).map((r) => {
             if (r.kind === 'sub') {
               const nt = sum(work.nt, r.packs);
               return (
