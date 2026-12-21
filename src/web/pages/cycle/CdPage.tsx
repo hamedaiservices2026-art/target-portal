@@ -364,11 +364,11 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
   function approve() {
     if (over.size) return;
     const stale = Object.keys(work.dm).length === 0 || packs.some((p) => work.splitNt[p] !== work.nt[p]);
-    if (!stale) { setWork({ ...work, ntOk: true }); onApproved(); return; }
+    if (!stale) { setWork({ ...work, ntOk: true, catFix: undefined }); onApproved(); return; }
     const dm = structuredClone(work.dm);
     if (Object.keys(dm).length === 0) {
       const r = splitFor(work, l, work.nt, defaultHow(work, l));
-      setWork({ ...work, ntOk: true, dm: r.dm, basis: r.basis, splitNt: { ...work.nt } });
+      setWork({ ...work, ntOk: true, dm: r.dm, basis: r.basis, splitNt: { ...work.nt }, catFix: undefined, catT: undefined });
       onApproved();
       return;
     }
@@ -381,7 +381,8 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
       for (const [d, ch] of Object.entries(r.dm)) for (const [c, g] of Object.entries(ch)) Object.assign((dm[d] ??= {})[c] ??= {}, g);
       Object.assign(basis, r.basis);
     }
-    setWork({ ...work, ntOk: true, dm, basis, splitNt: { ...work.nt } });
+    // The approved New Target is the target from here: the step 1 totals and each Head's old category totals give way.
+    setWork({ ...work, ntOk: true, dm, basis, splitNt: { ...work.nt }, catFix: undefined, catT: undefined });
     onApproved();
   }
 
@@ -1384,6 +1385,7 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
           {tab === 'dept' && <DeptTab pagoK={fcFactor(fc) / l.bench.fcK} work={work} saved={saved ?? work} edit={edit} l={l} setWork={setWork} onSave={(w) => save(w)} actions={edit && (
             <div class="toolbar cd-top-actions" data-testid="cd-table-actions">
               {dirty && <span class="pill warn">{tc('unsaved')}</span>}
+              <button type="button" class="btn" data-testid="cd-reopen-nt" title={tc('reopenNtHelp')} onClick={() => { setWork({ ...work, ntOk: false }); setTab('gm'); }}>{tc('reopenNt')}</button>
               <button type="button" class="btn" data-testid="cd-table-save" disabled={busy || !dirty} onClick={() => void save()}>{tc('save')}</button>
               <button type="button" class="btn primary" data-testid="cd-table-submit" disabled={busy || problems.length > 0} title={problems.join('; ')} onClick={() => void submit()}>{tc('approveReturnAdmin')}</button>
             </div>

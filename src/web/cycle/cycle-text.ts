@@ -1264,6 +1264,9 @@ export const CY = {
   showMonthSales: ["Show sales by month (months picked)", "عرض المبيعات حسب الشهر (الأشهر المختارة)"],
   packMonthsTitle: ["Months for the split by pack (each Head's category totals stay)", "أشهر التوزيع حسب العبوة (تبقى إجماليات الفئات لكل رئيس)"],
   redo: ["Redo", "إعادة"],
+  reopenNtHelp: ["Back to step 2 to change the New Target by pack; approve it again to come back here.", "العودة إلى الخطوة 2 لتعديل الهدف الجديد حسب العبوة؛ اعتمده مرة أخرى للعودة هنا."],
+  startOver: ["Start over", "البدء من جديد"],
+  startOverHelp: ["Every pack back to empty, the AOP or the uploaded target; the split and the approval are undone (Undo brings it back).", "كل العبوات تعود فارغة أو إلى AOP أو إلى الهدف المرفوع؛ ويُلغى التوزيع والاعتماد (يمكن التراجع)."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],

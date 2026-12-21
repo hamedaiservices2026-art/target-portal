@@ -66,6 +66,26 @@ test('the CD starts the target, types it by category and moves on to the target 
   await expect(cd.getByTestId('gm-table')).toContainText('CSD_CANS150');
   await expect(cd.getByTestId('gm-share-CSD_CANS150')).toContainText('%');
   await expect(cd.getByTestId('gm-table')).toContainText('Sales 2032-07');
+  // Approved: step 3 starts from the approved total (1,050), and Reopen goes back to step 2.
+  const pk = cd.getByTestId('gm-table').getByLabel('New Target CSD_CANS150', { exact: true });
+  const pv = Number((await pk.inputValue()).replace(/[^0-9.-]/g, ''));
+  await pk.fill(String(pv + 50));
+  await pk.press('Tab');
+  await expect(cd.getByTestId('gm-left')).toContainText('50 cases over the total');
+  await cd.getByTestId('approve-nt').click();
+  await expect(cd.getByTestId('dept-table').locator('tbody tr').filter({ hasText: 'Total CSD' }).first()).toContainText('1,050');
+  await cd.getByTestId('cd-dist-cat').check();
+  await expect(cd.getByTestId('cd-by-category').getByLabel('CSD Target', { exact: true })).toHaveCount(0);
+  await expect(cd.getByTestId('cd-by-category').locator('tbody tr').first()).toContainText('1,050');
+  await cd.getByTestId('cd-reopen-nt').click();
+  await expect(cd.getByTestId('approve-nt')).toBeVisible();
+  // Start over from step 1 (empty), and Undo brings it back.
+  await cd.getByRole('tab', { name: /Target by category/ }).click();
+  await cd.getByTestId('step-start-from').selectOption('empty');
+  await cd.getByTestId('step-start-btn').click();
+  await expect(csd).toHaveValue('0');
+  await cd.getByTestId('cd-undo').click();
+  await expect(csd).not.toHaveValue('0');
   await cdCtx.close();
   await api('put', `/admin/users/${head.id}/cd`, { cd: [] });
 });

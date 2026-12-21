@@ -78,10 +78,12 @@ export function CdCatStep({ work, edit, period, months, available, sales, catOf,
   }
   const [byMo, flipMo] = useMonthCols();
   const moCols = byMo ? [...months].sort() : [];
-  function fromAop() {
-    const nt: Grid = Object.fromEntries(Object.keys(work.nt).map((p) => [p, 0]));
-    for (const [p, v] of Object.entries(aop)) nt[p] = Math.max(0, Math.round(v));
-    setWork({ ...work, nt, catFix: undefined });
+  // Start over: every pack empty, from the AOP or from the uploaded target; the split and approval are undone.
+  const [from, setFrom] = useState<'empty' | 'aop' | 'uploaded'>('aop');
+  function startOver() {
+    const src = from === 'aop' ? aop : from === 'uploaded' ? uploaded : {};
+    const nt: Grid = Object.fromEntries(all.map((p) => [p, Math.max(0, Math.round(src[p] ?? 0))]));
+    setWork({ ...work, nt, ntOk: false, dm: {}, splitNt: {}, basis: {}, catFix: undefined, catT: undefined });
   }
 
   const row = (key: string, label: ComponentChildren, list: string[], cls: string) => {
@@ -129,8 +131,15 @@ export function CdCatStep({ work, edit, period, months, available, sales, catOf,
   });
 
   return (
-    <Section title={tc('stepCatTitle', { period })} right={editable && Object.keys(aop).length > 0 && (
-      <button type="button" class="btn" data-testid="step-from-aop" onClick={fromAop}>{tc('stepFromAop')}</button>
+    <Section title={tc('stepCatTitle', { period })} right={edit && (
+      <div class="toolbar small" data-testid="step-start-over">
+        <select value={from} aria-label={tc('startOver')} data-testid="step-start-from" onChange={(e) => setFrom(e.currentTarget.value as 'empty' | 'aop' | 'uploaded')}>
+          <option value="empty">{tc('cdStartEmpty')}</option>
+          <option value="aop" disabled={!Object.keys(aop).length}>{tc('cdStartAop')}</option>
+          <option value="uploaded" disabled={!Object.keys(uploaded).length}>{tc('cdStartUploaded')}</option>
+        </select>
+        <button type="button" class="btn" data-testid="step-start-btn" title={tc('startOverHelp')} onClick={startOver}>{tc('startOver')}</button>
+      </div>
     )}>
       <p class="muted small">{work.ntOk ? tc('ntApproved') : tc('stepCatHelp')}</p>
       <MonthPicker period={period} months={months} available={available} disabled={!editable} onChange={setMonths} title={tc('avgBasedOn')} />
