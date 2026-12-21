@@ -185,6 +185,8 @@ export const PACK_ALIASES: Readonly<Record<string, string>> = {
   CSD_SSPET500: 'CSD_SSPET400',
   'CSD_SSPET500/400': 'CSD_SSPET400',
   'CSD_SSPET400/500': 'CSD_SSPET400',
+  // CSD_PET2000+ is CSD_PET2000.
+  'CSD_PET2000+': 'CSD_PET2000',
 };
 
 /** One name per sub category: "CSD_SSNR", "CSD SSNR" and "ssnr" are SSNR (the same for MSPET, PMIX, LIT…). */

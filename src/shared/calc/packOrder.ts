@@ -11,7 +11,7 @@ export type PackLine = { label: string; pack: string | null; of: string[] };
 
 const CANS = ['CSD_CANS150', 'STING_240', 'CSD_CANS185', 'CSD_CANS240', 'CSD_CANS300', 'CSD_CANS320', 'CSD_CANS325', 'CSD_CANS330', 'CSD_CANS355', 'CSD_CANS360'];
 const SS = ['CSD_NRB', 'STING_250', 'STING_250_SSPET', 'CSD_SSPET250', 'CSD_SSPET400', 'CSD_SSPET500', 'CSD_SSPET500/400'];
-const MSPET = ['CSD_PET1000', 'CSD_PET2000+', 'CSD_PET2000', 'CSD_PET2200', 'CSD_PET2250'];
+const MSPET = ['CSD_PET1000', 'CSD_PET2000', 'CSD_PET2200', 'CSD_PET2250'];
 const CSD = [...CANS, ...SS, ...MSPET, 'PMIX'];
 const WATER = ['AquafinA_200', 'AquafinA_330', 'AquafinA_500', 'AquafinA_1500', 'AquafinA_Sparkling_250', 'AquafinA_NRB_250', 'AquafinA_NRB_330', 'AquafinA_NRB_750'];
 const LIT = ['LIT_CANS150', 'LIT_CANS240', 'LIT_CANS320', 'LIT_CANS315', 'LIT_PET500', 'LIT_PET1.0L', 'LIT_TETRA200', 'LIT_FSY'];

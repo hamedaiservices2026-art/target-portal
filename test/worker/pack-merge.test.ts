@@ -39,3 +39,13 @@ describe('LIT_CANS310 is named LIT_CANS320 (cases kept)', () => {
     expect(JSON.parse(c!.v)['5'].R1).toEqual({ LIT_CANS320: 5 });
   });
 });
+
+describe('CSD_PET2000+ is CSD_PET2000', () => {
+  it('renames and adds up the cases, also in an AOP month and a layout', async () => {
+    const { mergeAllPacks } = await import('../../src/worker/services/packMerge');
+    expect(mergeAllPacks({ CSD_PET2000: 5, 'CSD_PET2000+': 7, X: 1 })).toEqual({ CSD_PET2000: 12, X: 1 });
+    expect(mergeAllPacks({ 'CSD_PET2000+': { cases: 3, nr: 1 } })).toEqual({ CSD_PET2000: { cases: 3, nr: 1 } });
+    expect(mergeAllPacks({ layout: [{ p: 'CSD_PET2000+' }, { t: 'Total MSPET', of: ['CSD_PET1000', 'CSD_PET2000+'] }] }))
+      .toEqual({ layout: [{ p: 'CSD_PET2000' }, { t: 'Total MSPET', of: ['CSD_PET1000', 'CSD_PET2000'] }] });
+  });
+});

@@ -9,7 +9,8 @@ import type { Workspace } from '../auth';
 import { all, insertJsonStatement, MAX_INSERT_ROWS, one } from '../db';
 import { auditStatement } from './audit';
 import { ApiError, bad, writeBatch, type Obj } from './masters';
-import { canonSub } from '../../shared/calc/packs';
+import { canonSub, PACK_ALIASES } from '../../shared/calc/packs';
+import { mergeAllPacks } from './packMerge';
 
 export const ROUTE_KINDS = ['sales', 'prev_target'] as const;
 export type RouteKind = (typeof ROUTE_KINDS)[number];
@@ -48,7 +49,8 @@ function packValues(v: unknown, where: string): Record<string, number> {
   for (const [k, n] of Object.entries(v as Obj)) {
     if (!k || k.length > 100) throw bad(`${where}: bad pack name`);
     if (typeof n !== 'number' || !Number.isFinite(n) || Math.abs(n) > MAX_VALUE) throw bad(`${where}: cases of ${k} must be a number`);
-    out[k] = n;
+    const pk = PACK_ALIASES[k] ?? k;
+    out[pk] = (out[pk] ?? 0) + n;
   }
   return out;
 }
@@ -131,8 +133,9 @@ export async function readRouteRows(db: D1Database, ws: Workspace, kindRaw: stri
 export async function saveMonthData(db: D1Database, actorId: number, ws: Workspace, body: Obj): Promise<{ month: string }> {
   const kind = monthKind(body.kind);
   const m = month(body.month);
-  const v = body.values;
-  if (!v || typeof v !== 'object' || Array.isArray(v)) throw bad('values must be an object');
+  if (!body.values || typeof body.values !== 'object' || Array.isArray(body.values)) throw bad('values must be an object');
+  // Merged packs (CSD_PET2000+ -> CSD_PET2000…) are stored under the pack they are now.
+  const v = mergeAllPacks(body.values);
   const json = JSON.stringify(v);
   if (json.length > MAX_MONTH_JSON) throw new ApiError(413, { error: 'too_many_rows', detail: 'the month data is too large' });
   await writeBatch(db, [

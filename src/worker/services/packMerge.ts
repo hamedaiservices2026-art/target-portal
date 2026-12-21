@@ -11,6 +11,8 @@ type Merge = { done: string; to: string; alias: Map<string, string>; like: strin
 const MERGES: Merge[] = [
   { done: 'merge_sspet400_v1', to: 'CSD_SSPET400', alias: new Map([['CSD_SSPET500', 'CSD_SSPET400'], ['CSD_SSPET500/400', 'CSD_SSPET400'], ['CSD_SSPET400/500', 'CSD_SSPET400']]), like: '%SSPET500%', has: 'SSPET500' },
   { done: 'merge_lit320_v1', to: 'LIT_CANS320', alias: new Map([['LIT_CANS310', 'LIT_CANS320'], ['LIT_CANS310+320', 'LIT_CANS320']]), like: '%LIT_CANS310%', has: 'LIT_CANS310' },
+  // CSD_PET2000+ is CSD_PET2000.
+  { done: 'merge_pet2000_v1', to: 'CSD_PET2000', alias: new Map([['CSD_PET2000+', 'CSD_PET2000']]), like: '%CSD_PET2000+%', has: 'CSD_PET2000+' },
 ];
 
 function add(a: unknown, b: unknown): unknown {
@@ -55,6 +57,11 @@ const fixWith = (m: Merge) => (s: string | null): string | null => {
   if (!s || !s.includes(m.has)) return null;
   try { const out = JSON.stringify(mergePacks(JSON.parse(s), m)); return out === s ? null : out; } catch { return null; }
 };
+
+/** Every merge applied: an upload naming a merged pack (CSD_PET2000+, LIT_CANS310…) is stored under the pack it is now. */
+export function mergeAllPacks(v: unknown): unknown {
+  return MERGES.reduce((x, m) => mergePacks(x, m), v);
+}
 
 export async function mergePacksOnce(db: D1Database): Promise<void> {
   for (const m of MERGES) await mergeOnce(db, m);
