@@ -35,6 +35,8 @@ export type TemplateResult = {
   noColumn: string[];
   /** Packs with a channel target that have no row on By Manager. */
   bmMissing: string[];
+  /** Packs the template had no row for: a row was added for them. */
+  added: string[];
   /** The template is a macro-enabled workbook (.xlsm). */
   macro: boolean;
 };
@@ -282,6 +284,38 @@ function rebuildTotals(s: Sheet, h: Head, shared: string[], channels: Set<string
   }
 }
 
+
+/** A cell or range reference, with its sheet when it names one. */
+const XREF = /(?<![A-Za-z0-9_.$'"])((?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?(\$?)([A-Z]{1,3})(\$?)(\d+)(?::(\$?)([A-Z]{1,3})(\$?)(\d+))?(?![\d(A-Za-z_!])/g;
+const sheetOf = (pre: string | undefined, here: string) => (pre ? pre.slice(0, -1).replace(/^'|'$/g, '').replace(/''/g, "'") : here).toLowerCase();
+
+/**
+ * A formula after a row was put in after row `at` of sheet `target`: rows below move down one; a range that
+ * ends on row `at` takes the new row in too; in a total row, a lone reference to row `at` adds the new row.
+ */
+function shiftFormula(f: string, here: string, target: string, at: number, inTotal: boolean): string {
+  return f.replace(XREF, (m, pre: string | undefined, d1: string, c1: string, d2: string, r1: string, d3?: string, c2?: string, d4?: string, r2?: string) => {
+    if (sheetOf(pre, here) !== target.toLowerCase()) return m;
+    const p = pre ?? '';
+    const a = Number(r1);
+    if (r2 === undefined) {
+      if (a > at) return `${p}${d1}${c1}${d2}${a + 1}`;
+      if (a === at && inTotal) return `SUM(${p}${d1}${c1}${d2}${at}:${d1}${c1}${d2}${at + 1})`;
+      return m;
+    }
+    const b = Number(r2);
+    return `${p}${d1}${c1}${d2}${a > at ? a + 1 : a}:${d3}${c2}${d4}${b >= at ? b + 1 : b}`;
+  });
+}
+
+/** Cell ranges of an attribute (sqref, ref) after the new row: `grow` lets a range ending on `at` take it in. */
+const shiftRanges = (refs: string, at: number, grow: boolean) => refs.replace(/(\$?[A-Z]{1,3}\$?)(\d+)(?::(\$?[A-Z]{1,3}\$?)(\d+))?/g, (_m, c1: string, r1: string, c2?: string, r2?: string) => {
+  const a = Number(r1);
+  if (r2 === undefined) return `${c1}${a > at ? a + 1 : a}`;
+  const b = Number(r2);
+  return `${c1}${a > at ? a + 1 : a}:${c2}${b > at || (grow && b === at) ? b + 1 : b}`;
+});
+
 /** The template's file with the month's numbers. */
 export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): TemplateResult {
   const zip = unzipSync(file);
@@ -321,6 +355,153 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
   const firstSrc = () => { const src = parseSheet(text(first.path) ?? ''); unshare(src); const hh = header(src, shared); return hh ? { sheet: src, h: hh } : null; };
   const sumOf = (g: Grid, codes: string[]) => (codes.some((c) => g[c] !== undefined) ? Math.round(codes.reduce((t, c) => t + (g[c] ?? 0), 0) * 100) / 100 : null);
 
+
+  // ----- packs with a target that the template has no row for: a row is put in on each sheet by pack -----
+  // (after the row of the nearest pack of the same category, so every total that holds that row holds the new one)
+  const added: string[] = [];
+  if (inp.catOf) {
+    const want = new Set<string>();
+    for (const [p, n] of Object.entries(inp.target)) if (n) want.add(p);
+    for (const c of inp.channels) for (const [p, n] of Object.entries(c.g)) if (n) want.add(p);
+    const sheetRels = (path: string) => `${path.replace(/[^/]+$/, '')}_rels/${path.split('/').pop()}.rels`;
+    for (const sh of sheets) {
+      const x0 = text(sh.path);
+      if (!x0) continue;
+      const probe = parseSheet(x0);
+      const h0 = header(probe, shared);
+      if (!h0) continue;
+      const packRows = () => {
+        const sx = parseSheet(text(sh.path)!);
+        const out: { r: number; codes: string[] }[] = [];
+        for (const row of sx.rows.slice(h0.at + 1)) {
+          const name = cellText(row.cells.find((c) => c.col === h0.pack), shared).trim();
+          if (!name || isTotal(name)) continue;
+          if (/^(som|pack mix)$/i.test(name)) break;
+          out.push({ r: row.r, codes: codesOf(name) });
+        }
+        return out;
+      };
+      const have = new Set(packRows().flatMap((x) => x.codes));
+      if (!have.size) continue;
+      for (const p of [...want].filter((x) => !have.has(x)).sort().reverse()) {
+        const rows = packRows().filter((x) => x.codes.length);
+        const cat = inp.catOf?.(p);
+        const same = inp.catOf ? rows.filter((x) => x.codes.some((c) => inp.catOf!(c) === cat)) : rows;
+        if (!same.length) continue;
+        const common = (a: string, b: string) => { let i = 0; while (i < a.length && i < b.length && a[i]!.toLowerCase() === b[i]!.toLowerCase()) i++; return i; };
+        let best = same[same.length - 1]!;
+        let score = 0;
+        for (const x of same) { const sc = Math.max(...x.codes.map((c) => common(c, p))); if (sc >= score) { score = sc; best = x; } }
+        const at = best.r;
+        // Every sheet: unshared formulas, references moved.
+        for (const o of sheets) {
+          const xo = text(o.path);
+          if (!xo) continue;
+          const so = parseSheet(xo);
+          unshare(so);
+          const mine = o === sh;
+          const ho = mine ? header(so, shared) : null;
+          for (const row of so.rows) {
+            const total = mine && !!ho && isTotal(cellText(row.cells.find((c) => c.col === ho.pack), shared));
+            for (const c of row.cells) {
+              if (c.inner && /<f[\s>]/.test(c.inner)) {
+                c.inner = c.inner.replace(/(<f\b[^>]*>)([\s\S]*?)(<\/f>)/, (_m, a: string, f: string, z: string) => a + esc(shiftFormula(unesc(f), o.name, sh.name, at, total)) + z);
+              }
+            }
+          }
+          if (mine) {
+            for (const row of so.rows) {
+              if (row.r <= at) continue;
+              row.r += 1;
+              row.open = row.open.replace(/\br="\d+"/, `r="${row.r}"`);
+              for (const c of row.cells) { c.row = row.r; c.attrs = c.attrs.replace(/\br="([A-Z]+)\d+"/, `r="$1${row.r}"`); }
+            }
+            const i = so.rows.findIndex((x) => x.r === at);
+            const src = so.rows[i]!;
+            const nr = at + 1;
+            const cells: Cell[] = src.cells.map((c) => {
+              const attrs = c.attrs.replace(/\br="([A-Z]+)\d+"/, `r="$1${nr}"`);
+              if (c.col === h0.pack) return { col: c.col, row: nr, attrs: `${attrs.replace(/\s+t="[^"]*"/, '')} t="inlineStr"`, inner: `<is><t>${esc(p)}</t></is>` };
+              if (c.inner && /<f[\s>]/.test(c.inner)) {
+                const f = formulaOf(c).replace(REF_RE, (m0, d1: string, col: string, d2: string, r: string) => (Number(r) === at && !d2 ? `${d1}${col}${d2}${nr}` : m0));
+                return { col: c.col, row: nr, attrs: attrs.replace(/\s+t="[^"]*"/, ''), inner: `<f>${esc(f)}</f>` };
+              }
+              return { col: c.col, row: nr, attrs: attrs.replace(/\s+t="[^"]*"/, ''), inner: null };
+            });
+            so.rows.splice(i + 1, 0, { r: nr, open: src.open.replace(/\br="\d+"/, `r="${nr}"`), cells });
+            so.before = so.before.replace(/(<dimension\b[^>]*\bref=")([^"]*)(")/, (_m, a: string, r: string, z: string) => a + shiftRanges(r, at, true) + z);
+            so.after = so.after
+              .replace(/(<mergeCell\b[^>]*\bref=")([^"]*)(")/g, (_m, a: string, r: string, z: string) => a + shiftRanges(r, at, false) + z)
+              .replace(/(<(?:conditionalFormatting|dataValidation|hyperlink|selection)\b[^>]*\b(?:sqref|ref)=")([^"]*)(")/g, (_m, a: string, r: string, z: string) => a + shiftRanges(r, at, true) + z)
+              .replace(/(<formula>)([\s\S]*?)(<\/formula>)/g, (_m, a: string, f: string, z: string) => a + esc(shiftFormula(unesc(f), o.name, sh.name, at, false)) + z);
+            // Pictures and text boxes below the row move down with it.
+            const dr = /Target="([^"]*drawing\d+\.xml)"/.exec(text(sheetRels(sh.path)) ?? '')?.[1];
+            const dp = dr ? `xl/drawings/${dr.split('/').pop()}` : '';
+            if (dp && text(dp)) put(dp, text(dp)!.replace(/(<xdr:row>)(\d+)(<\/xdr:row>)/g, (_m, a: string, n: string, z: string) => a + (Number(n) >= at ? Number(n) + 1 : Number(n)) + z));
+          }
+          put(o.path, writeSheet(so));
+        }
+        wb = wb.replace(/(<definedName\b[^>]*>)([^<]*)(<\/definedName>)/g, (_m, a: string, f: string, z: string) => a + esc(shiftFormula(unesc(f), '\u0000', sh.name, at, false)) + z);
+        if (!added.includes(p)) added.push(p);
+      }
+    }
+  }
+
+
+  /**
+   * The category totals ("Total CSD", "Total Water", "Total LRB-Others") and the grand total (the last total row) of
+   * the first sheet add every pack row of their packs once, whatever ranges the template held, so each total is
+   * the target. Only a plain sum (SUM of cells and ranges, or cells added up) is rewritten; brand totals stay.
+   */
+  const fixTotals = (s: Sheet, h: Head) => {
+    const packRows: { r: number; codes: string[] }[] = [];
+    const totals: { row: Sheet['rows'][number]; name: string }[] = [];
+    for (const row of s.rows.slice(h.at + 1)) {
+      const name = cellText(row.cells.find((c) => c.col === h.pack), shared).trim();
+      if (!name) continue;
+      if (/^(som|pack mix)$/i.test(name)) break;
+      if (isTotal(name)) totals.push({ row, name });
+      else packRows.push({ r: row.r, codes: codesOf(name) });
+    }
+    if (!totals.length) return;
+    const cats = new Set(packRows.flatMap((x) => x.codes.map((c) => squash(inp.catOf!(c)))));
+    const rowsFor = (keep: (code: string) => boolean) => {
+      const seen = new Set<string>();
+      const out: number[] = [];
+      for (const x of packRows) {
+        const mine = x.codes.filter(keep);
+        if (!mine.length || mine.every((c) => seen.has(c))) continue;
+        mine.forEach((c) => seen.add(c));
+        out.push(x.r);
+      }
+      return out;
+    };
+    const ranges = (rs: number[], col: string) => {
+      const parts: string[] = [];
+      for (let i = 0; i < rs.length;) {
+        let j = i;
+        while (j + 1 < rs.length && rs[j + 1] === rs[j]! + 1) j++;
+        parts.push(i === j ? `${col}${rs[i]}` : `${col}${rs[i]}:${col}${rs[j]}`);
+        i = j + 1;
+      }
+      return `SUM(${parts.join(',')})`;
+    };
+    const plain = (f: string) => /^\s*SUM\(\s*\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?(?:\s*,\s*\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)*\s*\)\s*$/i.test(f)
+      || /^\s*\$?[A-Z]{1,3}\$?\d+(?:\s*\+\s*\$?[A-Z]{1,3}\$?\d+)+\s*$/.test(f);
+    const last = totals[totals.length - 1]!;
+    for (const t of totals) {
+      const cat = squash(t.name.replace(/^total\s*/i, ''));
+      const isCat = cats.has(cat);
+      if (!isCat && (t !== last || cats.size < 2)) continue;
+      const rs = rowsFor(isCat ? (c) => squash(inp.catOf!(c)) === cat : () => true);
+      if (!rs.length) continue;
+      for (const c of t.row.cells) {
+        if (!hasFormula(c) || !plain(formulaOf(c))) continue;
+        setFormula(t.row, c.col, ranges(rs, c.col));
+      }
+    }
+  };
+
   // ----- sheet 1: TARGET, YAGO, PAGO, PLAN per pack -----
   const s1x = text(first.path);
   if (s1x) {
@@ -340,6 +521,7 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
         codes.forEach((c) => used.add(c));
         for (const [c, g] of cols) if (c) setNumber(row, c, codes.length ? sumOf(g, codes) : null);
       }
+      if (inp.catOf) fixTotals(s, h);
     }
     dropResults(s);
     put(first.path, writeSheet(s));
@@ -648,5 +830,5 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
 
   const missing = Object.keys(inp.target).filter((p) => (inp.target[p] ?? 0) !== 0 && !used.has(p));
   const macro = /macroEnabled/i.test(text('[Content_Types].xml') ?? '');
-  return { data: zipSync(zip, { level: 6 }), missing, unknown, unmatched, noColumn, bmMissing, macro };
+  return { data: zipSync(zip, { level: 6 }), missing, unknown, unmatched, noColumn, bmMissing, added: added.sort(), macro };
 }

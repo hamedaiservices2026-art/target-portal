@@ -68,6 +68,30 @@ describe('approval from the admin template', () => {
   });
 });
 
+describe('approval template: a pack the template has no row for', () => {
+  it('gets a row after its nearest pack on every pack sheet, and the totals add every pack once', () => {
+    const codes = new Map([['CSD_CANS150', 'CSD_CANS150'], ['CSD_SSPET500', 'CSD_SSPET500'], ['CSD_SSPET400', 'CSD_SSPET400'], ['CSD_CANS250', 'CSD_CANS250']]);
+    const r = fillApprovalTemplate(template(), {
+      period: '2027-01', target: { CSD_CANS150: 100, CSD_SSPET500: 10, CSD_CANS250: 7 }, yago: {}, pago: {}, plan: {},
+      channels: [{ label: 'TT DMM', g: { CSD_CANS150: 60, CSD_CANS250: 7 } }, { label: 'MT', g: { CSD_CANS150: 40, CSD_SSPET500: 10 } }],
+      catOf: () => 'CSD', codeOf: (n) => codes.get(n) ?? null,
+    });
+    expect(r.added).toEqual(['CSD_CANS250', 'CSD_SSPET500']); // SSPET500: By Manager had no row for it
+    expect(r.missing).toEqual([]);
+    const z = unzipSync(r.data);
+    const s1 = strFromU8(z['xl/worksheets/sheet1.xml']!);
+    expect(s1).toContain('<c r="B8" t="inlineStr"><is><t>CSD_CANS250</t></is></c><c r="C8" s="8"><v>7</v></c>');
+    expect(s1).toContain('<c r="E8" s="9"><f>IFERROR(C8/D8-1,0)</f></c>');
+    // Rows below move down; the total takes the new row in, and the Old Pack row (no pack) is left out.
+    expect(s1).toContain('<c r="C9" s="8"><v>10</v></c>');
+    expect(s1).toContain('<c r="C11" s="12"><f>SUM(C7:C9)</f></c>');
+    expect(s1).toContain('<c r="C14"><f>IFERROR(C7/C11,0)</f></c>');
+    expect(strFromU8(z['xl/workbook.xml']!)).toContain('January!$B$1:$I$78');
+    const s2 = strFromU8(z['xl/worksheets/sheet2.xml']!);
+    expect(s2).toContain('<c r="B6" t="inlineStr"><is><t>CSD_CANS250</t></is></c><c r="C6" s="91"><v>7</v></c><c r="D6" s="91"><v>0</v></c>');
+  });
+});
+
 describe('approval template v2: YAGO by channel and the Mix sheet', () => {
   const str = ['Pack', 'New TARGET', 'YAGO Sales', 'PAGO Sales', 'AOP', 'CSD_CANS150', 'Water_500', 'Total CSD', 'TT DMM', 'MT', 'Total', 'DEPARTMENT',
     'FY 2025 Sales', 'PAGO Sales', 'YAGO Sales', 'DEC Target', 'YTD Nov Growth %', 'TT DMM - Ali', 'Other', 'Grand Total', 'CSD Target', 'DEC SOM'];
@@ -113,13 +137,13 @@ describe('approval template v2: YAGO by channel and the Mix sheet', () => {
     expect(sh('month')).toContain('<c r="F2"><v>70</v></c>');
     // Totals follow the first sheet: a pack row's total column adds its channels, a total row takes the first sheet's formula.
     expect(sh('byMgr')).toContain('<c r="E2"><f>C2+D2</f></c>');
-    expect(sh('byMgr')).toContain('<c r="E3"><f>SUM(E2:E2)</f></c>');
+    expect(sh('byMgr')).toContain('<c r="E3"><f>SUM(E2)</f></c>');
     // YAGO of the target month a year before (2026-12), per channel; totals from By Manager's formulas.
     const y = sh('yago');
     expect(y).toContain('<c r="C6" s="1"><v>30</v></c>');
     expect(y).toContain('<c r="D6" s="1"><v>10</v></c>');
     expect(y).toContain('<c r="E6" s="1"><f>C6+D6</f></c>');
-    expect(y).toContain('<c r="C7" s="2"><f>SUM(C6:C6)</f></c>');
+    expect(y).toContain('<c r="C7" s="2"><f>SUM(C6)</f></c>');
     // Mix: CSD only; "TT DMM - Ali" is the channel TT DMM; FY 2026 share, PAGO (2027-11: none), YAGO, target, YTD growth.
     const m = sh('mix');
     expect(m).toContain('<c r="A2"><v>100</v></c>');
