@@ -135,6 +135,20 @@ describe('approval template v2: YAGO by channel and the Mix sheet', () => {
     expect(strFromU8(z['xl/sharedStrings.xml']!)).toContain('<t>FY 2026 Sales</t>');
   });
 
+  it('a January target: YTD is the whole year before (YTD Dec), against the year before it', () => {
+    const codes = new Map([['CSD_CANS150', 'CSD_CANS150']]);
+    const sales = (n: number) => ({ '2026-12': { CSD_CANS150: n }, '2026-11': { CSD_CANS150: 2 * n }, '2026-01': { CSD_CANS150: n }, '2025-01': { CSD_CANS150: n / 2 }, '2025-06': { CSD_CANS150: n } });
+    const r = fillApprovalTemplate(tpl, {
+      period: '2027-01', target: { CSD_CANS150: 100 }, yago: {}, pago: {}, plan: {},
+      channels: [{ label: 'TT DMM', g: { CSD_CANS150: 60 }, sales: sales(30) }, { label: 'MT', g: { CSD_CANS150: 40 }, sales: sales(10) }],
+      catOf: () => 'CSD', codeOf: (n) => codes.get(n) ?? null,
+    });
+    const m = strFromU8(unzipSync(r.data)['xl/worksheets/mix.xml']!);
+    // 2026: 30 + 60 + 30 = 120; 2025: 15 + 30 = 45 -> +166.7%; PAGO (2026-12) = 30.
+    expect(m).toContain('<c r="G6"><v>1.666667</v></c>');
+    expect(m).toContain('<c r="D6"><v>30</v></c>');
+  });
+
   it('adds the Water and LRB rows of By Manager to a CSD-only YAGO sheet, and points every "vs YAGO" % at its row', () => {
     const bm = ws(`<row r="1"><c r="B1" ${s(0)}</c><c r="C1" ${s(8)}</c><c r="D1" ${s(9)}</c><c r="E1" ${s(10)}</c></row>`
       + `<row r="2"><c r="B2" ${s(5)}</c><c r="C2"><v>1</v></c><c r="F2"><f>IFERROR(C2/'YAGO CSD Sales'!C6-1,0)</f></c></row>`

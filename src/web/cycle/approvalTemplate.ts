@@ -514,10 +514,12 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
     const range = (yy: number, from: number, to: number) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => ym(yy, from + i));
     const back = (k: number) => { const d = new Date(Date.UTC(y, mo - 1 - k, 1)); return ym(d.getUTCFullYear(), d.getUTCMonth() + 1); };
     const pagoM = back(1);
+    // YTD: January to the PAGO month of its year (a January target: the whole year before, "YTD Dec").
+    const pY = Number(pagoM.slice(0, 4)), pMo = Number(pagoM.slice(5));
     const months = {
       fy: range(y - 1, 1, 12),
-      ytd: mo > 1 ? range(y, 1, mo - 1) : [],
-      ytdLy: mo > 1 ? range(y - 1, 1, mo - 1) : [],
+      ytd: range(pY, 1, pMo),
+      ytdLy: range(pY - 1, 1, pMo),
       m3: [back(3), back(2), back(1)],
     };
     const csdOf = (g: Grid | undefined) => Object.entries(g ?? {}).reduce((t, [p, n]) => t + (catOf(p) === 'CSD' ? n : 0), 0);

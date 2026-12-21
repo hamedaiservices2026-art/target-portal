@@ -72,7 +72,8 @@ function Gap({ v }: { v: number | null }) {
 /** The months loaded for the CD: the target year and the year before (the month picker), PAGO and YAGO. */
 function pickableMonths(period: string): string[] {
   const y = Number(period.slice(0, 4));
-  return [y - 1, y].flatMap((yy) => Array.from({ length: 12 }, (_, i) => `${yy}-${String(i + 1).padStart(2, '0')}`)).filter((m) => m < period);
+  // Two years back too: the approval's YTD growth of a January target compares the year before with the one before it.
+  return [y - 2, y - 1, y].flatMap((yy) => Array.from({ length: 12 }, (_, i) => `${yy}-${String(i + 1).padStart(2, '0')}`)).filter((m) => m < period);
 }
 
 async function loadAll(ws: Workspace, period: string): Promise<Loaded> {
@@ -91,9 +92,16 @@ async function loadAll(ws: Workspace, period: string): Promise<Loaded> {
   ]);
   const prevCd = await getCycle(ws, pm).then((c) => c.cd ?? null).catch(() => null);
   const prevNt = prevCd?.nt ?? null;
-  const pagoTargetDm = prevCd?.dm ?? {};
+  // Last month's target by Head and channel: the CD's split of that cycle, else the previous target by
+  // department & channel uploaded for that month.
+  const pagoTargetDm: Record<string, Record<string, Grid>> = structuredClone(prevCd?.dm ?? {});
+  if (!Object.values(pagoTargetDm).some((ch) => Object.values(ch).some((g) => Object.keys(g).length))) {
+    for (const d of org.depts) for (const c of d.channels) { const g = dc[pm]?.[c.channel]; if (g) ((pagoTargetDm[String(d.id)] ??= {})[c.channel] = { ...g }); }
+  }
+  const fromDm: Grid = {};
+  for (const ch of Object.values(pagoTargetDm)) for (const g of Object.values(ch)) for (const [p, n] of Object.entries(g)) fromDm[p] = (fromDm[p] ?? 0) + n;
   const pagoTarget: Grid = prevNt && Object.keys(prevNt).length ? prevNt
-    : Object.fromEntries(Object.entries(nt[pm]?.byPack ?? {}).map(([p, n]) => [p, Math.round(n)]));
+    : nt[pm]?.byPack ? Object.fromEntries(Object.entries(nt[pm]!.byPack).map(([p, n]) => [p, Math.round(n)])) : fromDm;
   const aopNow = Object.fromEntries(Object.entries(aop[period] ?? {}).map(([p, v]) => [p, v.cases]));
   const upload = nt[period] ?? null;
   // The file's order: the New Target file, else the AOP by pack and department of this month, else of the latest month.
