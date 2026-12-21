@@ -441,6 +441,44 @@ export async function sendToCd(db: D1Database, actorId: number, ws: Workspace, p
   checkApplied(res);
 }
 
+/**
+ * The Commercial Director opens the month's target when Admin has not sent it: the cycle is opened (default
+ * settings) if needed and the target is with the CD, starting from the New Target per pack given (empty or AOP).
+ * The CD then approves it back to Admin as usual.
+ */
+export async function startByCd(db: D1Database, user: SessionUser, ws: Workspace, periodRaw: string, body: Obj): Promise<void> {
+  if (!isCd(user, ws)) throw forbidden();
+  const period = parseMonth(periodRaw, 'period');
+  const nt = packGrid(body.nt, 'nt');
+  const work: CdWork = { nt, ntOk: false, dm: {}, splitNt: {}, basis: {}, gm: {}, colJ: {} };
+  const now = new Date().toISOString();
+  const note = notifySql(db, ADMINS, [], 'cd_sent',
+    txt(`The Commercial Director opened the ${period} target.`, `فتح المدير التجاري هدف ${period}.`), `/admin/cycle/${ws}/${period}`);
+  const cur = await cycleRow(db, ws, period);
+  if (!cur) {
+    const settings = defaultSettings(period);
+    settings.cdStep = cdStepOf(ws, settings);
+    if (!settings.cdStep) throw conflict('this workspace has no Commercial Director step');
+    await writeBatch(db, [
+      db.prepare(`INSERT INTO cycles(ws, period, settings_json, cd_status, cd_json, updated_at) VALUES (?, ?, ?, 'with_cd', ?, ?)`)
+        .bind(ws, period, JSON.stringify(settings), JSON.stringify(work), now),
+      auditStatement(db, user.id, 'cycle.cd_start', {}, { ws, period }),
+      note,
+    ], 'this cycle already exists');
+    return;
+  }
+  const settings = parseJson<CycleSettings>(cur.settings_json) ?? defaultSettings(period);
+  if (!cdStepOf(ws, settings)) throw conflict('the Commercial Director step is off in step 1 of this cycle');
+  if (cur.cd_status === 'with_cd') throw conflict('the target is already with the Commercial Director');
+  if (cur.cd_status === 'submitted') throw conflict('the Commercial Director already submitted this target');
+  const res = await writeBatch(db, [
+    updateCycle(db, ws, period, cur.version, `cd_status = 'with_cd', cd_comment = NULL, cd_json = ?`, [JSON.stringify(work)]),
+    auditStatement(db, user.id, 'cycle.cd_start', {}, { ws, period }),
+    note,
+  ], 'conflict');
+  checkApplied(res);
+}
+
 export async function recallFromCd(db: D1Database, actorId: number, ws: Workspace, periodRaw: string): Promise<void> {
   const period = parseMonth(periodRaw, 'period');
   const c = await requireCycle(db, ws, period);
@@ -591,6 +629,7 @@ function parseCdWork(v: unknown): CdWork {
     colJ: nested(o.colJ, 'colJ', 1) as CdWork['colJ'],
     ...(o.avgMonths === undefined ? {} : { avgMonths: parseAvgMonths(o.avgMonths) }),
     ...(o.catT === undefined || o.catT === null ? {} : { catT: nested(o.catT, 'catT', 2) as CdWork['dm'] }),
+    ...(o.pagoSrc === 'sales' || o.pagoSrc === 'fc' || o.pagoSrc === 'target' ? { pagoSrc: o.pagoSrc } : {}),
     ...(o.catFix === undefined || o.catFix === null ? {} : { catFix: packGrid(o.catFix, 'catFix') }),
     ...(o.method === 'avg' || o.method === 'mix' || o.method === 'sum' ? { method: o.method } : {}),
   };

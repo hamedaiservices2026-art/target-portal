@@ -1,0 +1,56 @@
+import { expect, test, type Page } from '@playwright/test';
+async function signIn(page: Page, username: string, password: string, path = '/') {
+  await page.goto(path);
+  await page.getByLabel('Username').fill(username);
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+}
+// The CD opens a month Admin has not sent, types the target by category, then goes on to the target by pack.
+test('the CD starts the target, types it by category and moves on to the target by pack', async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const P = '2032-11';
+  await signIn(page, 'admin', 'admin-pass-123', '/admin/users');
+  await expect(page.getByLabel('Username')).toHaveCount(0);
+  const api = async (method: 'post' | 'put' | 'get', path: string, data?: unknown) => {
+    const res = await page.request[method](`/api${path}`, data === undefined ? undefined : { data });
+    expect(res.ok(), `${path}: ${await res.text()}`).toBe(true);
+    return res.json();
+  };
+  const { users } = await api('get', '/admin/users') as { users: { id: number; username: string }[] };
+  const head = users.find((u) => u.username === 'head1')!;
+  await api('put', `/admin/users/${head.id}/cd`, { cd: ['ops'] });
+  const rows = ['2032-08', '2032-09', '2032-10'].map((month) => ({ month, routeCode: '314023', values: { CSD_CANS150: 30, CSD_CANS330: 70, AquafinA_330: 10 } }));
+  await api('post', '/admin/data/ops/routes', { kind: 'sales', rows });
+  const cdCtx = await browser.newContext();
+  const cd = await cdCtx.newPage();
+  await cd.setViewportSize({ width: 1500, height: 1000 });
+  await signIn(cd, 'head1', 'manager-pass-123', `/cd/ops/${P}`);
+  await cd.getByTestId('cd-start-empty').check();
+  await cd.getByTestId('cd-start-btn').click();
+  await expect(cd.getByTestId('cd-status')).toHaveText('With the Commercial Director');
+  const table = cd.getByTestId('step-cat-table');
+  await expect(table).toContainText('Total CSD');
+  await cd.waitForLoadState('networkidle');
+  // Total CSD typed: spread over its packs by their average sales (30 : 70).
+  const csd = table.getByLabel('CSD New Target', { exact: true });
+  await csd.fill('1000');
+  await csd.press('Tab');
+  await expect(csd).toHaveValue(/1,?000/);
+  await expect(cd.getByTestId('step-left-CSD')).toHaveCount(0);
+  await expect(cd.getByTestId('step-of-CSD')).toContainText('%');
+  // A sub row changed by hand: Total CSD stays 1,000 and the cases over it show.
+  const sub = table.getByLabel(/^CSD\/.+ New Target$/).first();
+  await expect(sub).not.toHaveValue(/^0?$/);
+  const was = Number((await sub.inputValue()).replace(/[^0-9.-]/g, ''));
+  await sub.fill(String(was + 50));
+  await sub.press('Tab');
+  await expect(csd).toHaveValue(/1,?000/);
+  await expect(cd.getByTestId('step-left-CSD')).toContainText('50 cases over the total');
+  // PAGO: no sales of last month's target here, the picker offers the other sources.
+  await expect(cd.getByTestId('pago-src-pick')).toBeVisible();
+  await cd.getByTestId('step-cat-next').click();
+  await expect(cd.getByTestId('gm-table')).toContainText('CSD_CANS150');
+  await expect(cd.getByTestId('gm-left')).toContainText('50 cases over the total');
+  await cdCtx.close();
+  await api('put', `/admin/users/${head.id}/cd`, { cd: [] });
+});

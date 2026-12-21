@@ -32,6 +32,8 @@ export type CdWork = {
    * is changed by hand, and the table shows the cases left to reach it.
    */
   catFix?: Record<string, number>;
+  /** PAGO on the comparison columns: the sales (default), the forecast closing, or last month's target. */
+  pagoSrc?: 'sales' | 'fc' | 'target';
   /** Sales contribution: (average sales + PAGO) ÷ 2 (default), or the average sales only. */
   method?: 'mix' | 'avg' | 'sum';
 };

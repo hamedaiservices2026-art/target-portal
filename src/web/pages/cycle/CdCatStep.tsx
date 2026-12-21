@@ -1,0 +1,143 @@
+// Commercial Director · step 1 · Target by category: the CD types the target of each category (Total CSD, CAN,
+// SSNR, MSPET, PMIX, Water, LRB Others, LIT…) against YAGO, PAGO and AOP. Each total is spread over its packs by
+// their share of the average sales of the months picked; a sub row changed by hand keeps its category total as
+// typed, and the cases left to reach it show under it. Save moves on to step 2 (Target by pack).
+import type { ComponentChildren } from 'preact';
+import { useMemo } from 'preact/hooks';
+import { largestRemainder } from '../../../shared/rounding';
+import type { CdWork } from '../../../shared/calc/cd';
+import { CATEGORIES, isCans, subsOf, type Category } from '../../../shared/calc/packs';
+import { pago as pagoOf, yago as yagoOf } from '../../../shared/calc/periods';
+import { fmtNum, useLang } from '../../i18n';
+import { companyMonth, type Grid } from '../../cycle/compute';
+import { tc } from '../../cycle/i18n';
+import type { RouteMonthData } from '../../cycle/parsers';
+import { fmtGap, gapClass, MonthPicker, NumCell, Section } from '../../cycle/ui';
+import { TableWrap } from '../../components/TableWrap';
+
+const gap = (a: number, b: number): number | null => (b > 0 ? a / b - 1 : null);
+const Gap = ({ v }: { v: number | null }) => <span class={gapClass(v)}>{fmtGap(v)}</span>;
+
+export function CdCatStep({ work, edit, period, months, available, sales, catOf, subOf, yago, pago, aop, uploaded, setWork, top, onNext, nextBusy }: {
+  work: CdWork; edit: boolean; period: string; months: string[]; available: Set<string>; sales: RouteMonthData;
+  catOf: (p: string) => Category; subOf: (p: string) => string;
+  yago: Grid; pago: Grid; aop: Grid; uploaded: Grid;
+  setWork: (w: CdWork) => void; top?: ComponentChildren; onNext: () => void; nextBusy?: boolean;
+}) {
+  useLang();
+  const editable = edit && !work.ntOk;
+  const byMonth = useMemo(() => Object.fromEntries(Object.keys(sales).map((m) => [m, companyMonth(sales, m)])), [sales]);
+  const avgIn = (ms: string[]) => (p: string) => (ms.length ? ms.reduce((s, m) => s + Math.max(0, byMonth[m]?.[p] ?? 0), 0) / ms.length : 0);
+  const avg = avgIn(months);
+  const sold = useMemo(() => [...new Set(Object.values(byMonth).flatMap((g) => Object.keys(g)))], [byMonth]);
+  // Every pack with a target, sales, AOP or an uploaded target.
+  const all = [...new Set([...Object.keys(work.nt), ...sold, ...Object.keys(aop), ...Object.keys(uploaded)])];
+  const inCat = (c: Category) => all.filter((p) => catOf(p) === c);
+  const sum = (g: Grid, list: string[]) => list.reduce((s, p) => s + (g[p] ?? 0), 0);
+  const catSum = (c: string, nt: Grid = work.nt) => sum(nt, inCat(c as Category));
+  const fixOf = (c: string) => work.catFix?.[c];
+  const catTgt = (c: string) => fixOf(c) ?? catSum(c);
+  const grand = CATEGORIES.reduce((s, c) => s + catTgt(c), 0);
+
+  /** A total over these packs: by their average sales of the months picked (else their target now, else evenly). */
+  function spread(nt: Grid, list: string[], n: number, w0: (p: string) => number): void {
+    const a = list.map(w0);
+    const cur = list.map((p) => Math.max(0, nt[p] ?? 0));
+    const w = a.some((x) => x > 0) ? a : cur.some((x) => x > 0) ? cur : list.map(() => 1);
+    const per = largestRemainder(list.map((p, i) => ({ key: p, value: w[i]! })), Math.max(0, Math.round(n)));
+    for (const p of list) { const v = per[p] ?? 0; if (v || p in nt) nt[p] = v; }
+  }
+  function setRow(key: string, list: string[], n: number) {
+    const nt = { ...work.nt };
+    spread(nt, list, n, avg);
+    const fix = { ...(work.catFix ?? {}) };
+    const c = key.split('/')[0]!;
+    // The category typed: its total stays as typed. A sub row first: its category keeps the total it had.
+    if (!key.includes('/')) fix[c] = Math.max(0, Math.round(n));
+    else fix[c] ??= catSum(c);
+    setWork({ ...work, nt, catFix: fix });
+  }
+  // New months: each category typed is spread again over its packs by the new months' sales.
+  function setMonths(m: string[]) {
+    const next: CdWork = { ...work, avgMonths: m };
+    if (!editable || !m.length) return setWork(next);
+    const nt = { ...work.nt };
+    for (const c of CATEGORIES) { const f = fixOf(c); if (f !== undefined) spread(nt, inCat(c), f, avgIn(m)); }
+    setWork({ ...next, nt });
+  }
+  function fromAop() {
+    const nt: Grid = Object.fromEntries(Object.keys(work.nt).map((p) => [p, 0]));
+    for (const [p, v] of Object.entries(aop)) nt[p] = Math.max(0, Math.round(v));
+    setWork({ ...work, nt, catFix: undefined });
+  }
+
+  const row = (key: string, label: ComponentChildren, list: string[], cls: string) => {
+    const s = sum(work.nt, list);
+    const c = key.split('/')[0]!;
+    const isCat = !key.includes('/') && key !== 'all';
+    const fixed = isCat ? fixOf(c) : key === 'all' && CATEGORIES.some((x) => fixOf(x) !== undefined) ? grand : undefined;
+    const tgt = fixed ?? s;
+    const left = fixed === undefined ? 0 : fixed - s;
+    const of = key === 'all' ? tgt : isCat ? grand : catTgt(c);
+    const y = sum(yago, list), pg = sum(pago, list), ao = sum(aop, list);
+    return (
+      <tr key={key} class={cls}>
+        <td>{label}</td>
+        <td class="num">{editable && key !== 'all'
+          ? <NumCell value={tgt} sameFires label={`${key} ${tc('newTarget')}`} onChange={(n) => setRow(key, list, n)} />
+          : <b>{fmtNum(tgt)}</b>}
+          {left !== 0 && <div class="small warn-text" data-testid={`step-left-${key}`} title={tc('catLeftHelp')}>{tc(left > 0 ? 'catLeft' : 'catOver', { n: fmtNum(Math.abs(left)) })}</div>}</td>
+        <td class="num small" data-testid={`step-of-${key}`}>{of > 0 ? `${((key.includes('/') ? s : tgt) / of * 100).toFixed(1)}%` : '—'}</td>
+        <td class="num">{fmtNum(Math.round(list.reduce((a, p) => a + avg(p), 0)))}</td>
+        <td class="num">{fmtNum(Math.round(y))}</td><td class="num"><Gap v={gap(tgt, y)} /></td>
+        <td class="num">{fmtNum(Math.round(pg))}</td><td class="num"><Gap v={gap(tgt, pg)} /></td>
+        <td class="num">{fmtNum(Math.round(ao))}</td><td class="num"><Gap v={gap(tgt, ao)} /></td>
+        <td class="num muted">{fmtNum(Math.round(sum(uploaded, list)))}</td>
+      </tr>
+    );
+  };
+
+  const body = CATEGORIES.flatMap((c) => {
+    const list = inCat(c);
+    if (!list.length) return [];
+    const subs = subsOf(c, list, subOf);
+    const expandable = subs.length > 1 || (subs.length === 1 && subs[0] !== c);
+    const label = c === 'CSD' ? tc('catTotalCsd') : c === 'LRB-Others' ? tc('catLrbOthers') : c;
+    const cans = c === 'CSD' ? list.filter((p) => subOf(p) === 'SSNR' && isCans(p)) : [];
+    const ind = (t: string) => <span style={{ paddingInlineStart: '18px' }}>{t}</span>;
+    return [
+      row(c, <b>{label}</b>, list, 'sub l1'),
+      ...(expandable ? subs.flatMap((x) => [
+        ...(x === 'SSNR' && cans.length ? [row(`${c}/CAN`, ind('CAN'), cans, '')] : []),
+        row(`${c}/${x}`, ind(x === 'LRB_Other' ? tc('catLrbRemaining') : x), list.filter((p) => subOf(p) === x), ''),
+      ]) : []),
+    ];
+  });
+
+  return (
+    <Section title={tc('stepCatTitle', { period })} right={editable && Object.keys(aop).length > 0 && (
+      <button type="button" class="btn" data-testid="step-from-aop" onClick={fromAop}>{tc('stepFromAop')}</button>
+    )}>
+      <p class="muted small">{work.ntOk ? tc('ntApproved') : tc('stepCatHelp')}</p>
+      <MonthPicker period={period} months={months} available={available} disabled={!editable} onChange={setMonths} title={tc('avgBasedOn')} />
+      {top}
+      <TableWrap><table class="ad-table cy-table" data-testid="step-cat-table">
+        <thead><tr>
+          <th>{tc('category')}</th><th class="num">{tc('newTarget')}</th><th class="num" title={tc('cdShareOfHelp')}>{tc('cdShareOf')}</th>
+          <th class="num bench">{tc('avgSales')}</th>
+          <th class="num bench">{tc('yagoSales')}<div class="small muted">{tc('salesOf', { m: yagoOf(period) })}</div></th><th class="num">{tc('targetVsYago')}</th>
+          <th class="num bench">{tc('pagoSales')}<div class="small muted">{tc('salesOf', { m: pagoOf(period) })}</div></th><th class="num">{tc('targetVsPago')}</th>
+          <th class="num bench">AOP<div class="small muted">AOP {period}</div></th><th class="num">{tc('targetVsAop')}</th>
+          <th class="num">{tc('uploadedCol')}</th>
+        </tr></thead>
+        <tbody>
+          {body}
+          {all.length > 0 && row('all', <b>{tc('total')}</b>, all, 'sub l1 cd-cat-total')}
+        </tbody>
+      </table></TableWrap>
+      <div class="toolbar" style={{ marginTop: '8px' }}>
+        <button type="button" class="btn primary" data-testid="step-cat-next" disabled={nextBusy} onClick={onNext}>{editable ? tc('stepCatNext') : tc('stepCatGo')}</button>
+      </div>
+    </Section>
+  );
+}

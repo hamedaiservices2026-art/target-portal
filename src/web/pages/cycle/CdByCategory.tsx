@@ -29,7 +29,7 @@ function spread(cur: Record<string, Grid>, chans: string[], p: string, v: number
   return Object.fromEntries(chans.map((c) => [c, r[c] ?? 0]));
 }
 
-export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPacks = [], chanBench, editable, setWork, saved, uploaded, salesSplit, onSaveSplit, saving, splitBar, showBench, onShowBench }: {
+export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPacks = [], chanBench, editable, targetEditable = editable, setWork, saved, uploaded, salesSplit, onSaveSplit, saving, splitBar, showBench, onShowBench }: {
   /** Save and split by pack: the packs split by sales contribution within the category totals, then saved. */
   onSaveSplit?: () => void; saving?: boolean; splitBar?: ComponentChildren;
   /** The split of some packs by the average sales of the months picked: how the packs of a row are spread. */
@@ -43,7 +43,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
   salesPacks?: string[];
   /** One channel's sales of a pack (a Head with several channels shows each, e.g. MT, MT SSV, MT Bulk, beside its total). */
   chanBench?: (p: string, headId: string, channel: string) => Bench;
-  editable: boolean; setWork: (w: CdWork) => void;
+  editable: boolean; targetEditable?: boolean; setWork: (w: CdWork) => void;
   /** "Show average sales, YAGO and PAGO", when the page keeps it (the table by pack follows it too). */
   showBench?: boolean; onShowBench?: (on: boolean) => void;
 }) {
@@ -308,7 +308,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
     return (
       <tr key={key} class={cls}>
         <td>{label}</td>
-        <td class="num">{editable ? <NumCell value={tgt} sameFires label={`${key} ${tc('target')}`} onChange={(n) => setTotal(list, n, true, key)} /> : fmtNum(tgt)}
+        <td class="num">{targetEditable ? <NumCell value={tgt} sameFires label={`${key} ${tc('target')}`} onChange={(n) => setTotal(list, n, true, key)} /> : fmtNum(tgt)}
           {left !== 0 && <div class="small warn-text" data-testid={`cat-left-${key}`} title={tc('catLeftHelp')}>{tc(left > 0 ? 'catLeft' : 'catOver', { n: fmtNum(Math.abs(left)) })}</div>}</td>
         <td class="num small" data-testid={`cat-of-${key}`}>{of > 0 ? `${((key.includes('/') ? sum : tgt) / of * 100).toFixed(1)}%` : '—'}</td>
         {(() => { const rem = sum - heads.reduce((t, h) => t + shownHead(h, key, list), 0); return <td class={`num cd-rem${rem ? ' bad' : ''}`} data-testid={`cat-rem-${key}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>; })()}
@@ -350,7 +350,7 @@ export function CdByCategory({ work, heads, cats, subOf, bench, company, salesPa
       {work.catT && heads.some((h) => CATEGORIES.some((c) => { const l2 = inCat(c); return l2.length > 0 && shownHead(h, c, l2) !== l2.reduce((s, p) => s + val(p, h), 0); })) && (
         <p class="banner warn small" data-testid="cd-cat-gaps">{tc('cdCatGapsBanner')}</p>
       )}
-      {editable && (
+      {targetEditable && (
         <div class="toolbar cy-uplift" data-testid="cd-uplift">
           <b class="small">{tc('upliftTitle')}</b>
           <select value={upScope} aria-label={tc('upliftScope')} onChange={(e) => setUpScope(e.currentTarget.value as 'all' | Category)}>

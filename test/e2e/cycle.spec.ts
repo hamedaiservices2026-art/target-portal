@@ -109,6 +109,9 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await signIn(cd, 'head1', 'manager-pass-123', `/cd/ops/${P}`);
   await expect(cd.getByTestId('cd-page')).toBeVisible();
   await expect(cd.getByTestId('submit-reason')).toContainText('the New Target is not approved');
+  // Step 1: the target by category, then on to the target by pack.
+  await expect(cd.getByTestId('step-cat-table')).toContainText('Total CSD');
+  await cd.getByTestId('step-cat-next').click();
   await expect(cd.getByTestId('gm-table')).toContainText('CSD_CANS150');
   // Nothing changed yet: back to the uploaded target has nothing to do.
   await expect(cd.getByTestId('reset-to-uploaded')).toBeDisabled();
@@ -121,6 +124,7 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   // (no submit until it is 0); the CSD target typed in the category table closes it.
   const cell = cd.getByLabel('CSD_CANS150 Presell – TT');
   await cd.getByTestId('cd-dist-cat').check();
+  await cd.getByTestId('cd-nt-open').check();
   const csdTarget = cd.getByTestId('cd-by-category').getByLabel('CSD Target', { exact: true });
   const raise = async (n: string) => {
     await cell.fill(n);

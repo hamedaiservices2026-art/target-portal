@@ -8,7 +8,7 @@ import { h, p, type Ctx } from './handler';
 import { benchmarks, salesMonths, setSalesman } from '../services/benchmarks';
 import {
   addCases, applyCalc, deptPackCases, approveHeadAll, finalRoutes, getCalc, headUplift, headTt, headTtInfo, getCycle, getProgress, headSummary, listCycles, myApprovals, recallFromCd, resendShifted, restartHead, shiftToCd, returnFromCd, revertCycle, returnHead,
-  saveCd, saveSettings, sendToCd, sendToHeadAll, setDeptTarget, submitCd,
+  saveCd, saveSettings, sendToCd, sendToHeadAll, setDeptTarget, submitCd, startByCd,
 } from '../services/cycle';
 import {
   clearAllData, clearRouteMonths, dataStatus, month, listCdRoles, logUpload, packSubs, readMonthData, readOrg, readRouteRows, saveMonthData, setCdRoles, setPackSubs,
@@ -141,6 +141,7 @@ cycle.get('/api/cycle/:ws/:period/heads/:deptId/summary', h(async (c, db) =>
 cycle.get('/api/cycle/:ws/:period/final-routes', h(async (c, db) => c.json(await finalRoutes(db, c.var.user, ws(c), per(c)))));
 cycle.get('/api/cycle/:ws/:period/calc', h(async (c, db) => raw(c, await getCalc(db, c.var.user, ws(c), per(c)))));
 cycle.put('/api/cycle/:ws/:period/cd', h(async (c, db, _me, body) => c.json(await saveCd(db, c.var.user, ws(c), per(c), await body()))));
+cycle.post('/api/cycle/:ws/:period/cd/start', h(async (c, db, _me, body) => { await startByCd(db, c.var.user, ws(c), per(c), await body()); return c.json({ ok: true }); }));
 cycle.post('/api/cycle/:ws/:period/cd/submit', h(async (c, db) => c.json(await submitCd(db, c.var.user, ws(c), per(c)))));
 cycle.post('/api/cycle/:ws/:period/cd/return', h(async (c, db, _me, body) => {
   await returnFromCd(db, c.var.user, ws(c), per(c), await body());

@@ -33,9 +33,13 @@ test('the CD types a Head\'s CSD total, then Save and split by pack moves the Ne
   const cd = await cdCtx.newPage();
   await cd.setViewportSize({ width: 1500, height: 1000 });
   await signIn(cd, 'head1', 'manager-pass-123', `/cd/ops/${P}`);
+  // Step 1: the target by category, then on to the target by pack.
+  await expect(cd.getByTestId('step-cat-table')).toContainText('Total CSD');
+  await cd.getByTestId('step-cat-next').click();
   await cd.getByTestId('approve-nt').click();
   await expect(cd.getByTestId('dept-table')).toContainText('CSD_CANS150');
   await cd.getByTestId('cd-dist-cat').check();
+  await cd.getByTestId('cd-nt-open').check();
   const csdTarget = cd.getByTestId('cd-by-category').getByLabel(/^CSD (?!Target)/).first();
   await csdTarget.fill('1000');
   await csdTarget.press('Tab');
