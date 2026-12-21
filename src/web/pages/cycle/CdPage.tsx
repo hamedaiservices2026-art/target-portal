@@ -1020,7 +1020,7 @@ export function cdDashboard(work: CdWork, l: Loaded) {
   const sum = (g: Grid, list: string[]) => list.reduce((s, p) => s + (g[p] ?? 0), 0);
   return groups.map((g) => {
     const nt = sum(work.nt, g.packs);
-    const yago = sum(l.bench.yagoSales, g.packs), pago = sum(l.bench.pagoSales, g.packs), aop = sum(l.bench.aopNow, g.packs);
+    const yago = sum(l.bench.yagoSales, g.packs), pago = sum(pagoGrid(work, l, 1), g.packs), aop = sum(l.bench.aopNow, g.packs);
     return { label: g.label, nt, yago, pago, aop, vsYago: gap(nt, yago), vsPago: gap(nt, pago), vsAop: gap(nt, aop) };
   });
 }
@@ -1073,10 +1073,12 @@ async function downloadWorkbook(work: CdWork, l: Loaded) {
 export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc | null): Promise<string | null> {
   // PAGO forecast closing: the PAGO month's actual sales grow by sales by day x remaining days.
   // The screens' data may carry the Admin's forecast already: scale only by what is left.
-  const k = fcFactor(fc) / (l0.bench.fcK || 1);
+  // PAGO as the CD picked it: the sales as uploaded, the forecast closing, or last month's target.
+  const src = pagoSrcOf(work, l0);
+  const k = work.pagoSrc === 'sales' || src === 'target' ? 1 : fcFactor(fc) / (l0.bench.fcK || 1);
   const pmo = pagoOf(l0.cycle.period);
   const scale = (g: Grid) => Object.fromEntries(Object.entries(g).map(([p, n]) => [p, n * k]));
-  const l: Loaded = k === 1 ? l0 : {
+  const l1: Loaded = k === 1 ? l0 : {
     ...l0,
     bench: {
       ...l0.bench,
@@ -1084,6 +1086,7 @@ export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc |
       sales: { ...l0.bench.sales, ...(l0.bench.sales[pmo] ? { [pmo]: Object.fromEntries(Object.entries(l0.bench.sales[pmo]!).map(([r, g]) => [r, scale(g)])) } : {}) },
     },
   };
+  const l: Loaded = src !== 'target' ? l1 : { ...l1, bench: { ...l1.bench, pagoSales: l1.bench.pagoTarget } };
   const { org, bench, cycle } = l;
   const final = cdReconcile(work);
   const layout = bench.layout;
@@ -1101,6 +1104,8 @@ export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc |
       const t = ((byChan[ymo] ??= {})[k] ??= {});
       for (const [p, n] of Object.entries(g)) t[p] = (t[p] ?? 0) + n;
     }
+    // Last month's target as PAGO: each Head & channel's split of that cycle.
+    if (src === 'target') byChan[pmo] = Object.fromEntries(Object.entries(bench.pagoTargetDm).flatMap(([d, ch]) => Object.entries(ch).map(([c, g]) => [`${d}\u0000${c}`, g])));
     const salesOf = (key: string) => Object.fromEntries(Object.entries(byChan).map(([m, k]) => [m, k[key] ?? {}]));
     const r = fillApprovalTemplate(Uint8Array.from(atob(tpl.data), (ch) => ch.charCodeAt(0)), {
       period: cycle.period, target: final.nt, yago: bench.yagoSales, pago: bench.pagoSales, plan: bench.aopNow,
