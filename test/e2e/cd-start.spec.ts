@@ -20,7 +20,7 @@ test('the CD starts the target, types it by category and moves on to the target 
   const head = users.find((u) => u.username === 'head1')!;
   await api('put', `/admin/users/${head.id}/cd`, { cd: ['ops'] });
   const rows = ['2032-08', '2032-09', '2032-10'].map((month) => ({ month, routeCode: '314023', values: { CSD_CANS150: 30, CSD_CANS330: 70, AquafinA_330: 10 } }));
-  await api('post', '/admin/data/ops/routes', { kind: 'sales', rows });
+  await api('post', '/admin/data/ops/routes', { kind: 'sales', rows: [...rows, { month: '2032-07', routeCode: '314023', values: { CSD_CANS150: 100 } }] });
   const cdCtx = await browser.newContext();
   const cd = await cdCtx.newPage();
   await cd.setViewportSize({ width: 1500, height: 1000 });
@@ -46,11 +46,26 @@ test('the CD starts the target, types it by category and moves on to the target 
   await sub.press('Tab');
   await expect(csd).toHaveValue(/1,?000/);
   await expect(cd.getByTestId('step-left-CSD')).toContainText('50 cases over the total');
+  // Undo and redo the change.
+  await cd.getByTestId('cd-undo').click();
+  await expect(cd.getByTestId('step-left-CSD')).toHaveCount(0);
+  await cd.getByTestId('cd-redo').click();
+  await expect(cd.getByTestId('step-left-CSD')).toContainText('50 cases over the total');
+  // Another month picked: Total CSD stays 1,000 and its packs follow the new months' sales (July sold CANS150 only).
+  const before = await sub.inputValue();
+  await cd.getByTestId('month-picker').locator('.cy-mp-row', { hasText: '2032' }).locator('label', { hasText: /Jul/ }).locator('input').check();
+  await expect(cd.getByTestId('step-left-CSD')).toHaveCount(0);
+  await expect(csd).toHaveValue(/1,?000/);
+  await expect(sub).not.toHaveValue(before);
+  // Sales by month: a column for each month picked.
+  await cd.getByTestId('step-month-cols').check();
+  await expect(table).toContainText('Sales 2032-07');
   // PAGO: no sales of last month's target here, the picker offers the other sources.
   await expect(cd.getByTestId('pago-src-pick')).toBeVisible();
   await cd.getByTestId('step-cat-next').click();
   await expect(cd.getByTestId('gm-table')).toContainText('CSD_CANS150');
-  await expect(cd.getByTestId('gm-left')).toContainText('50 cases over the total');
+  await expect(cd.getByTestId('gm-share-CSD_CANS150')).toContainText('%');
+  await expect(cd.getByTestId('gm-table')).toContainText('Sales 2032-07');
   await cdCtx.close();
   await api('put', `/admin/users/${head.id}/cd`, { cd: [] });
 });

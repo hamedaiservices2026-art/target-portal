@@ -40,6 +40,7 @@ test('the CD types a Head\'s CSD total, then Save and split by pack moves the Ne
   await expect(cd.getByTestId('dept-table')).toContainText('CSD_CANS150');
   await cd.getByTestId('cd-dist-cat').check();
   await cd.getByTestId('cd-nt-open').check();
+  await expect(cd.getByTestId('pack-month-picker')).toBeVisible();
   const csdTarget = cd.getByTestId('cd-by-category').getByLabel(/^CSD (?!Target)/).first();
   await csdTarget.fill('1000');
   await csdTarget.press('Tab');

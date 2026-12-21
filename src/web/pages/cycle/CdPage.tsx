@@ -33,7 +33,7 @@ import * as T from '../../cycle/templates';
 import { packKey } from '../../../shared/calc/packs';
 import { BenchCells, BenchHead, MethodSelect, methodNote } from './DistributeExtras';
 import { CdByCategory } from './CdByCategory';
-import { CdCatStep } from './CdCatStep';
+import { CdCatStep, MonthColsToggle, useMonthCols } from './CdCatStep';
 import { CdTargetVariance } from './TargetVariance';
 import { approvalLines } from '../../cycle/approval';
 import { hasLayout, orderPacks } from '../../../shared/calc/packOrder';
@@ -48,6 +48,8 @@ type Bench = {
   yagoSales: Grid; pagoSales: Grid; aopNow: Grid; uploaded: Grid;
   /** Last month's (PAGO) target: the CD's New Target of that cycle, else the target file of that month. */
   pagoTarget: Grid;
+  /** Last month's target by Head and channel (the CD's split of that cycle): dept -> channel -> pack. */
+  pagoTargetDm: Record<string, Record<string, Grid>>;
   available: Set<string>;
   /** Pack order and Total rows of the uploaded file (master pack codes): the New Target by department, else the AOP by pack and department. */
   layout: FileRow[];
@@ -87,7 +89,9 @@ async function loadAll(ws: Workspace, period: string): Promise<Loaded> {
     loadMonthData<{ layout?: FileRow[] }>(ws, 'aop_dept').catch(() => ({} as Record<string, { layout?: FileRow[] }>)),
     api<{ place: Record<string, string> }>('GET', `/api/data/${ws}/pack-place`).catch(() => ({ place: {} })),
   ]);
-  const prevNt = await getCycle(ws, pm).then((c) => c.cd?.nt ?? null).catch(() => null);
+  const prevCd = await getCycle(ws, pm).then((c) => c.cd ?? null).catch(() => null);
+  const prevNt = prevCd?.nt ?? null;
+  const pagoTargetDm = prevCd?.dm ?? {};
   const pagoTarget: Grid = prevNt && Object.keys(prevNt).length ? prevNt
     : Object.fromEntries(Object.entries(nt[pm]?.byPack ?? {}).map(([p, n]) => [p, Math.round(n)]));
   const aopNow = Object.fromEntries(Object.entries(aop[period] ?? {}).map(([p, v]) => [p, v.cases]));
@@ -120,7 +124,7 @@ async function loadAll(ws: Workspace, period: string): Promise<Loaded> {
       sales: sales.data, deptChannel: dc, upload, fcK, attr,
       yagoSales: companyMonth(sales.data, ym), pagoSales: companyMonth(sales.data, pm), aopNow,
       uploaded: upload ? Object.fromEntries(Object.entries(upload.byPack).map(([p, n]) => [p, Math.round(n)])) : { ...(cycle.cd?.nt ?? {}) },
-      available, layout, under: place.place, pagoTarget,
+      available, layout, under: place.place, pagoTarget, pagoTargetDm,
     },
   };
 }
@@ -251,14 +255,14 @@ export function overCap(work: CdWork, uploaded: Grid, capPct: number | null): st
 /** The default split by department & channel for the packs given, with the CD's months. */
 type How = 'sales' | 'uploaded' | 'prev';
 
-function splitFor(work: CdWork, l: Loaded, nt: Grid, how: How) {
+function splitFor(work: CdWork, l: Loaded, nt: Grid, how: How, months = cdMonths(work, l)) {
   return defaultDeptSplit({
-    period: l.cycle.period, nt, org: l.org, sales: l.bench.sales, avgMonths: cdMonths(work, l), deptChannel: l.bench.deptChannel,
+    period: l.cycle.period, nt, org: l.org, sales: l.bench.sales, avgMonths: months, deptChannel: l.bench.deptChannel,
     uploadedByChannel: how === 'uploaded' && l.bench.upload?.mode === 'dept' ? l.bench.upload.byChannel ?? null : null,
     byPrevTarget: how === 'prev',
     chanSales: pagoChanSales(l),
     method: work.method,
-    segContrib: segContrib(l, cdMonths(work, l), work.method),
+    segContrib: segContrib(l, months, work.method),
   });
 }
 
@@ -342,6 +346,17 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
   const { rows, file } = fileOrderRows(bench.layout, packs, cats, bench.under);
   const sum = (g: Grid, list: string[]) => list.reduce((s, p) => s + (g[p] ?? 0), 0);
   const editable = edit && !work.ntOk;
+  const [byMo, flipMo] = useMonthCols();
+  const moCols = byMo ? [...cdMonths(work, l)].sort() : [];
+  const byMonth = useMemo(() => Object.fromEntries(moCols.map((m) => [m, companyMonth(bench.sales, m)])), [moCols.join(), bench.sales]);
+  // Each pack's (and Total row's) share of its category total (typed in step 1, else its packs).
+  const catTot = (c: string) => work.catFix?.[c] ?? packs.reduce((a, p) => a + ((cats.get(p) ?? 'LRB-Others') === c ? work.nt[p] ?? 0 : 0), 0);
+  const shareOf = (list: string[], v: number) => {
+    const cs = new Set(list.map((p) => cats.get(p) ?? 'LRB-Others'));
+    if (cs.size !== 1) return null;
+    const of = catTot([...cs][0]!);
+    return of > 0 ? `${(v / of * 100).toFixed(1)}%` : null;
+  };
   // The CAP % is not applied to the Commercial Director.
   const cap = null;
   const over = new Set(overCap(work, bench.uploaded, cap));
@@ -400,6 +415,7 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
       )}>
         <p class="muted small">{work.ntOk ? tc('ntApproved') : tc('ntHelp')}{cap !== null && <> {tc('capRule', { n: cap })}</>}</p>
         {top}
+        <MonthColsToggle on={byMo} set={flipMo} testid="gm-month-cols" />
         {(() => {
           // The category totals typed in step 1: the cases still to give (or over) after a change of a pack here.
           const off = CATEGORIES.flatMap((c) => {
@@ -415,7 +431,8 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
         {over.size > 0 && <div class="banner bad" role="alert">{tc('overCapPacks', { n: over.size, cap: cap ?? 0, list: [...over].slice(0, 8).join(', ') })}</div>}
         <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="gm-table">
           <thead><tr>
-            <th>{tc('pack')}</th><th class="num">{tc('newTarget')}</th>
+            <th>{tc('pack')}</th><th class="num">{tc('newTarget')}</th><th class="num" title={tc('cdShareOfHelp')}>{tc('cdShareOf')}</th>
+            {moCols.map((m) => <th key={m} class="num bench cd-mo">{tc('salesOf', { m })}</th>)}
             <th class="num bench">{tc('yagoSales')}<div class="small muted">{tc('salesOf', { m: yagoOf(l.cycle.period) })}</div></th><th class="num">{tc('targetVsYago')}</th>
             <th class="num bench">{tc('pagoSales')}<div class="small muted">{tc('salesOf', { m: pagoOf(l.cycle.period) })}</div></th><th class="num">{tc('targetVsPago')}</th>
             <th class="num bench">AOP<div class="small muted">AOP {l.cycle.period}</div></th><th class="num">{tc('targetVsAop')}</th>
@@ -426,7 +443,8 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
               const nt = sum(work.nt, r.packs);
               return (
                 <tr key={r.label} class={`sub l${r.level}${file ? ' cd-file' : ''}`} style={file ? rowColour(r.label) : undefined}>
-                  <td>{r.label}</td><td class="num">{fmtNum(nt)}</td>
+                  <td>{r.label}</td><td class="num">{fmtNum(nt)}</td><td class="num small">{shareOf(r.packs, nt) ?? '—'}</td>
+                  {moCols.map((m) => <td key={m} class="num small cd-mo">{fmtNum(Math.round(sum(byMonth[m] ?? {}, r.packs)))}</td>)}
                   <td class="num">{fmtNum(Math.round(sum(bench.yagoSales, r.packs)))}</td><td class="num"><Gap v={gap(nt, sum(bench.yagoSales, r.packs))} /></td>
                   <td class="num">{fmtNum(Math.round(sum(pago, r.packs)))}</td><td class="num"><Gap v={gap(nt, sum(pago, r.packs))} /></td>
                   <td class="num">{fmtNum(sum(bench.aopNow, r.packs))}</td><td class="num"><Gap v={gap(nt, sum(bench.aopNow, r.packs))} /></td>
@@ -442,6 +460,8 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
                 <td class="num">{editable
                   ? <NumCell value={nt} invalid={over.has(p)} label={`${tc('newTarget')} ${p}`} onChange={(n) => setWork({ ...work, nt: { ...work.nt, [p]: n } })} />
                   : fmtNum(nt)}</td>
+                <td class="num small" data-testid={`gm-share-${p}`}>{shareOf([p], nt) ?? '—'}</td>
+                {moCols.map((m) => <td key={m} class="num small cd-mo">{fmtNum(Math.round(byMonth[m]?.[p] ?? 0))}</td>)}
                 <td class="num">{fmtNum(Math.round(bench.yagoSales[p] ?? 0))}</td><td class="num"><Gap v={gap(nt, bench.yagoSales[p])} /></td>
                 <td class="num">{fmtNum(Math.round(pago[p] ?? 0))}</td><td class="num"><Gap v={gap(nt, pago[p])} /></td>
                 <td class="num">{fmtNum(bench.aopNow[p] ?? 0)}</td><td class="num"><Gap v={gap(nt, bench.aopNow[p])} /></td>
@@ -459,7 +479,7 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
 
 type View = 'cases' | 'pago' | 'yago';
 
-function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdWork; saved: CdWork; edit: boolean; l: Loaded; setWork: (w: CdWork) => void; onSave?: (w: CdWork) => Promise<boolean>; actions?: ComponentChildren }) {
+function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: { work: CdWork; saved: CdWork; edit: boolean; l: Loaded; setWork: (w: CdWork) => void; onSave?: (w: CdWork) => Promise<boolean>; actions?: ComponentChildren; pagoK?: number }) {
   useLang();
   const [view, setView] = useState<View>('cases');
   // vs PAGO / vs YAGO: the difference in % (default), or the PAGO / YAGO sales themselves.
@@ -475,6 +495,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
   const [byCat, setByCat] = useState(() => !!work.catT);
   // Edit New Target: off keeps the New Target locked on this step; on opens it for any pack or category.
   const [ntOpen, setNtOpen] = useState(false);
+  const [byMo, flipMo] = useMonthCols();
   const [upChecks, setUpChecks] = useState<Check[] | null>(null);
   const [sh, setSh] = useState<{ p: string; from: string; to: string; n: string }>({ p: '', from: '', to: '', n: '' });
   // A target sent already split by department: the CD may still choose to distribute it by sales.
@@ -498,6 +519,8 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
   const companyByMonth = useMemo(() => Object.fromEntries(Object.keys(bench.sales).map((m) => [m, companyMonth(bench.sales, m)])), [bench.sales]);
   if (!work.ntOk) return <p class="card muted">{tc('splitNeedsNt')}</p>;
   const months = cdMonths(work, l);
+  const packMonths = work.packMonths?.length ? work.packMonths : months;
+  const moCols = byMo ? [...packMonths].sort() : [];
   // Departments and channels in the order of the department target file (TT, MT, HoReCa, WS…).
   const cols = orderedDeptCols(org.depts, NO_CHANNEL);
   // Columns as in the department target file: TT DMM, TT Outer, Total TT, MT, MT SSV, MT Bulk, Total MT, HoReCa, WS.
@@ -535,7 +558,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
     const v = Math.max(0, Math.round(n));
     const keys = cols.flatMap((d) => d.chans.map((c) => ({ key: `${d.id}\u0000${c}`, d: d.id, c })));
     // The pack's new target goes to the Heads by their sales contribution of the pack (else as split now).
-    const sp = splitFor(work, l, { [p]: v }, 'sales').dm;
+    const sp = splitFor(work, l, { [p]: v }, 'sales', byCat ? packMonths : cdMonths(work, l)).dm;
     let w = keys.map((k) => Math.max(0, sp[k.d]?.[k.c]?.[p] ?? 0));
     if (!w.some((x) => x > 0)) w = keys.map((k) => Math.max(0, work.dm[k.d]?.[k.c]?.[p] ?? 0));
     if (!w.some((x) => x > 0)) w = keys.map(() => 1);
@@ -569,18 +592,25 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
   // A Head's sales: its channels, plus its routes whose delivery system matches none of them.
   const chansOf = (h: { chans: string[] }) => (h.chans.includes(NO_CHANNEL) ? h.chans : [...h.chans, NO_CHANNEL]);
   const avgOf = (h: { id: string; chans: string[] }, p: string, ms: string[]) => (ms.length ? ms.reduce((s, m) => s + chansOf(h).reduce((t, c) => t + (byChan[m]?.[`${h.id}\u0000${c}`]?.[p] ?? 0), 0), 0) / ms.length : 0);
-  const headBench = (p: string, h: { id: string; chans: string[] }) => ({ avg: avgOf(h, p, months), pago: avgOf(h, p, [pm]), yago: avgOf(h, p, [ym]) });
+  // PAGO as picked in step 1: the sales, the forecast closing (x pagoK), or last month's target split by Head.
+  const pSrc = pagoSrcOf(work, l);
+  const pk = pSrc === 'fc' ? pagoK : 1;
+  const prevT = (d: string, c: string, p: string) => bench.pagoTargetDm[d]?.[c]?.[p] ?? 0;
+  const headPago = (h: { id: string; chans: string[] }, p: string) => (pSrc === 'target' ? chansOf(h).reduce((s, c) => s + prevT(h.id, c, p), 0) : avgOf(h, p, [pm]) * pk);
+  const headBench = (p: string, h: { id: string; chans: string[] }) => ({ avg: avgOf(h, p, months), pago: headPago(h, p), yago: avgOf(h, p, [ym]) });
   // One channel of a Head (MT, MT SSV, MT Bulk): its routes plus the people the Admin assigned to it.
   const chanAvg = (d: string, c: string, p: string, ms: string[]) => (ms.length ? ms.reduce((s, m) => s + (byChanDept[m]?.[`${d}\u0000${c}`]?.[p] ?? 0), 0) / ms.length : 0);
-  const chanBench = (p: string, d: string, c: string) => ({ avg: chanAvg(d, c, p, months), pago: chanAvg(d, c, p, [pm]), yago: chanAvg(d, c, p, [ym]) });
+  const chanBench = (p: string, d: string, c: string) => ({ avg: chanAvg(d, c, p, months), pago: pSrc === 'target' ? prevT(d, c, p) : chanAvg(d, c, p, [pm]) * pk, yago: chanAvg(d, c, p, [ym]) });
   // The Target column: every route's sales, as on the Target by pack tab (routes closed since then count too).
+  const pagoAll = pagoGrid(work, l, pagoK);
   const companyBench = (p: string) => ({
     avg: months.length ? months.reduce((s, m) => s + (companyByMonth[m]?.[p] ?? 0), 0) / months.length : 0,
-    pago: bench.pagoSales[p] ?? 0, yago: bench.yagoSales[p] ?? 0,
+    pago: pagoAll[p] ?? 0, yago: bench.yagoSales[p] ?? 0,
   });
   const cell = (d: string, c: string, list: string[]) => list.reduce((s, p) => s + (work.dm[d]?.[c]?.[p] ?? 0), 0);
   const salesOf = (m: string, d: string, c: string, list: string[]) => list.reduce((s, p) => s + (byChanDept[m]?.[`${d}\u0000${c}`]?.[p] ?? 0), 0);
-  const bench2 = (d: string, c: string, list: string[]) => salesOf(view === 'pago' ? pm : ym, d, c, list);
+  const bench2 = (d: string, c: string, list: string[]) => (view !== 'pago' ? salesOf(ym, d, c, list)
+    : pSrc === 'target' ? list.reduce((s, p) => s + prevT(d, c, p), 0) : salesOf(pm, d, c, list) * pk);
   const show = (v: number, d: string, c: string, list: string[]) => {
     if (view === 'cases') return fmtNum(v);
     const b = bench2(d, c, list);
@@ -685,7 +715,8 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
   }
   function splitWork(how: How, from: CdWork = work): CdWork {
     const work = from;
-    const r = splitFor(work, l, work.nt, how);
+    // By category: each Head's category totals into packs by the months picked for the split by pack.
+    const r = splitFor(work, l, work.nt, how, byCat ? packMonths : cdMonths(work, l));
     // The category table stays: each Head & channel keeps its category (sub category) totals; only the packs move.
     const old = withCatTargets(work.dm, work.catT, (p) => cats.get(p) ?? 'LRB-Others', Object.keys(work.nt));
     if (how !== 'uploaded' && byCat) keepCategoryTotals(r.dm, old, work.nt, cols.flatMap((d) => d.chans.map((c): [string, string] => [d.id, c])), (p) => cats.get(p) ?? 'LRB-Others', subOf);
@@ -722,6 +753,15 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
     for (const d of Object.keys(dm)) for (const c of Object.keys(dm[d]!)) delete dm[d]![c]![p];
     for (const [d, ch] of Object.entries(r.dm)) for (const [c, g] of Object.entries(ch)) if (p in g) ((dm[d] ??= {})[c] ??= {})[p] = g[p]!;
     setWork({ ...work, dm, basis: { ...work.basis, ...r.basis } });
+  }
+  /** Months for the split by pack: each Head & channel keeps its category totals, only the packs move. */
+  function setPackMonths(m: string[]) {
+    const next = { ...work, packMonths: m };
+    if (!m.length) return setWork(next);
+    const r = splitFor(work, l, work.nt, 'sales', m);
+    const old = withCatTargets(work.dm, work.catT, (p) => cats.get(p) ?? 'LRB-Others', Object.keys(work.nt));
+    keepCategoryTotals(r.dm, old, work.nt, cols.flatMap((d) => d.chans.map((c): [string, string] => [d.id, c])), (p) => cats.get(p) ?? 'LRB-Others', subOf);
+    setWork({ ...next, dm: r.dm, basis: r.basis, catT: headCatTotals({ ...work, dm: old }) });
   }
   function setMonths(m: string[]) {
     // New months: the split by sales is made again with them.
@@ -810,7 +850,8 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
           {upChecks && <div class="small" data-testid="cd-upload-checks" style={{ flexBasis: '100%' }}>{upChecks.map((c, i) => <div key={i} class={c.level === 'error' ? 'bad-text' : c.level === 'warning' ? 'warn-text' : 'ok-text'}>{c.text}</div>)}</div>}
         </div>
       )}
-      {hasSplit && byCat && <CdByCategory salesSplit={(nt) => splitFor(work, l, nt, 'sales').dm} saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} targetEditable={edit && ntOpen} setWork={setWork} onSaveSplit={edit && calcOn && onSave ? saveSplit : undefined} splitBar={edit && calcOn ? (
+      {hasSplit && <MonthColsToggle on={byMo} set={flipMo} testid="dept-month-cols" />}
+      {hasSplit && byCat && <CdByCategory monthCols={byMo ? [...months].sort().map((m) => ({ m, g: companyByMonth[m] ?? {} })) : []} salesSplit={(nt) => splitFor(work, l, nt, 'sales').dm} saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} targetEditable={edit && ntOpen} setWork={setWork} onSaveSplit={edit && calcOn && onSave ? saveSplit : undefined} splitBar={edit && calcOn ? (
         <div class="toolbar cd-split-bar" data-testid="split-bar-cat">
           <b class="small">{tc('splitAllTitle')}</b>
           {prevOk && <button type="button" class="btn" data-testid="split-prev-cat" onClick={() => splitWhole('prev')}>{tc('splitByPrev')}</button>}
@@ -884,11 +925,13 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
             {actions}
           </div>
         )}
+        {hasSplit && byCat && <MonthPicker testid="pack-month-picker" period={cycle.period} months={packMonths} available={bench.available} disabled={!edit} onChange={setPackMonths} title={tc('packMonthsTitle')} />}
         {hasSplit && (
           <TableWrap class="cy-tall"><table class={`ad-table cy-table cy-grid-table${benchCols ? ' cd-bench-cols' : ''}`} data-testid="dept-table">
             <thead>
               <tr><th rowSpan={2}>{tc('pack')}</th><th rowSpan={2} class="num cd-nt-col">{tc('newTarget')}</th>
                 {benchCols && <th colSpan={3} class="grp">{tc('cdAllSales')}</th>}
+                {moCols.map((m) => <th key={m} rowSpan={2} class="num bench cd-mo">{tc('salesOf', { m })}</th>)}
                 {heads.map((h) => (h.kind === 'dept'
                   ? <th key={`h${h.d.id}`} colSpan={h.span * (benchCols ? 4 : 1)} class="grp">{h.d.name}</th>
                   : <th key={`t${h.label}`} rowSpan={2} class="num tot cd-tot-col">{h.label}</th>))}
@@ -928,6 +971,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions }: { work: CdW
                     })()}
                     {isCatTotal(r) && ntEdit && (() => { const g = nt - catRef(catOfRow(r) as Category); return g !== 0 && <div class="small warn-text" data-testid={`dept-cat-gap-${catOfRow(r)}-nt`}>{tc('catGap', { n: `${g > 0 ? '+' : ''}${fmtNum(g)}` })}</div>; })()}</td>
                   {benchCols && all && <BenchCells v={nt} b={all} team />}
+                  {moCols.map((m) => <td key={m} class="num small cd-mo">{fmtNum(Math.round(list.reduce((a, p) => a + (companyByMonth[m]?.[p] ?? 0), 0)))}</td>)}
                   {flat.map((x) => (x.kind === 'cell' ? [
                     <td key={`${x.d.id}${x.c}`} class="num">
                       {r.kind === 'pack' && edit && view === 'cases'
@@ -1147,11 +1191,31 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
     const shifting = !!l.cycle.shift && l.cycle.cdStatus === 'with_cd';
     const w = withSold(shifting && l.cycle.cd ? { ...l.cycle.cd, ntOk: true } : l.cycle.cd, l);
     setWorkState(w);
+    setPast([]);
+    setFuture([]);
     setSaved(w);
     setVersion(l.cycle.version);
     if (shifting) setTab('dept');
   }, [l]);
-  const setWork = (w: CdWork) => { setWorkState(w); setDirty(true); setMsg(null); };
+  // Undo / redo of every change on the CD screen (since the page was opened).
+  const [past, setPast] = useState<CdWork[]>([]);
+  const [future, setFuture] = useState<CdWork[]>([]);
+  const setWork = (w: CdWork) => {
+    if (work) { setPast((h) => [...h.slice(-49), work]); setFuture([]); }
+    setWorkState(w); setDirty(true); setMsg(null);
+  };
+  function undo() {
+    const prev = past[past.length - 1];
+    if (!prev || !work) return;
+    setPast(past.slice(0, -1)); setFuture([work, ...future]);
+    setWorkState(prev); setDirty(true); setMsg(null);
+  }
+  function redo() {
+    const next = future[0];
+    if (!next || !work) return;
+    setFuture(future.slice(1)); setPast([...past, work]);
+    setWorkState(next); setDirty(true); setMsg(null);
+  }
   const edit = isCd && l?.cycle.cdStatus === 'with_cd';
   const cats = l ? new Map([...catMap(l.org)].map(([k, v]) => [k, v as string])) : new Map<string, string>();
   const problems = work && l ? [
@@ -1281,6 +1345,8 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
             <span class="spacer" />
             <button type="button" class="btn" onClick={() => void downloadWorkbook(work, l).catch((x) => setErr(errText(x)))}>{tc('downloadExcel')}</button>
             <button type="button" class="btn" data-testid="approval-download" onClick={() => void downloadApprovalOf(work, l, fc).then((m) => { if (m) setErr(m); }).catch((x) => setErr(errText(x)))}>{tc('approvalDownload')}</button>
+            {edit && <button type="button" class="btn" data-testid="cd-undo" disabled={busy || !past.length} title={tc('undo')} onClick={undo}>↶ {tc('undo')}</button>}
+            {edit && <button type="button" class="btn" data-testid="cd-redo" disabled={busy || !future.length} title={tc('redo')} onClick={redo}>↷ {tc('redo')}</button>}
             {edit && <button type="button" class="btn" disabled={busy || !dirty} onClick={() => void save()}>{tc('save')}</button>}
             {edit && <button type="button" class="btn primary" disabled={busy || problems.length > 0} title={problems.join('; ')} onClick={() => void submit()}>{tc('approveReturnAdmin')}</button>}
           </div>
@@ -1315,7 +1381,7 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
           })()}
           {tab === 'gm' && <GmTab work={work} edit={edit} l={l} setWork={setWork} onApproved={() => setTab('dept')} pago={pagoGrid(work, l, fcFactor(fc) / l.bench.fcK)}
             top={<PagoSrcPick work={work} l={l} edit={edit} setWork={setWork} fc={fc} setFc={setFc} />} />}
-          {tab === 'dept' && <DeptTab work={work} saved={saved ?? work} edit={edit} l={l} setWork={setWork} onSave={(w) => save(w)} actions={edit && (
+          {tab === 'dept' && <DeptTab pagoK={fcFactor(fc) / l.bench.fcK} work={work} saved={saved ?? work} edit={edit} l={l} setWork={setWork} onSave={(w) => save(w)} actions={edit && (
             <div class="toolbar cd-top-actions" data-testid="cd-table-actions">
               {dirty && <span class="pill warn">{tc('unsaved')}</span>}
               <button type="button" class="btn" data-testid="cd-table-save" disabled={busy || !dirty} onClick={() => void save()}>{tc('save')}</button>

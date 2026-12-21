@@ -22,6 +22,8 @@ export type CdWork = {
   colJ: Record<string, Record<string, number>>;
   /** Months the Commercial Director picked for the average sales (default: the cycle's months). */
   avgMonths?: string[];
+  /** Months for the split of each Head's category totals into packs (default: avgMonths). */
+  packMonths?: string[];
   /**
    * The category totals typed on the category table: dept -> channel -> category -> cases. They stay as typed
    * when packs change in the table by pack (the difference shows as a variance) and the pack split keeps them.

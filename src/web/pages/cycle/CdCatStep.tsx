@@ -3,7 +3,7 @@
 // their share of the average sales of the months picked; a sub row changed by hand keeps its category total as
 // typed, and the cases left to reach it show under it. Save moves on to step 2 (Target by pack).
 import type { ComponentChildren } from 'preact';
-import { useMemo } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { largestRemainder } from '../../../shared/rounding';
 import type { CdWork } from '../../../shared/calc/cd';
 import { CATEGORIES, isCans, subsOf, type Category } from '../../../shared/calc/packs';
@@ -14,6 +14,16 @@ import { tc } from '../../cycle/i18n';
 import type { RouteMonthData } from '../../cycle/parsers';
 import { fmtGap, gapClass, MonthPicker, NumCell, Section } from '../../cycle/ui';
 import { TableWrap } from '../../components/TableWrap';
+
+/** "Show sales by month": a column of company sales for each month picked (one switch for every CD table). */
+export function useMonthCols(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(() => { try { return localStorage.getItem('cd-month-cols') === '1'; } catch { return false; } });
+  return [on, (v: boolean) => { setOn(v); try { localStorage.setItem('cd-month-cols', v ? '1' : '0'); } catch { /* ignore */ } }];
+}
+export function MonthColsToggle({ on, set, testid }: { on: boolean; set: (v: boolean) => void; testid: string }) {
+  useLang();
+  return <label class="small cy-bench-toggle"><input type="checkbox" data-testid={testid} checked={on} onChange={(e) => set(e.currentTarget.checked)} /> {tc('showMonthSales')}</label>;
+}
 
 const gap = (a: number, b: number): number | null => (b > 0 ? a / b - 1 : null);
 const Gap = ({ v }: { v: number | null }) => <span class={gapClass(v)}>{fmtGap(v)}</span>;
@@ -57,14 +67,17 @@ export function CdCatStep({ work, edit, period, months, available, sales, catOf,
     else fix[c] ??= catSum(c);
     setWork({ ...work, nt, catFix: fix });
   }
-  // New months: each category typed is spread again over its packs by the new months' sales.
+  // New months: every category keeps its total and is spread again over its packs (CAN, SSNR, MSPET…) by the
+  // new months' sales, so the sub rows and their shares follow the months picked.
   function setMonths(m: string[]) {
     const next: CdWork = { ...work, avgMonths: m };
     if (!editable || !m.length) return setWork(next);
     const nt = { ...work.nt };
-    for (const c of CATEGORIES) { const f = fixOf(c); if (f !== undefined) spread(nt, inCat(c), f, avgIn(m)); }
+    for (const c of CATEGORIES) { const t = catTgt(c); if (t > 0) spread(nt, inCat(c), t, avgIn(m)); }
     setWork({ ...next, nt });
   }
+  const [byMo, flipMo] = useMonthCols();
+  const moCols = byMo ? [...months].sort() : [];
   function fromAop() {
     const nt: Grid = Object.fromEntries(Object.keys(work.nt).map((p) => [p, 0]));
     for (const [p, v] of Object.entries(aop)) nt[p] = Math.max(0, Math.round(v));
@@ -89,6 +102,7 @@ export function CdCatStep({ work, edit, period, months, available, sales, catOf,
           {left !== 0 && <div class="small warn-text" data-testid={`step-left-${key}`} title={tc('catLeftHelp')}>{tc(left > 0 ? 'catLeft' : 'catOver', { n: fmtNum(Math.abs(left)) })}</div>}</td>
         <td class="num small" data-testid={`step-of-${key}`}>{of > 0 ? `${((key.includes('/') ? s : tgt) / of * 100).toFixed(1)}%` : '—'}</td>
         <td class="num">{fmtNum(Math.round(list.reduce((a, p) => a + avg(p), 0)))}</td>
+        {moCols.map((m) => <td key={m} class="num small cd-mo">{fmtNum(Math.round(sum(byMonth[m] ?? {}, list)))}</td>)}
         <td class="num">{fmtNum(Math.round(y))}</td><td class="num"><Gap v={gap(tgt, y)} /></td>
         <td class="num">{fmtNum(Math.round(pg))}</td><td class="num"><Gap v={gap(tgt, pg)} /></td>
         <td class="num">{fmtNum(Math.round(ao))}</td><td class="num"><Gap v={gap(tgt, ao)} /></td>
@@ -121,10 +135,12 @@ export function CdCatStep({ work, edit, period, months, available, sales, catOf,
       <p class="muted small">{work.ntOk ? tc('ntApproved') : tc('stepCatHelp')}</p>
       <MonthPicker period={period} months={months} available={available} disabled={!editable} onChange={setMonths} title={tc('avgBasedOn')} />
       {top}
+      <MonthColsToggle on={byMo} set={flipMo} testid="step-month-cols" />
       <TableWrap><table class="ad-table cy-table" data-testid="step-cat-table">
         <thead><tr>
           <th>{tc('category')}</th><th class="num">{tc('newTarget')}</th><th class="num" title={tc('cdShareOfHelp')}>{tc('cdShareOf')}</th>
           <th class="num bench">{tc('avgSales')}</th>
+          {moCols.map((m) => <th key={m} class="num bench cd-mo">{tc('salesOf', { m })}</th>)}
           <th class="num bench">{tc('yagoSales')}<div class="small muted">{tc('salesOf', { m: yagoOf(period) })}</div></th><th class="num">{tc('targetVsYago')}</th>
           <th class="num bench">{tc('pagoSales')}<div class="small muted">{tc('salesOf', { m: pagoOf(period) })}</div></th><th class="num">{tc('targetVsPago')}</th>
           <th class="num bench">AOP<div class="small muted">AOP {period}</div></th><th class="num">{tc('targetVsAop')}</th>

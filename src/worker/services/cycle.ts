@@ -628,6 +628,7 @@ function parseCdWork(v: unknown): CdWork {
     gm: nested(o.gm, 'gm', 1) as CdWork['gm'],
     colJ: nested(o.colJ, 'colJ', 1) as CdWork['colJ'],
     ...(o.avgMonths === undefined ? {} : { avgMonths: parseAvgMonths(o.avgMonths) }),
+    ...(o.packMonths === undefined || o.packMonths === null ? {} : { packMonths: parseAvgMonths(o.packMonths) }),
     ...(o.catT === undefined || o.catT === null ? {} : { catT: nested(o.catT, 'catT', 2) as CdWork['dm'] }),
     ...(o.pagoSrc === 'sales' || o.pagoSrc === 'fc' || o.pagoSrc === 'target' ? { pagoSrc: o.pagoSrc } : {}),
     ...(o.catFix === undefined || o.catFix === null ? {} : { catFix: packGrid(o.catFix, 'catFix') }),

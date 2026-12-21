@@ -1261,6 +1261,9 @@ export const CY = {
   cdStartUploaded: ["From the uploaded target", "من الهدف المرفوع"],
   cdStartBtn: ["Start the target", "بدء الهدف"],
   cdStarted: ["The target is open. Start with the target by category.", "تم فتح الهدف. ابدأ بالهدف حسب الفئة."],
+  showMonthSales: ["Show sales by month (months picked)", "عرض المبيعات حسب الشهر (الأشهر المختارة)"],
+  packMonthsTitle: ["Months for the split by pack (each Head's category totals stay)", "أشهر التوزيع حسب العبوة (تبقى إجماليات الفئات لكل رئيس)"],
+  redo: ["Redo", "إعادة"],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],
