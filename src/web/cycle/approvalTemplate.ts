@@ -31,6 +31,10 @@ export type TemplateResult = {
   unknown: string[];
   /** Department rows of the Mix sheet that match no channel (their numbers are cleared). */
   unmatched: string[];
+  /** Channels with a target that have no column on By Manager (their target is not in its totals). */
+  noColumn: string[];
+  /** Packs with a channel target that have no row on By Manager. */
+  bmMissing: string[];
   /** The template is a macro-enabled workbook (.xlsm). */
   macro: boolean;
 };
@@ -300,6 +304,8 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
   const byMgr = sheets.find((s) => /by\s*manager/i.test(s.name)) ?? sheets[1];
 
   const used = new Set<string>();
+  const noColumn: string[] = [];
+  const bmMissing: string[] = [];
   const unknown: string[] = [];
   // A row's packs: the pack itself, or both packs of a combined row ("CSD_SSPET500/400" = CSD_SSPET500 + CSD_SSPET400).
   const codesOf = (name: string): string[] => {
@@ -346,18 +352,36 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
     unshare(s);
     const h = header(s, shared);
     if (h) {
-      const chanCol = inp.channels.map((c) => {
-        const k = squash(c.label);
-        const hit = [...h.cols.entries()].find(([n]) => squash(n) === k);
-        return { col: hit?.[1] ?? null, g: c.g };
-      });
+      // Each channel's column: its own name, else its Head's name or code (a Head with one channel). Two channels
+      // that land on one column add up there.
+      const findCol = (n: string) => [...h.cols.entries()].find(([x]) => squash(x) === squash(n))?.[1] ?? null;
+      const colGrids = new Map<string, Grid[]>();
+      for (const c of inp.channels) {
+        const col = [c.label, ...(c.alias ?? [])].map((n) => (n ? findCol(n) : null)).find(Boolean) ?? null;
+        if (col) (colGrids.get(col) ?? colGrids.set(col, []).get(col)!).push(c.g);
+        else if (Object.values(c.g).some((n) => n)) noColumn.push(c.label);
+      }
+      // The template's channel columns (left of "ABC" / "Grand Total", not a "Total ..." column). A column that is no
+      // channel of the portal is set to 0, so last month's typed numbers don't stay in the totals.
+      const heads = [...h.cols.entries()].map(([n, col]) => ({ n, col })).sort((a, b) => colIndex(a.col) - colIndex(b.col));
+      const grandAt = heads.findIndex((x) => x.n === 'abc' || x.n === 'grand total' || x.n === 'total');
+      const chanCols = grandAt < 0 ? [...colGrids.keys()]
+        : heads.slice(0, grandAt).filter((x) => colIndex(x.col) > colIndex(h.pack) && !/^total\b/.test(x.n)).map((x) => x.col);
+      const bmKeys = new Set([...chanKeys, ...heads.filter((x) => chanCols.includes(x.col)).map((x) => squash(x.n))]);
+      const bmUsed = new Set<string>();
       for (const row of s.rows.slice(h.at + 1)) {
         const name = cellText(row.cells.find((c) => c.col === h.pack), shared).trim();
         if (!name || isTotal(name)) continue;
+        if (/^(som|pack mix)$/i.test(name)) break;
         const codes = codesOf(name);
-        for (const c of chanCol) if (c.col) setNumber(row, c.col, codes.length ? sumOf(c.g, codes) ?? 0 : null);
+        codes.forEach((c) => bmUsed.add(c));
+        for (const col of chanCols) {
+          const gs = colGrids.get(col) ?? [];
+          setNumber(row, col, codes.length ? gs.reduce((t, g) => t + (sumOf(g, codes) ?? 0), 0) : null);
+        }
       }
-      rebuildTotals(s, h, shared, chanKeys, firstSrc(), codesOf);
+      for (const c of inp.channels) for (const [p, n] of Object.entries(c.g)) if (n && !bmUsed.has(p) && !bmMissing.includes(p)) bmMissing.push(p);
+      rebuildTotals(s, h, shared, bmKeys, firstSrc(), codesOf);
       // The month cell above the header (a date).
       const serial = Math.round(Date.UTC(Number(year), Number(inp.period.slice(5)) - 1, 1) / 864e5) + 25569;
       for (const row of s.rows.slice(0, h.at)) {
@@ -624,5 +648,5 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
 
   const missing = Object.keys(inp.target).filter((p) => (inp.target[p] ?? 0) !== 0 && !used.has(p));
   const macro = /macroEnabled/i.test(text('[Content_Types].xml') ?? '');
-  return { data: zipSync(zip, { level: 6 }), missing, unknown, unmatched, macro };
+  return { data: zipSync(zip, { level: 6 }), missing, unknown, unmatched, noColumn, bmMissing, macro };
 }

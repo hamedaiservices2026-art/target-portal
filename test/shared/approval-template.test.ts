@@ -135,6 +135,23 @@ describe('approval template v2: YAGO by channel and the Mix sheet', () => {
     expect(strFromU8(z['xl/sharedStrings.xml']!)).toContain('<t>FY 2026 Sales</t>');
   });
 
+  it('By Manager: a column found by the Head name, a stale column set to 0, and channels with no column reported', () => {
+    const codes = new Map([['CSD_CANS150', 'CSD_CANS150'], ['Water_500', 'Water_500']]);
+    const run = (channels: { label: string; g: Record<string, number>; alias?: string[] }[]) => {
+      const r = fillApprovalTemplate(tpl, { period: '2027-01', target: { CSD_CANS150: 100 }, yago: {}, pago: {}, plan: {}, channels, codeOf: (n) => codes.get(n) ?? null });
+      return { r, m: strFromU8(unzipSync(r.data)['xl/worksheets/byMgr.xml']!) };
+    };
+    const a = run([{ label: 'TT DMM', g: { CSD_CANS150: 60 } }, { label: 'Key Acc', alias: ['MT'], g: { CSD_CANS150: 30 } }, { label: 'Other X', g: { CSD_CANS150: 10, Water_500: 4 } }]);
+    expect(a.m).toContain('<c r="C2"><v>60</v></c>');
+    expect(a.m).toContain('<c r="D2"><v>30</v></c>');
+    expect(a.r.noColumn).toEqual(['Other X']);
+    expect(a.r.bmMissing).toEqual(['Water_500']);
+    // No MT channel in the portal: the template's old 2 goes to 0, so the Total adds up to the target.
+    const b = run([{ label: 'TT DMM', g: { CSD_CANS150: 100 } }]);
+    expect(b.m).toContain('<c r="D2"><v>0</v></c>');
+    expect(b.r.noColumn).toEqual([]);
+  });
+
   it('a January target: YTD is the whole year before (YTD Dec), against the year before it', () => {
     const codes = new Map([['CSD_CANS150', 'CSD_CANS150']]);
     const sales = (n: number) => ({ '2026-12': { CSD_CANS150: n }, '2026-11': { CSD_CANS150: 2 * n }, '2026-01': { CSD_CANS150: n }, '2025-01': { CSD_CANS150: n / 2 }, '2025-06': { CSD_CANS150: n } });

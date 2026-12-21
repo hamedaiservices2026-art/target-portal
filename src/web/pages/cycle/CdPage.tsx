@@ -1143,6 +1143,8 @@ export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc |
       r.missing.length ? tc('tplMissing', { packs: r.missing.join(', ') }) : '',
       r.unknown.length ? tc('tplUnknown', { packs: r.unknown.join(', ') }) : '',
       r.unmatched.length ? tc('tplUnmatched', { names: r.unmatched.join(', ') }) : '',
+      r.noColumn.length ? tc('tplNoColumn', { names: r.noColumn.join(', ') }) : '',
+      r.bmMissing.length ? tc('tplBmMissing', { packs: r.bmMissing.join(', ') }) : '',
     ].filter(Boolean);
     return notes.length ? notes.join(' ') : null;
   }
