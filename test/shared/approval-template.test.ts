@@ -100,6 +100,12 @@ describe('approval template: packs with no target', () => {
       channels: [{ label: 'TT DMM', g: { CSD_SSPET400: 5 } }], catOf: () => 'CSD', codeOf: (n) => codes.get(n) ?? null,
     });
     expect(r.removed).toEqual(['CSD_CANS150']);
+    // With YAGO sales, a pack with no target keeps its row (the YAGO total stays the screen's).
+    const kept = fillApprovalTemplate(template(), {
+      period: '2027-01', target: { CSD_SSPET400: 5 }, yago: { CSD_CANS150: 9 }, pago: {}, plan: {},
+      channels: [{ label: 'TT DMM', g: { CSD_SSPET400: 5 } }], catOf: () => 'CSD', codeOf: (n) => codes.get(n) ?? null,
+    });
+    expect(kept.removed).toEqual([]);
     expect(r.added).toEqual([]);
     const z = unzipSync(r.data);
     const s1 = strFromU8(z['xl/worksheets/sheet1.xml']!);

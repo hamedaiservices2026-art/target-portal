@@ -460,6 +460,8 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
     const want = new Set<string>();
     for (const [p, n] of Object.entries(inp.target)) if (n) want.add(p);
     for (const c of inp.channels) for (const [p, n] of Object.entries(c.g)) if (n) want.add(p);
+    // A pack with YAGO, PAGO or AOP and no target keeps its row too, so those totals are the screen's.
+    for (const g of [inp.yago, inp.pago, inp.plan]) for (const [p, n] of Object.entries(g)) if (Math.round(n)) want.add(p);
     for (const sh of sheets) {
       const x0 = text(sh.path);
       if (!x0) continue;

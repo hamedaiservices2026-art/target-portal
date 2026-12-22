@@ -1273,7 +1273,7 @@ export const CY = {
   tplNoColumn: ["Not on the By Manager sheet, so its totals leave them out (add a column named like the channel): {names}.", "غير موجودة في ورقة By Manager فلا تدخل في مجاميعها (أضف عموداً باسم القناة): {names}."],
   tplBmMissing: ["Have a target but no row on the By Manager sheet (add a row for them): {packs}.", "لها هدف لكن لا صف لها في ورقة By Manager (أضف لها صفاً): {packs}."],
   tplAdded: ["Rows added to the template for packs it didn't have: {packs}. Every total includes them.", "أُضيفت صفوف في القالب لعبوات لم تكن فيه: {packs}. كل المجاميع تشملها."],
-  tplRemoved: ["Rows taken out of the template (no target this month): {packs}.", "صفوف حُذفت من القالب (بدون هدف هذا الشهر): {packs}."],
+  tplRemoved: ["Rows taken out of the template (no target, YAGO, PAGO or AOP this month): {packs}.", "صفوف حُذفت من القالب (بدون هدف أو YAGO أو PAGO أو AOP هذا الشهر): {packs}."],
   tplTotalsOk: ["Totals match: target {target}, first sheet {first}, By Manager {bm}.", "المجاميع متطابقة: الهدف {target}، الورقة الأولى {first}، By Manager {bm}."],
   tplTotalsOff: ["Totals differ: target {target}, first sheet {first}, By Manager {bm}.", "المجاميع مختلفة: الهدف {target}، الورقة الأولى {first}، By Manager {bm}."],
   tplStale: ["{n} packs: the department split no longer added up to the target by pack (it was made before the last change). By Manager spreads the step 2 target by the split's shares; approve step 2 again to save a new split.", "{n} عبوات: توزيع الأقسام لم يعد يساوي الهدف حسب العبوة (تم قبل آخر تعديل). ورقة By Manager توزّع هدف الخطوة 2 بنسب التوزيع؛ اعتمد الخطوة 2 مجدداً لحفظ توزيع جديد."],
