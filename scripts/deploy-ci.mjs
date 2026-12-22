@@ -10,7 +10,7 @@ const DB_NAME = 'target-portal';
 const CONFIG_PATH = 'wrangler.jsonc';
 const OPTIONAL_SECRETS = ['BOOTSTRAP_ADMIN_PASSWORD', 'BREVO_API_KEY', 'MAIL_FROM', 'APP_URL', 'MS_TENANT_ID', 'MS_CLIENT_ID', 'MS_CLIENT_SECRET'];
 /** Mail keys a copy gets too (Microsoft 365), with its own address as APP_URL; each copy's admin turns its emails on or off. */
-const COPY_MAIL_SECRETS = ['MS_TENANT_ID', 'MS_CLIENT_ID', 'MS_CLIENT_SECRET', 'MAIL_FROM'];
+const COPY_MAIL_SECRETS = ['MS_TENANT_ID', 'MS_CLIENT_ID', 'MS_CLIENT_SECRET', 'MAIL_FROM', 'BREVO_API_KEY'];
 
 /** Strip // and /* *\/ comments and trailing commas from JSONC, respecting strings. */
 function stripJsonc(text) {
