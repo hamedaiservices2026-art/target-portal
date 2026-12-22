@@ -33,7 +33,7 @@ import * as T from '../../cycle/templates';
 import { packKey } from '../../../shared/calc/packs';
 import { BenchCells, BenchHead, MethodSelect, methodNote } from './DistributeExtras';
 import { CdByCategory } from './CdByCategory';
-import { CdCatStep, MonthColsToggle, SalesHistory, useMonthCols } from './CdCatStep';
+import { CdCatStep, MonthColsToggle, SalesHistory, UndoBar, UndoCtx, useMonthCols } from './CdCatStep';
 import { CdTargetVariance } from './TargetVariance';
 import { approvalLines } from '../../cycle/approval';
 import { hasLayout, orderPacks } from '../../../shared/calc/packOrder';
@@ -460,6 +460,7 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
           rows={rows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0).map((r) => (r.kind === 'sub'
             ? { key: r.label, label: r.label, list: r.packs, cls: `sub l${r.level}` } : { key: r.pack, label: <bdi>{r.pack}</bdi>, list: [r.pack], cls: '' }))} />}
         {over.size > 0 && <div class="banner bad" role="alert">{tc('overCapPacks', { n: over.size, cap: cap ?? 0, list: [...over].slice(0, 8).join(', ') })}</div>}
+        <UndoBar />
         <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="gm-table">
           <thead><tr>
             <th>{tc('pack')}</th><th class="num">{tc('newTarget')}</th><th class="num" title={tc('cdShareOfHelp')}>{tc('cdShareOf')}</th>
@@ -960,6 +961,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
         )}
         {hasSplit && byCat && <MonthPicker testid="pack-month-picker" period={cycle.period} months={packMonths} available={bench.available} disabled={!edit} onChange={setPackMonths} title={tc('packMonthsTitle')} />}
         {hasSplit && (
+          <><UndoBar />
           <TableWrap class="cy-tall"><table class={`ad-table cy-table cy-grid-table${benchCols ? ' cd-bench-cols' : ''}`} data-testid="dept-table">
             <thead>
               <tr><th rowSpan={2}>{tc('pack')}</th><th rowSpan={2} class="num cd-nt-col">{tc('newTarget')}</th>
@@ -1027,7 +1029,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
                 </tr>
               );
             })}</tbody>
-          </table></TableWrap>
+          </table></TableWrap></>
         )}
         <p class="small muted">{view === 'cases' ? tc('deptFoot') : tc('deptFootGap', { m: view === 'pago' ? pm : ym })}</p>
       </Section>
@@ -1433,6 +1435,7 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
             <span aria-hidden="true">→</span>
             <span>3 · {tc('tabDept')} <span class={`pill ${work.ntOk && Object.keys(work.dm).length && problems.length === 0 ? 'ok' : ''}`}>{!work.ntOk ? tc('notYet') : problems.length === 0 ? tc('doneWord') : tc('inProgressWord')}</span></span>
           </div>
+          <UndoCtx.Provider value={edit ? { undo, redo, canUndo: !busy && past.length > 0, canRedo: !busy && future.length > 0 } : null}>
           <Tabs<TabId> value={tab} onChange={(t) => { if (t === 'dept' && !work.ntOk) return; setTab(t); }} items={[
             { id: 'cat', label: `1 · ${tc('tabCat')}` }, { id: 'gm', label: `2 · ${tc('tabGm')}` }, { id: 'dept', label: `3 · ${tc('tabDept')}${work.ntOk ? '' : ' 🔒'}` },
           ]} />
@@ -1454,6 +1457,7 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
               <button type="button" class="btn primary" data-testid="cd-table-submit" disabled={busy || problems.length > 0} title={problems.join('; ')} onClick={() => void submit()}>{tc('approveReturnAdmin')}</button>
             </div>
           )} />}
+          </UndoCtx.Provider>
           {edit && (
             <Section title={tc('returnToAdmin')}>
               <textarea rows={3} value={comment} aria-label={tc('comment')} placeholder={tc('returnHelp')} onInput={(e) => setComment(e.currentTarget.value)} />

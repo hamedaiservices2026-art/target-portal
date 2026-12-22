@@ -91,7 +91,8 @@ test('the CD starts the target, types it by category and moves on to the target 
   await cd.getByTestId('step-start-from').selectOption('empty');
   await cd.getByTestId('step-start-btn').click();
   await expect(csd).toHaveValue('0');
-  await cd.getByTestId('cd-undo').click();
+  // The Undo above the table does the same as the one at the top.
+  await cd.getByTestId('tbl-undo').first().click();
   await expect(csd).not.toHaveValue('0');
   await cdCtx.close();
   await api('put', `/admin/users/${head.id}/cd`, { cd: [] });

@@ -2,8 +2,8 @@
 // SSNR, MSPET, PMIX, Water, LRB Others, LIT…) against YAGO, PAGO and AOP. Each total is spread over its packs by
 // their share of the average sales of the months picked; a sub row changed by hand keeps its category total as
 // typed, and the cases left to reach it show under it. Save moves on to step 2 (Target by pack).
-import type { ComponentChildren } from 'preact';
-import { useMemo, useState } from 'preact/hooks';
+import { createContext, type ComponentChildren } from 'preact';
+import { useContext, useMemo, useState } from 'preact/hooks';
 import { largestRemainder } from '../../../shared/rounding';
 import type { CdWork } from '../../../shared/calc/cd';
 import { CATEGORIES, isCans, subsOf, type Category } from '../../../shared/calc/packs';
@@ -14,6 +14,20 @@ import { tc } from '../../cycle/i18n';
 import type { RouteMonthData } from '../../cycle/parsers';
 import { fmtGap, gapClass, MonthPicker, NumCell, Section } from '../../cycle/ui';
 import { TableWrap } from '../../components/TableWrap';
+
+/** Undo / redo of the CD screen, shown above each table (the CD page provides it). */
+export type UndoApi = { undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean };
+export const UndoCtx = createContext<UndoApi | null>(null);
+export function UndoBar() {
+  const u = useContext(UndoCtx);
+  if (!u) return null;
+  return (
+    <div class="toolbar cd-undo-bar" data-testid="tbl-undo-bar">
+      <button type="button" class="btn small" data-testid="tbl-undo" disabled={!u.canUndo} title={tc('undo')} onClick={u.undo}>↶ {tc('undo')}</button>
+      <button type="button" class="btn small" data-testid="tbl-redo" disabled={!u.canRedo} title={tc('redo')} onClick={u.redo}>↷ {tc('redo')}</button>
+    </div>
+  );
+}
 
 /** "Show sales by month": a column of company sales for each month picked (one switch for every CD table). */
 export function useMonthCols(): [boolean, (on: boolean) => void] {
@@ -183,6 +197,7 @@ export function CdCatStep({ work, edit, period, months, available, sales, catOf,
       <MonthColsToggle on={byMo} set={flipMo} testid="step-month-cols" />
       {byMo && <SalesHistory period={period} sales={sales} available={available} rows={defs} testid="step-hist"
         target={(list) => { const d = defs.find((x) => x.list === list); const c = d?.key.split('/')[0] ?? ''; return d && !d.key.includes('/') && d.key !== 'all' ? catTgt(c) : sum(work.nt, list); }} />}
+      <UndoBar />
       <TableWrap><table class="ad-table cy-table" data-testid="step-cat-table">
         <thead><tr>
           <th>{tc('category')}</th><th class="num">{tc('newTarget')}</th><th class="num" title={tc('cdShareOfHelp')}>{tc('cdShareOf')}</th>
