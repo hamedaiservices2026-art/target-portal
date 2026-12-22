@@ -75,8 +75,15 @@ export async function setUserEmails(db: D1Database, actorId: number, body: Obj):
   }
   const stmts: D1PreparedStatement[] = [];
   if (mode === 'reset') stmts.push(db.prepare(`UPDATE users SET email = NULL WHERE deleted_at IS NULL`));
-  for (const [id, e] of setMail) stmts.push(db.prepare(`UPDATE users SET email = ? WHERE id = ?`).bind(e, id));
-  for (const [id, e] of setEmp) stmts.push(db.prepare(`UPDATE users SET employee_id = ? WHERE id = ?`).bind(e, id));
+  // One statement per field, whatever the number of users (a request may run only a few dozen statements).
+  const each = (col: 'email' | 'employee_id', m: Map<number, string>) => {
+    if (!m.size) return;
+    const j = JSON.stringify(Object.fromEntries(m));
+    stmts.push(db.prepare(`UPDATE users SET ${col} = (SELECT value FROM json_each(?1) WHERE CAST(key AS INTEGER) = users.id)
+      WHERE id IN (SELECT CAST(key AS INTEGER) FROM json_each(?1))`).bind(j));
+  };
+  each('email', setMail);
+  each('employee_id', setEmp);
   const matched = new Set([...setMail.keys(), ...setEmp.keys()]).size;
   stmts.push(auditStatement(db, actorId, 'users.emails', {}, { matched, mode }));
   await batch(db, stmts);
