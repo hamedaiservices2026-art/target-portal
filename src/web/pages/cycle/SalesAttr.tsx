@@ -44,6 +44,8 @@ export function SalesAttrForm() {
   // The latest month: every segment of the file with its cases, and the Head's cases by channel after the split (as segmentAdjust).
   const byChan = new Map<string, number>();
   const found = new Map<string, number>();
+  // Of each segment, the cases that count in MT: the MT Head's routes, and routes in no hierarchy with only MT segments.
+  const inMt = new Map<string, number>();
   let has = false;
   if (month && sales) {
     const routes = head ? new Set(org.leaves.filter((l) => l.deptId === head.id).map((l) => l.routeCode)) : new Set<string>();
@@ -56,7 +58,7 @@ export function SalesAttrForm() {
       const mine = routes.has(r) || (!mapped.has(r) && !!sg && Object.keys(sg).every((x) => segmentChannel(x, view) !== null));
       if (!mine) continue;
       if (!sg) { put('MT', total(g)); continue; }
-      for (const [x, v] of Object.entries(sg)) put(segmentChannel(x, view) ?? 'MT', total(v));
+      for (const [x, v] of Object.entries(sg)) { put(segmentChannel(x, view) ?? 'MT', total(v)); inMt.set(x, (inMt.get(x) ?? 0) + total(v)); }
     }
   }
   for (const k of Object.keys(saved)) if (![...found.keys()].some((x) => x.trim().toLowerCase() === k.trim().toLowerCase())) found.set(k, 0);
@@ -80,10 +82,10 @@ export function SalesAttrForm() {
       {!has && <div class="banner warn small">{tc('segNoData')}</div>}
       {segs.length > 0 && (
         <TableWrap><table class="ad-table cy-table" data-testid="segment-map">
-          <thead><tr><th>{tc('segFileSegment')}</th>{has && <th class="num">{tc('segCases', { m: month ?? '' })}</th>}<th>{tc('segCountsIn')}</th></tr></thead>
+          <thead><tr><th>{tc('segFileSegment')}</th>{has && <th class="num">{tc('segCasesAll', { m: month ?? '' })}</th>}{has && head && <th class="num">{tc('segInMt')}</th>}<th>{tc('segCountsIn')}</th></tr></thead>
           <tbody>{segs.map(([x, n]) => (
             <tr key={x}>
-              <td>{x}</td>{has && <td class="num">{fmtNum(Math.round(n))}</td>}
+              <td>{x}</td>{has && <td class="num">{fmtNum(Math.round(n))}</td>}{has && head && <td class="num" data-testid={`seg-inmt-${x}`}>{fmtNum(Math.round(inMt.get(x) ?? 0))}</td>}
               <td>
                 <select data-testid={`seg-role-${x}`} aria-label={x} value={roleOf(x)} onChange={(e) => setRole(x, e.currentTarget.value)}>
                   {ROLES.map((c) => <option key={c} value={c}>{head ? `${head.name} › ${c}` : c}</option>)}
