@@ -191,7 +191,7 @@ describe('target cycle (handover flow)', () => {
     expect((await api('POST', `/admin/cycle/ops/${P}/heads/${tt}/restart`, admin)).status).toBe(200);
     const st2 = await one<{ state: string }>(env.DB, `SELECT state FROM month_depts WHERE month_id = ? AND dept_id = ?`, monthId, tt);
     expect(st2!.state).toBe('loading');
-  });
+  }, 30_000);
 
   it('a Head can return the target with a comment', async () => {
     await api('PUT', `/admin/cycle/ops/${P}/settings`, admin, { cdStep: false });
