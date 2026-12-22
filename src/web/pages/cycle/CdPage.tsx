@@ -119,7 +119,16 @@ async function loadAll(ws: Workspace, period: string): Promise<Loaded> {
   for (const ch of Object.values(pagoTargetDm)) for (const g of Object.values(ch)) for (const [p, n] of Object.entries(g)) fromDm[p] = (fromDm[p] ?? 0) + n;
   const pagoTarget: Grid = prevNt && Object.keys(prevNt).length ? prevNt
     : nt[pm]?.byPack ? Object.fromEntries(Object.entries(nt[pm]!.byPack).map(([p, n]) => [p, Math.round(n)])) : fromDm;
-  const aopNow = Object.fromEntries(Object.entries(aop[period] ?? {}).map(([p, v]) => [p, v.cases]));
+  // The AOP of the month: the AOP by pack file, or the AOP by department & channel file summed by pack,
+  // whichever was uploaded last (a new file of either kind replaces the old numbers).
+  const st = await api<{ status: { kind: string; month: string; uploadedAt: string | null }[] }>('GET', `/api/data/${ws}/status`).catch(() => ({ status: [] }));
+  const upAt = (k: string) => st.status.find((x) => x.kind === k && x.month === period)?.uploadedAt ?? '';
+  const deptAop = aopDept[period] as unknown as ({ byChannel?: Record<string, Grid> } & Record<string, unknown>) | undefined;
+  const deptCh = deptAop ? (deptAop.byChannel ?? (deptAop as unknown as Record<string, Grid>)) : null;
+  const deptPackAop: Grid = {};
+  if (deptCh) for (const [k, g] of Object.entries(deptCh)) { if (k === 'layout' || !g || typeof g !== 'object' || Array.isArray(g)) continue; for (const [p, n] of Object.entries(g)) if (typeof n === 'number') deptPackAop[p] = (deptPackAop[p] ?? 0) + n; }
+  const useDeptAop = Object.keys(deptPackAop).length > 0 && (!aop[period] || upAt('aop_dept') > upAt('aop'));
+  const aopNow = useDeptAop ? deptPackAop : Object.fromEntries(Object.entries(aop[period] ?? {}).map(([p, v]) => [p, v.cases]));
   const upload = nt[period] ?? null;
   // The file's order: the New Target file, else the AOP by pack and department of this month, else of the latest month.
   const aopMonths = [period, ...Object.keys(aopDept).sort().reverse()];
