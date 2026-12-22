@@ -1,17 +1,19 @@
 // Admin › Cycle setup › Emails: turn the target emails on or off, see whether
 // the mail service is set up, and load each person's email address.
 import { all, batch, one } from '../db';
+import { mailReady } from '../email';
+import type { Env } from '../index';
 import { auditStatement } from './audit';
 import { bad, type Obj } from './masters';
 
 export type MailStatus = { on: boolean; configured: boolean; appUrl: boolean; withEmail: number; accounts: number };
 
-export async function mailStatus(db: D1Database, env: { BREVO_API_KEY?: string; MAIL_FROM?: string; APP_URL?: string }): Promise<MailStatus> {
+export async function mailStatus(db: D1Database, env: Env): Promise<MailStatus> {
   const [r, n] = await Promise.all([
     one<{ value: string }>(db, `SELECT value FROM settings WHERE key = 'mail_on'`),
     one<{ a: number; e: number }>(db, `SELECT COUNT(*) AS a, SUM(CASE WHEN email IS NOT NULL AND email <> '' THEN 1 ELSE 0 END) AS e FROM users WHERE deleted_at IS NULL AND active = 1`),
   ]);
-  return { on: r?.value !== '0', configured: !!(env.BREVO_API_KEY && env.MAIL_FROM), appUrl: !!env.APP_URL, withEmail: n?.e ?? 0, accounts: n?.a ?? 0 };
+  return { on: r?.value !== '0', configured: mailReady(env), appUrl: !!env.APP_URL, withEmail: n?.e ?? 0, accounts: n?.a ?? 0 };
 }
 
 export async function setMailOn(db: D1Database, actorId: number, body: Obj): Promise<{ on: boolean }> {

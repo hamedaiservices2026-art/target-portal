@@ -47,6 +47,27 @@ describe('sendMail', () => {
     expect((await logRows())[0]!.result).toBe('sent');
   });
 
+  it('Microsoft 365 set up: signs in once, then sends from the company mailbox through Graph', async () => {
+    fetchSpy.mockImplementation(async (u: unknown) => (String(u).includes('login.microsoftonline.com')
+      ? new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 })
+      : new Response(null, { status: 202 })));
+    const ms = cfg({ BREVO_API_KEY: undefined, MS_TENANT_ID: 'ten', MS_CLIENT_ID: 'cli', MS_CLIENT_SECRET: 'sec', MAIL_FROM: 'targets@company.test' });
+    expect(await sendMail(ms, msg)).toBe('sent');
+    expect(await sendMail(ms, { ...msg, to: 'b@example.com' })).toBe('sent');
+    const urls = fetchSpy.mock.calls.map((c) => String(c[0]));
+    expect(urls.filter((u) => u.includes('login.microsoftonline.com/ten/'))).toHaveLength(1);
+    const send = fetchSpy.mock.calls.find((c) => String(c[0]) === 'https://graph.microsoft.com/v1.0/users/targets%40company.test/sendMail')!;
+    expect((send[1] as RequestInit).headers).toMatchObject({ authorization: 'Bearer tok' });
+    expect(JSON.parse((send[1] as RequestInit).body as string)).toMatchObject({ message: { subject: 'S', body: { contentType: 'HTML', content: '<p>t</p>' }, toRecipients: [{ emailAddress: { address: 'a@example.com' } }] } });
+    expect((await logRows()).map((r) => r.result)).toEqual(['sent', 'sent']);
+  });
+
+  it('Microsoft 365 sign-in refused: failed with the reason, never throws', async () => {
+    fetchSpy.mockResolvedValue(new Response('no', { status: 401 }));
+    expect(await sendMail(cfg({ MS_TENANT_ID: 'other', MS_CLIENT_ID: 'x', MS_CLIENT_SECRET: 'y' }), msg)).toBe('failed');
+    expect((await logRows())[0]!.result).toBe('failed:token:401');
+  });
+
   it('a 500 is failed and does not throw', async () => {
     fetchSpy.mockResolvedValue(new Response('no', { status: 500 }));
     expect(await sendMail(cfg(), msg)).toBe('failed');

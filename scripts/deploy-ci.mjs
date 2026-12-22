@@ -8,7 +8,9 @@ import { pathToFileURL } from 'node:url';
 
 const DB_NAME = 'target-portal';
 const CONFIG_PATH = 'wrangler.jsonc';
-const OPTIONAL_SECRETS = ['BOOTSTRAP_ADMIN_PASSWORD', 'BREVO_API_KEY', 'MAIL_FROM', 'APP_URL'];
+const OPTIONAL_SECRETS = ['BOOTSTRAP_ADMIN_PASSWORD', 'BREVO_API_KEY', 'MAIL_FROM', 'APP_URL', 'MS_TENANT_ID', 'MS_CLIENT_ID', 'MS_CLIENT_SECRET'];
+/** Mail keys a copy gets too (Microsoft 365), with its own address as APP_URL; each copy's admin turns its emails on or off. */
+const COPY_MAIL_SECRETS = ['MS_TENANT_ID', 'MS_CLIENT_ID', 'MS_CLIENT_SECRET', 'MAIL_FROM'];
 
 /** Strip // and /* *\/ comments and trailing commas from JSONC, respecting strings. */
 function stripJsonc(text) {
@@ -151,8 +153,8 @@ function main() {
  * Copies of the portal (PORTAL_COPIES secret, a JSON list of {worker, db, name}): each is the same code as its
  * own Worker with its own D1 database. A copy's database starts as a clone of the main one (first deploy only),
  * with the portal name set; after that each copy keeps its own data and gets every later code deploy and
- * migration. The names come from the secret, never from the code. Mail keys are not set on copies (their
- * reminder emails are only logged), so nobody gets the same email twice.
+ * migration. The names come from the secret, never from the code. Brevo keys are not set on copies; the
+ * Microsoft 365 keys are (COPY_MAIL_SECRETS), and each portal's admin turns its emails on or off in Cycle setup.
  */
 export function parseCopies(raw) {
   if (!raw) return [];
@@ -317,6 +319,11 @@ function deployCopies() {
     }
     const pw = process.env.BOOTSTRAP_ADMIN_PASSWORD;
     if (pw) must(w(['secret', 'put', 'BOOTSTRAP_ADMIN_PASSWORD', '-c', cfg], { input: pw, echo: false }), `${tag}: secret`);
+    if (COPY_MAIL_SECRETS.every((n) => process.env[n])) {
+      for (const n of COPY_MAIL_SECRETS) must(w(['secret', 'put', n, '-c', cfg], { input: process.env[n], echo: false }), `${tag}: mail secret`);
+      if (c.domain) must(w(['secret', 'put', 'APP_URL', '-c', cfg], { input: `https://${c.domain}`, echo: false }), `${tag}: app url`);
+      console.log(`${tag}: mail set.`);
+    }
     const url = (d.stdout + d.stderr).match(/https:\/\/\S+\.workers\.dev/);
     console.log(`${tag}: deployed${url ? ` at ${url[0]}` : ''}${c.domain ? ` and https://${c.domain}` : ''}.`);
   });
