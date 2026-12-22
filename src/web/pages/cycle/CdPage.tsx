@@ -94,9 +94,26 @@ async function loadAll(ws: Workspace, period: string): Promise<Loaded> {
   const prevNt = prevCd?.nt ?? null;
   // Last month's target by Head and channel: the CD's split of that cycle, else the previous target by
   // department & channel uploaded for that month.
+  // Each Head & channel on its own: one with nothing in last month's split takes the upload (by channel name,
+  // else the Head's name or code), then the New Target file of that month by channel.
   const pagoTargetDm: Record<string, Record<string, Grid>> = structuredClone(prevCd?.dm ?? {});
-  if (!Object.values(pagoTargetDm).some((ch) => Object.values(ch).some((g) => Object.keys(g).length))) {
-    for (const d of org.depts) for (const c of d.channels) { const g = dc[pm]?.[c.channel]; if (g) ((pagoTargetDm[String(d.id)] ??= {})[c.channel] = { ...g }); }
+  {
+    const sq = (x: string) => x.toLowerCase().replace(/[\s_\-./]+/g, '');
+    const find = (src: Record<string, Grid> | undefined, names: string[]) => {
+      if (!src) return undefined;
+      for (const n of names) { if (!n) continue; const k = Object.keys(src).find((x) => sq(x) === sq(n)); if (k) return src[k]; }
+      return undefined;
+    };
+    for (const d of org.depts) {
+      const chans = d.channels.length ? d.channels.map((c) => c.channel) : [NO_CHANNEL];
+      for (const c of chans) {
+        const have = pagoTargetDm[String(d.id)]?.[c];
+        if (have && Object.values(have).some((n) => n)) continue;
+        const names = c === NO_CHANNEL ? [d.name, d.code ?? ''] : chans.length === 1 ? [c, d.name, d.code ?? ''] : [c];
+        const g = find(dc[pm], names) ?? find(nt[pm]?.byChannel, names);
+        if (g) (pagoTargetDm[String(d.id)] ??= {})[c] = Object.fromEntries(Object.entries(g).map(([p, n]) => [p, Math.round(n)]));
+      }
+    }
   }
   const fromDm: Grid = {};
   for (const ch of Object.values(pagoTargetDm)) for (const g of Object.values(ch)) for (const [p, n] of Object.entries(g)) fromDm[p] = (fromDm[p] ?? 0) + n;
@@ -895,6 +912,9 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
         </div>
       }>
         {!hasSplit && <p class="muted">{tc('noSplitYet')}</p>}
+        {hasSplit && view === 'pago' && !Object.keys(work.nt).some((p) => cols.some((d) => d.chans.some((c) => bench2(d.id, c, [p]) !== 0))) && (
+          <div class="banner warn small" data-testid="dept-no-pago">{tc(pSrc === 'target' ? 'noPagoTarget' : 'noPagoSales', { m: pm })}</div>
+        )}
         {hasSplit && badPacks.length > 0 && <div class="banner warn">{tc('packsNotAdding', { n: badPacks.length })}</div>}
         {hasSplit && edit && (
           <div class="toolbar cd-pack-shift" data-testid="cd-pack-shift">
@@ -982,6 +1002,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
                       }
                       return of > 0 && <div class="small muted" data-testid={`dept-share-${r.kind === 'pack' ? r.pack : r.label}`} title={tc('cdShareOfHelp')}>{(nt / of * 100).toFixed(1)}%</div>;
                     })()}
+                    {view !== 'cases' && <div class="small muted" data-testid={r.kind === 'pack' ? `dept-ref-${r.pack}` : undefined}>{view === 'pago' ? 'PAGO' : 'YAGO'} {fmtNum(Math.round(abcBench))}</div>}
                     {isCatTotal(r) && ntEdit && (() => { const g = nt - catRef(catOfRow(r) as Category); return g !== 0 && <div class="small warn-text" data-testid={`dept-cat-gap-${catOfRow(r)}-nt`}>{tc('catGap', { n: `${g > 0 ? '+' : ''}${fmtNum(g)}` })}</div>; })()}</td>
                   {benchCols && all && <BenchCells v={nt} b={all} team />}
 

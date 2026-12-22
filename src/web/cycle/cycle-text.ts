@@ -1291,6 +1291,8 @@ export const CY = {
   urImpNone: ["No Email or ID column found, with a Username, ID or Name column next to it.", "لم يُعثر على عمود البريد أو الرقم مع عمود اسم المستخدم أو الرقم أو الاسم."],
   urImpDone: ["{n} users updated.", "تم تحديث {n} مستخدم."],
   urImpKept: ["{n} values kept (the user already had one).", "{n} قيمة بقيت كما هي (كانت موجودة)."],
+  noPagoTarget: ["No last month's target by Head for {m}: there is no target cycle for that month and no target by department & channel uploaded for it (Uploaded files). Upload it there, or pick another PAGO source in step 1.", "لا يوجد هدف الشهر الماضي حسب الرئيس لشهر {m}: لا دورة أهداف لذلك الشهر ولا ملف هدف حسب القسم والقناة مرفوع له (الملفات المرفوعة). ارفعه هناك أو اختر مصدراً آخر لـ PAGO في الخطوة 1."],
+  noPagoSales: ["No sales for {m} (the PAGO month) are uploaded yet, so PAGO is 0. Upload that month's sales, or pick \"Last month's target\" as the PAGO source in step 1.", "لا توجد مبيعات مرفوعة لشهر {m} (شهر PAGO) بعد، لذا PAGO صفر. ارفع مبيعات ذلك الشهر أو اختر \"هدف الشهر الماضي\" كمصدر PAGO في الخطوة 1."],
   // Admin › Hierarchy (v16)
   hzIntro: ['Add, move, rename or delete here, or upload the whole hierarchy in one file. Every Channel Head is the top of one department.', 'أضف أو انقل أو أعد التسمية أو احذف هنا، أو ارفع الهيكل كاملًا في ملف واحد. كل رئيس قناة هو أعلى قسم واحد.'],
   hzAdd: ['Add', 'إضافة'],
