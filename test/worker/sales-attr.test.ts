@@ -2,7 +2,7 @@ import { env } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { run } from '../../src/worker/db';
 import { attrSales } from '../../src/worker/services/salesAttr';
-import { readOrg, setSegMap } from '../../src/worker/services/cycleData';
+import { readOrg, setOz8, setSegMap } from '../../src/worker/services/cycleData';
 
 describe('YAGO sales of the people assigned to a channel (approval template only)', () => {
   it('returns the assigned KA and unmapped Operation codes of that month, nothing else', async () => {
@@ -25,5 +25,14 @@ describe('MT sales by customer segment: the Admin\'s channel of each segment', (
     await expect(setSegMap(env.DB, 9901, { map: { Wholesale: 'TT' } })).rejects.toThrow(/must be one of/);
     await setSegMap(env.DB, 9901, { map: {} });
     expect((await readOrg(env.DB, 'ops')).segMap).toEqual({});
+  });
+});
+
+describe('8oz rates', () => {
+  it('saves the rates, reads them with the hierarchy, and refuses a rate that is not above 0', async () => {
+    await run(env.DB, `INSERT INTO users(id, username, name, pw_hash, pw_salt, role, lang) VALUES (9902, 'ozadm', 'Oz Adm', 'h', 's', 'admin', 'en')`);
+    await setOz8(env.DB, 9902, { rates: { CSD_CANS330: 1.3949, PMIX: 20 } });
+    expect((await readOrg(env.DB, 'ops')).oz8).toEqual({ CSD_CANS330: 1.3949, PMIX: 20 });
+    await expect(setOz8(env.DB, 9902, { rates: { CSD_CANS330: 0 } })).rejects.toThrow(/above 0/);
   });
 });

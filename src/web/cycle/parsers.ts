@@ -954,3 +954,32 @@ export function parseRouteTarget(rows: unknown[][], target: Month, idx: PackInde
   if (Object.keys(out.byLeaf).length === 0) out.checks.push({ level: 'error', text: `No target found for ${target}.` });
   return out;
 }
+
+/**
+ * The 8oz rates file (Cycle setup › 8oz rates): a pack column (Sales Target Category / Pack), the cases and the
+ * 8oz cases. Each pack's rate = its 8oz ÷ its cases (rows of one pack, e.g. several years, are added first).
+ */
+export function parseOz8(rows: unknown[][], idx: PackIndex): { rates: Record<string, number>; unknown: string[]; error: string | null } {
+  const hi = rows.findIndex((r) => r.some((c) => /8\s*oz/i.test(cellText(c))) && r.some((c) => /case/i.test(cellText(c)) && !/8\s*oz/i.test(cellText(c))));
+  if (hi < 0) return { rates: {}, unknown: [], error: 'No header row with a cases column and an 8oz column.' };
+  const h = rows[hi]!.map(cellText);
+  const oz = h.findIndex((c) => /8\s*oz/i.test(c));
+  const cs = h.findIndex((c) => /case/i.test(c) && !/8\s*oz/i.test(c));
+  let pk = h.findIndex((c) => /sales\s*target\s*category|^pack/i.test(c));
+  if (pk < 0) pk = h.findIndex((c) => /category|pack/i.test(c));
+  if (pk < 0) return { rates: {}, unknown: [], error: 'No pack column (Sales Target Category or Pack).' };
+  const sum = new Map<string, [number, number]>();
+  const unknown = new Set<string>();
+  for (const r of rows.slice(hi + 1)) {
+    const name = cellText(r[pk]);
+    const c = Number(r[cs]); const o = Number(r[oz]);
+    if (!name || !Number.isFinite(c) || !Number.isFinite(o)) continue;
+    const code = idx.get(packKey(name));
+    if (!code) { unknown.add(name); continue; }
+    const t = sum.get(code) ?? [0, 0];
+    sum.set(code, [t[0] + c, t[1] + o]);
+  }
+  const rates: Record<string, number> = {};
+  for (const [p, [c, o]] of sum) if (c > 0 && o > 0) rates[p] = o / c;
+  return { rates, unknown: [...unknown], error: Object.keys(rates).length ? null : 'No pack with cases and 8oz found.' };
+}

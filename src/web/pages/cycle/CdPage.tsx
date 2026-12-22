@@ -76,6 +76,30 @@ function pickableMonths(period: string): string[] {
   return [y - 2, y - 1, y].flatMap((yy) => Array.from({ length: 12 }, (_, i) => `${yy}-${String(i + 1).padStart(2, '0')}`)).filter((m) => m < period);
 }
 
+/**
+ * The 8oz view of the CD screen (reading only): every pack number times its 8oz rate (Cycle setup › 8oz rates;
+ * a pack with no rate stays in cases). Category totals typed on the category table are left out, so the
+ * totals are the sum of their packs in 8oz.
+ */
+function to8oz(l: Loaded, work: CdWork): { l: Loaded; work: CdWork } {
+  const rate = l.org.oz8 ?? {};
+  const g = (x: Grid | undefined): Grid => { const o: Grid = {}; for (const [p, n] of Object.entries(x ?? {})) o[p] = n * (rate[p] ?? 1); return o; };
+  const g2 = (x: Record<string, Grid> | undefined): Record<string, Grid> => Object.fromEntries(Object.entries(x ?? {}).map(([k, v]) => [k, g(v)]));
+  const g3 = (x: Record<string, Record<string, Grid>> | undefined): Record<string, Record<string, Grid>> => Object.fromEntries(Object.entries(x ?? {}).map(([k, v]) => [k, g2(v)]));
+  const b = l.bench;
+  const bench: Bench = {
+    ...b, sales: g3(b.sales), deptChannel: g3(b.deptChannel),
+    upload: b.upload ? { ...b.upload, byPack: g(b.upload.byPack), byChannel: b.upload.byChannel ? g2(b.upload.byChannel) : undefined } : null,
+    yagoSales: g(b.yagoSales), pagoSales: g(b.pagoSales), aopNow: g(b.aopNow), uploaded: g(b.uploaded),
+    pagoTarget: g(b.pagoTarget), pagoTargetDm: g3(b.pagoTargetDm), attr: g3(b.attr),
+  };
+  // The target in whole 8oz cases (the sales stay exact; the tables round them).
+  const r = (x: Grid): Grid => Object.fromEntries(Object.entries(x).map(([p, n]) => [p, Math.round(n)]));
+  const r3 = (x: Record<string, Record<string, Grid>>) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).map(([c, gg]) => [c, r(gg)]))]));
+  const w: CdWork = { ...work, nt: r(g(work.nt)), dm: r3(g3(work.dm)), splitNt: r(g(work.splitNt)), gm: {}, colJ: {}, catT: undefined, catFix: undefined };
+  return { l: { ...l, bench }, work: w };
+}
+
 /** The departments the sales history can show: each one's sales by pack (its channels and assigned people) and its split target. */
 function histDepts(l: Loaded, work: CdWork): HistDept[] {
   const byChan = groupSales(l.bench.sales, salesChannelKey(l.org));
@@ -1308,7 +1332,12 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
     setFuture(future.slice(1)); setPast([...past, work]);
     setWorkState(next); setDirty(true); setMsg(null);
   }
-  const edit = isCd && l?.cycle.cdStatus === 'with_cd';
+  const edit0 = isCd && l?.cycle.cdStatus === 'with_cd';
+  // Cases or 8oz (reading only), kept in this browser.
+  const [oz, setOzState] = useState(() => { try { return localStorage.getItem('cd-unit') === '8oz'; } catch { return false; } });
+  const setOz = (v: boolean) => { setOzState(v); try { localStorage.setItem('cd-unit', v ? '8oz' : 'cases'); } catch { /* ignore */ } };
+  const hasOz = Object.keys(l?.org.oz8 ?? {}).length > 0;
+  const edit = edit0;
   const cats = l ? new Map([...catMap(l.org)].map(([k, v]) => [k, v as string])) : new Map<string, string>();
   const problems = work && l ? [
     // The pack totals stay as set: every pack must add up to its New Target (Remaining 0) before submitting.
@@ -1460,21 +1489,35 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
             <span aria-hidden="true">→</span>
             <span>3 · {tc('tabDept')} <span class={`pill ${work.ntOk && Object.keys(work.dm).length && problems.length === 0 ? 'ok' : ''}`}>{!work.ntOk ? tc('notYet') : problems.length === 0 ? tc('doneWord') : tc('inProgressWord')}</span></span>
           </div>
-          <UndoCtx.Provider value={edit ? { undo, redo, canUndo: !busy && past.length > 0, canRedo: !busy && future.length > 0 } : null}>
+          <div class="toolbar small" data-testid="cd-unit">
+            <b>{tc('unitShow')}</b>
+            <label><input type="radio" name="cd-unit" data-testid="cd-unit-cases" checked={!oz || !hasOz} onChange={() => setOz(false)} /> {tc('unitCases')}</label>
+            <label title={hasOz ? '' : tc('oz8NoRates')}><input type="radio" name="cd-unit" data-testid="cd-unit-8oz" disabled={!hasOz} checked={oz && hasOz} onChange={() => setOz(true)} /> {tc('unit8oz')}</label>
+            {!hasOz && <span class="muted">{tc('oz8NoRates')}</span>}
+          </div>
+          {oz && hasOz && <div class="banner info small" data-testid="cd-8oz-banner">{tc('oz8View')}</div>}
+          {(() => {
+          const v8 = oz && hasOz ? to8oz(l, work) : null;
+          const vl = v8?.l ?? l;
+          const vw = v8?.work ?? work;
+          const vEdit = edit && !v8;
+          const vSet = v8 ? () => { /* reading only */ } : setWork;
+          return (
+          <UndoCtx.Provider value={vEdit ? { undo, redo, canUndo: !busy && past.length > 0, canRedo: !busy && future.length > 0 } : null}>
           <Tabs<TabId> value={tab} onChange={(t) => { if (t === 'dept' && !work.ntOk) return; setTab(t); }} items={[
             { id: 'cat', label: `1 · ${tc('tabCat')}` }, { id: 'gm', label: `2 · ${tc('tabGm')}` }, { id: 'dept', label: `3 · ${tc('tabDept')}${work.ntOk ? '' : ' 🔒'}` },
           ]} />
           {tab === 'cat' && (() => {
             const orgCats = catMap(l.org);
             const subOf = subMap(l.org.packs);
-            return <CdCatStep work={work} edit={edit} depts={histDepts(l, work)} period={period} months={cdMonths(work, l)} available={l.bench.available} sales={l.bench.sales}
-              catOf={(p) => orgCats.get(p) ?? 'LRB-Others'} subOf={subOf} yago={l.bench.yagoSales} pago={pagoGrid(work, l, fcFactor(fc) / l.bench.fcK)} aop={l.bench.aopNow} uploaded={l.bench.uploaded}
-              setWork={setWork} top={<PagoSrcPick work={work} l={l} edit={edit} setWork={setWork} fc={fc} setFc={setFc} />} nextBusy={busy}
-              onNext={() => { if (edit && dirty) void save().then((ok) => { if (ok) setTab('gm'); }); else setTab('gm'); }} />;
+            return <CdCatStep work={vw} edit={vEdit} depts={histDepts(vl, vw)} period={period} months={cdMonths(vw, vl)} available={vl.bench.available} sales={vl.bench.sales}
+              catOf={(p) => orgCats.get(p) ?? 'LRB-Others'} subOf={subOf} yago={vl.bench.yagoSales} pago={pagoGrid(vw, vl, fcFactor(fc) / l.bench.fcK)} aop={vl.bench.aopNow} uploaded={vl.bench.uploaded}
+              setWork={vSet} top={<PagoSrcPick work={work} l={l} edit={vEdit} setWork={setWork} fc={fc} setFc={setFc} />} nextBusy={busy}
+              onNext={() => { if (vEdit && dirty) void save().then((ok) => { if (ok) setTab('gm'); }); else setTab('gm'); }} />;
           })()}
-          {tab === 'gm' && <GmTab work={work} edit={edit} l={l} setWork={setWork} onApproved={() => setTab('dept')} pago={pagoGrid(work, l, fcFactor(fc) / l.bench.fcK)}
-            top={<PagoSrcPick work={work} l={l} edit={edit} setWork={setWork} fc={fc} setFc={setFc} />} />}
-          {tab === 'dept' && <DeptTab pagoK={fcFactor(fc) / l.bench.fcK} work={work} saved={saved ?? work} edit={edit} l={l} setWork={setWork} onSave={(w) => save(w)} actions={edit && (
+          {tab === 'gm' && <GmTab work={vw} edit={vEdit} l={vl} setWork={vSet} onApproved={() => setTab('dept')} pago={pagoGrid(vw, vl, fcFactor(fc) / l.bench.fcK)}
+            top={<PagoSrcPick work={work} l={l} edit={vEdit} setWork={setWork} fc={fc} setFc={setFc} />} />}
+          {tab === 'dept' && <DeptTab pagoK={fcFactor(fc) / l.bench.fcK} work={vw} saved={v8 ? vw : saved ?? work} edit={vEdit} l={vl} setWork={vSet} onSave={v8 ? undefined : (w) => save(w)} actions={vEdit && (
             <div class="toolbar cd-top-actions" data-testid="cd-table-actions">
               {dirty && <span class="pill warn">{tc('unsaved')}</span>}
               <button type="button" class="btn" data-testid="cd-reopen-nt" title={tc('reopenNtHelp')} onClick={() => { setWork({ ...work, ntOk: false }); setTab('gm'); }}>{tc('reopenNt')}</button>
@@ -1483,6 +1526,8 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
             </div>
           )} />}
           </UndoCtx.Provider>
+          );
+          })()}
           {edit && (
             <Section title={tc('returnToAdmin')}>
               <textarea rows={3} value={comment} aria-label={tc('comment')} placeholder={tc('returnHelp')} onInput={(e) => setComment(e.currentTarget.value)} />

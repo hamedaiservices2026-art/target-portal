@@ -179,6 +179,8 @@ export type OrgDto = {
   packs: { code: string; grp: string; active: boolean; sort: number; sub?: string | null }[];
   /** Customer segment (as in the sales file) -> MT channel ('MT', 'MT SSV', 'MT Bulk', or 'none'), as the Admin set it. */
   segMap?: Record<string, string>;
+  /** Pack -> 8oz cases per case (8oz ÷ cases), as uploaded in Cycle setup › 8oz rates. */
+  oz8?: Record<string, number>;
 };
 
 /** The live hierarchy of one workspace, with channels and the pack master. */
@@ -193,8 +195,11 @@ export async function readOrg(db: D1Database, ws: Workspace): Promise<OrgDto> {
                 JOIN departments d ON d.id = l.dept_id WHERE d.workspace = ? ORDER BY l.route_code, l.id`).bind(ws),
     db.prepare(`SELECT code, grp, active, sort, sub FROM packs ORDER BY sort, code`),
     db.prepare(`SELECT value FROM settings WHERE key = 'seg_map_json'`),
+    db.prepare(`SELECT value FROM settings WHERE key = 'oz8_json'`),
   ]);
-  const [depts, chans, nodes, leaves, packs, seg] = res.map((r) => r.results as Obj[]);
+  const [depts, chans, nodes, leaves, packs, seg, oz] = res.map((r) => r.results as Obj[]);
+  let oz8: Record<string, number> = {};
+  try { const v = JSON.parse((oz?.[0]?.value as string | undefined) ?? '{}') as unknown; if (v && typeof v === 'object' && !Array.isArray(v)) oz8 = v as Record<string, number>; } catch { /* ignore */ }
   let segMap: Record<string, string> = {};
   try { const v = JSON.parse((seg?.[0]?.value as string | undefined) ?? '{}') as unknown; if (v && typeof v === 'object' && !Array.isArray(v)) segMap = v as Record<string, string>; } catch { /* ignore */ }
   return {
@@ -212,7 +217,27 @@ export async function readOrg(db: D1Database, ws: Workspace): Promise<OrgDto> {
     })),
     packs: packs!.map((p) => ({ code: p.code as string, grp: p.grp as string, active: p.active === 1, sort: p.sort as number, sub: (p.sub as string | null) ?? null })),
     segMap,
+    oz8,
   };
+}
+
+/** Cycle setup › 8oz rates: pack -> 8oz cases per case, replacing the rates saved before. */
+export async function setOz8(db: D1Database, actorId: number, body: Obj): Promise<{ oz8: Record<string, number> }> {
+  const m = body.rates;
+  if (!m || typeof m !== 'object' || Array.isArray(m)) throw bad('rates must be an object');
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(m as Obj)) {
+    const key = String(k).trim();
+    if (!key || key.length > 100) throw bad('pack codes must be 1 to 100 characters');
+    if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 1000) throw bad(`the rate of ${key} must be a number above 0`);
+    out[key] = v;
+  }
+  if (Object.keys(out).length > 1000) throw bad('at most 1000 packs');
+  await batch(db, [
+    db.prepare(`INSERT INTO settings(key, value) VALUES ('oz8_json', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(JSON.stringify(out)),
+    auditStatement(db, actorId, 'oz8.set', {}, { packs: Object.keys(out).length }),
+  ]);
+  return { oz8: out };
 }
 
 const SEG_ROLES = ['MT', 'MT SSV', 'MT Bulk', 'none'];

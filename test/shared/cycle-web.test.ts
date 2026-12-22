@@ -1,10 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { calculate, cdRows, inPackOrder, defaultDeptSplit, reconciliation, routeIndex, salesChannelKey, segmentAdjust, segmentChannel, segmentHead, mtChannelRole, deptSalesTotals, channelFixed, withSalesPacks, balancePacks, keepCategoryTotals, somRows, startNewTarget, type Org } from '../../src/web/cycle/compute';
-import { packIndex, parseAop, parseChannelGrid, parseNewTargetByPack, parsePrevTargets, parseSales, sheetMonth } from '../../src/web/cycle/parsers';
+import { packIndex, parseOz8, parseAop, parseChannelGrid, parseNewTargetByPack, parsePrevTargets, parseSales, sheetMonth } from '../../src/web/cycle/parsers';
 
 const idx = packIndex(['CSD_CANS150', 'CSD_PET2250', 'AquafinA_330', 'LIT_PET500']);
 
 describe('parsers', () => {
+  it('8oz rates: 8oz ÷ cases per pack, rows of one pack added, unknown packs listed', () => {
+    const idx = packIndex(['CSD_CANS330', 'PMIX']);
+    const r = parseOz8([[null], ['Year', 'Sales Target Category', 'Total Invoiced Cases', 'Total Invoiced 8oz'],
+      [2025, 'CSD_CANS330', 100, 139.49], [2026, 'CSD CANS330', 100, 139.49], [2026, 'PMIX', 10, 200], [2026, 'NOPE_1', 5, 5], [null, null, null, null]], idx);
+    expect(r.error).toBeNull();
+    expect(r.rates.CSD_CANS330).toBeCloseTo(1.3949, 4);
+    expect(r.rates.PMIX).toBe(20);
+    expect(r.unknown).toEqual(['NOPE_1']);
+    expect(parseOz8([['a', 'b']], idx).error).toMatch(/header/);
+  });
   it('New Target by pack: shifted header, other months ignored, names matched loosely', () => {
     const r = parseNewTargetByPack([
       ['New target Oct'],

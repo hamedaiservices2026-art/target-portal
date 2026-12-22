@@ -14,6 +14,7 @@ import { tc } from '../../cycle/i18n';
 import { useAsync } from '../../cycle/load';
 import { Section, WS_LABEL } from '../../cycle/ui';
 import { SalesAttrForm } from './SalesAttr';
+import { Oz8RatesForm } from './Oz8Rates';
 import { TableWrap } from '../../components/TableWrap';
 
 function Saver({ busy, err, msg }: { busy: boolean; err: string | null; msg: string | null }) {
@@ -438,6 +439,7 @@ export function CycleSetup() {
       <RulesForm />
       <DeptSetup />
       <SalesAttrForm />
+      <Oz8RatesForm />
       <CdRoles />
       <MailForm />
       <BrandForm />

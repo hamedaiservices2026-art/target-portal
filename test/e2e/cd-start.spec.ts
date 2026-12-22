@@ -21,6 +21,7 @@ test('the CD starts the target, types it by category and moves on to the target 
   await api('put', `/admin/users/${head.id}/cd`, { cd: ['ops'] });
   const rows = ['2032-08', '2032-09', '2032-10'].map((month) => ({ month, routeCode: '314023', values: { CSD_CANS150: 30, CSD_CANS330: 70, AquafinA_330: 10 } }));
   await api('post', '/admin/data/ops/routes', { kind: 'sales', rows: [...rows, { month: '2032-07', routeCode: '314023', values: { CSD_CANS150: 100 } }] });
+  await api('put', '/admin/oz8', { rates: { CSD_CANS150: 0.7925, CSD_CANS330: 1.3949 } });
   const cdCtx = await browser.newContext();
   const cd = await cdCtx.newPage();
   await cd.setViewportSize({ width: 1500, height: 1000 });
@@ -50,6 +51,15 @@ test('the CD starts the target, types it by category and moves on to the target 
   await cd.getByTestId('cd-undo').click();
   await expect(cd.getByTestId('step-left-CSD')).toHaveCount(0);
   await cd.getByTestId('cd-redo').click();
+  await expect(cd.getByTestId('step-left-CSD')).toContainText('50 cases over the total');
+  // The 8oz view: every number times its pack's rate, reading only; back in cases, nothing changed.
+  await cd.getByTestId('cd-unit-8oz').check();
+  await expect(cd.getByTestId('cd-8oz-banner')).toBeVisible();
+  await expect(table.locator('input')).toHaveCount(0);
+  await expect(table.locator('tr', { hasText: 'Total CSD' }).first()).not.toContainText('1,050');
+  await cd.getByTestId('cd-unit-cases').check();
+  await expect(cd.getByTestId('cd-8oz-banner')).toHaveCount(0);
+  await expect(csd).toHaveValue(/1,?000/);
   await expect(cd.getByTestId('step-left-CSD')).toContainText('50 cases over the total');
   // Another month picked: Total CSD stays 1,000 and its packs follow the new months' sales (July sold CANS150 only).
   const before = await sub.inputValue();
