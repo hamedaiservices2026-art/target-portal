@@ -319,8 +319,10 @@ function deployCopies() {
     }
     const pw = process.env.BOOTSTRAP_ADMIN_PASSWORD;
     if (pw) must(w(['secret', 'put', 'BOOTSTRAP_ADMIN_PASSWORD', '-c', cfg], { input: pw, echo: false }), `${tag}: secret`);
-    if (COPY_MAIL_SECRETS.every((n) => process.env[n])) {
-      for (const n of COPY_MAIL_SECRETS) must(w(['secret', 'put', n, '-c', cfg], { input: process.env[n], echo: false }), `${tag}: mail secret`);
+    const e = process.env;
+    const graphSet = ['MS_TENANT_ID', 'MS_CLIENT_ID', 'MS_CLIENT_SECRET'].every((n) => e[n]);
+    if (e.MAIL_FROM && (graphSet || e.BREVO_API_KEY)) {
+      for (const n of COPY_MAIL_SECRETS.filter((x) => e[x])) must(w(['secret', 'put', n, '-c', cfg], { input: process.env[n], echo: false }), `${tag}: mail secret`);
       if (c.domain) must(w(['secret', 'put', 'APP_URL', '-c', cfg], { input: `https://${c.domain}`, echo: false }), `${tag}: app url`);
       console.log(`${tag}: mail set.`);
     }
