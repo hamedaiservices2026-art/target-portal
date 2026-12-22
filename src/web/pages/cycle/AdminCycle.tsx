@@ -123,7 +123,10 @@ function UploadStep({ ws, clearKind, n, title, help, template, done, locked, par
   }, [packsVer]);
 
   async function onFile(e: Event) {
-    const f = (e.currentTarget as HTMLInputElement).files?.[0];
+    const el = e.currentTarget as HTMLInputElement;
+    const f = el.files?.[0];
+    // Cleared at once, so the same file can be picked again (after a fix, or to upload it a second time).
+    el.value = '';
     if (!f) return;
     setErr(null);
     setMsg(null);
@@ -1251,7 +1254,7 @@ function StartTab({ ws, period, l, reload, part }: { ws: Workspace; period: stri
           <p class="muted small">{tc('filesHelp')}</p>
           {!ka && aopUp === 'dept' && <AopDeptUpload ws={ws} period={period} org={org} n={1}>{aopChoice}</AopDeptUpload>}
           {!ka && aopUp === 'pack' && (
-            <UploadStep ws={ws} clearKind={{ table: 'months', kind: 'aop' }} n={1} title={tc('step3')} help={tc('step3Help')} template={() => T.aop(org, period)} done={done[2]!} locked={locked} multiSheet
+            <UploadStep ws={ws} clearKind={{ table: 'months', kind: 'aop' }} n={1} title={tc('step3')} help={tc('step3Help')} template={() => T.aop(org, period)} done={done[2]!} locked={false} multiSheet
               parse={({ sheets }) => {
                 const r = parseAop(sheets!, idx);
                 return { checks: r.checks, summary: tc('sumMonths', { n: Object.keys(r.byMonth).length }), payload: r.byMonth };
