@@ -255,6 +255,8 @@ export function Users() {
   const [positions, setPositions] = useState<string[] | null>(null);
   const posList = positions ?? posRes.data?.positions ?? [];
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [impMode, setImpMode] = useState<'add' | 'replace' | 'reset'>('add');
   const [sync, setSync] = useState<{ done: number; left: number } | null>(null);
   const [made, setMade] = useState<string[][]>([]);
   const [picked, setPicked] = useState<Set<number>>(new Set());
@@ -349,6 +351,40 @@ export function Users() {
     });
   }
 
+  /** Emails and IDs from an Excel file (the downloaded logins list works), by username, ID or name. */
+  async function importUsers(file: File | undefined) {
+    if (!file) return;
+    setImporting(false);
+    await act(async () => {
+      const { readSheets } = await import('../../excel');
+      const { findHeader, cellText } = await import('../../cycle/parsers');
+      const rows: Record<string, string>[] = [];
+      const spec = {
+        email: ['Email', 'E-mail', 'Email Address', 'Mail', 'البريد الإلكتروني'],
+        id: ['Employee ID', 'ID', 'Emp ID', 'Staff ID', 'الرقم الوظيفي'],
+        username: ['Username', 'User', 'Login', 'اسم المستخدم'],
+        name: ['Name', 'Employee Name', 'Full Name', 'الاسم'],
+      };
+      for (const sh of await readSheets(file)) {
+        const h = findHeader(sh.data, spec, []);
+        if (!h || (h.col.email === undefined && h.col.id === undefined)) continue;
+        if (h.col.id === undefined && h.col.username === undefined && h.col.name === undefined) continue;
+        const get = (r: unknown[], k: keyof typeof spec) => (h.col[k] === undefined ? '' : typeof r[h.col[k]!] === 'number' ? String(r[h.col[k]!]) : cellText(r[h.col[k]!]));
+        for (const r of sh.data.slice(h.row + 1)) {
+          if (!Array.isArray(r)) continue;
+          const row = { username: get(r, 'username'), name: get(r, 'name'), email: get(r, 'email'), empId: get(r, 'id'), id: get(r, 'id') };
+          if (row.email || row.empId) rows.push(Object.fromEntries(Object.entries(row).filter(([, v]) => v)));
+        }
+      }
+      if (!rows.length) throw new Error(tc('urImpNone'));
+      const r = await api<{ matched: number; kept: number; notFound: string[]; invalid: string[] }>('POST', '/api/admin/user-emails', { rows, mode: impMode });
+      return tc('urImpDone', { n: r.matched })
+        + (r.kept ? ` ${tc('urImpKept', { n: r.kept })}` : '')
+        + (r.notFound.length ? ` ${tc('urIdsNotFound', { list: r.notFound.slice(0, 15).join(', ') })}` : '')
+        + (r.invalid.length ? ` ${tc('mailInvalid', { list: r.invalid.slice(0, 10).join(', ') })}` : '');
+    });
+  }
+
   return (
     <section data-testid="admin-users">
       <PageHead title={t('navUsers')} intro={tc('urIntro')} />
@@ -379,9 +415,24 @@ export function Users() {
             <input type="search" aria-label={t('adUserSearch')} placeholder={tc('urSearch')} value={q} onInput={(e) => setQ(e.currentTarget.value)} style={{ flex: 1, maxWidth: '380px' }} />
             <span class="spacer" />
             <button type="button" class="btn" onClick={() => setAdding(!adding)}>{tc('urAddTitle')}</button>
+            <button type="button" class="btn" data-testid="users-import" onClick={() => setImporting(!importing)}>{tc('urImport')}</button>
             <label class="btn" title={tc('urIdsHelp')}>{tc('urIdsRead')}<input type="file" accept=".xlsx,.xlsm" hidden data-testid="read-ids" onChange={(e) => { void readIds(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} /></label>
             <button type="button" class="btn" data-testid="dl-logins" onClick={downloadLogins}>{tc('urDownload')}</button>
           </div>
+          {importing && (
+            <div class="card" data-testid="users-import-box">
+              <p class="small muted">{tc('urImpHelp')}</p>
+              <div class="toolbar">
+                {(['add', 'replace', 'reset'] as const).map((m) => (
+                  <label key={m} class="small"><input type="radio" name="imp-mode" data-testid={`imp-${m}`} checked={impMode === m} onChange={() => setImpMode(m)} /> <b>{tc(`urImp_${m}`)}</b> <span class="muted">{tc(`urImp_${m}Help`)}</span></label>
+                ))}
+              </div>
+              <div class="actions">
+                <label class={`btn ${impMode === 'reset' ? 'danger' : 'primary'}`}>{tc('urImpPick')}<input type="file" accept=".xlsx,.xlsm" hidden data-testid="users-import-file" onChange={(e) => { void importUsers(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} /></label>
+                <button type="button" class="btn" onClick={() => setImporting(false)}>{tc('urImpClose')}</button>
+              </div>
+            </div>
+          )}
           <AllPasswords onDone={(text, ok) => { setFlash({ ok, text }); res.reload(); }} />
           {adding && <AddAccount taken={new Set(accounts.map((a) => a.username))} positions={posList} onPositions={setPositions} onDone={(m) => { setAdding(false); setFlash({ ok: true, text: m }); res.reload(); }} />}
           {picked.size > 0 && (

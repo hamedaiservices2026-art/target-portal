@@ -400,7 +400,7 @@ function MailForm() {
         }
       }
       if (!rows.length) throw new Error(tc('mailNoCols'));
-      const r = await api<{ matched: number; notFound: string[]; invalid: string[] }>('POST', '/api/admin/user-emails', { rows });
+      const r = await api<{ matched: number; notFound: string[]; invalid: string[] }>('POST', '/api/admin/user-emails', { rows, mode: 'replace' });
       setMsg(tc('mailLoaded', { n: r.matched }) + (r.notFound.length ? ` ${tc('urIdsNotFound', { list: r.notFound.slice(0, 15).join(', ') })}` : '') + (r.invalid.length ? ` ${tc('mailInvalid', { list: r.invalid.slice(0, 10).join(', ') })}` : ''));
       res.reload();
     } catch (x) {
