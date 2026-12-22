@@ -34,6 +34,8 @@ export function SalesAttrForm() {
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [newName, setNewName] = useState('');
+  const [newRole, setNewRole] = useState<string>('MT');
   if (data.error) return <Section title={tc('segTitle')}><div class="alert">{data.error}</div></Section>;
   if (!data.data) return <Section title={tc('segTitle')}><p class="muted">{tc('loading')}</p></Section>;
   const { org, month, sales } = data.data;
@@ -61,10 +63,20 @@ export function SalesAttrForm() {
       for (const [x, v] of Object.entries(sg)) { put(segmentChannel(x, view) ?? 'MT', total(v)); inMt.set(x, (inMt.get(x) ?? 0) + total(v)); }
     }
   }
-  for (const k of Object.keys(saved)) if (![...found.keys()].some((x) => x.trim().toLowerCase() === k.trim().toLowerCase())) found.set(k, 0);
+  for (const k of Object.keys(map)) if (![...found.keys()].some((x) => x.trim().toLowerCase() === k.trim().toLowerCase())) found.set(k, 0);
   const segs = [...found].sort((a, b) => b[1] - a[1]);
   const roleOf = (x: string) => segmentChannel(x, view) ?? 'none';
   const setRole = (x: string, v: string) => { setMsg(null); setDraft({ ...map, [x]: v }); };
+  // A rule the Admin set for this segment (else it follows the rule by name).
+  const ruleKey = (x: string) => Object.keys(map).find((k) => k.trim().toLowerCase() === x.trim().toLowerCase());
+  const removeRule = (x: string) => { const k = ruleKey(x); if (!k) return; const next = { ...map }; delete next[k]; setMsg(null); setDraft(next); };
+  const addRule = () => {
+    const name = newName.trim();
+    if (!name) return;
+    const k = ruleKey(name);
+    const next = { ...map }; if (k) delete next[k];
+    setMsg(null); setDraft({ ...next, [name]: newRole }); setNewName('');
+  };
   const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved);
   const cases = (c: string) => byChan.get(c.toLowerCase()) ?? 0;
   const save = async (next: Record<string, string>) => {
@@ -80,9 +92,9 @@ export function SalesAttrForm() {
       <p class="muted small">{tc('segEditHelp')}</p>
       {!head && <div class="banner warn small">{tc('segNoHead')}</div>}
       {!has && <div class="banner warn small">{tc('segNoData')}</div>}
-      {segs.length > 0 && (
+      {(
         <TableWrap><table class="ad-table cy-table" data-testid="segment-map">
-          <thead><tr><th>{tc('segFileSegment')}</th>{has && <th class="num">{tc('segCasesAll', { m: month ?? '' })}</th>}{has && head && <th class="num">{tc('segInMt')}</th>}<th>{tc('segCountsIn')}</th></tr></thead>
+          <thead><tr><th>{tc('segFileSegment')}</th>{has && <th class="num">{tc('segCasesAll', { m: month ?? '' })}</th>}{has && head && <th class="num">{tc('segInMt')}</th>}<th>{tc('segCountsIn')}</th><th /></tr></thead>
           <tbody>{segs.map(([x, n]) => (
             <tr key={x}>
               <td>{x}</td>{has && <td class="num">{fmtNum(Math.round(n))}</td>}{has && head && <td class="num" data-testid={`seg-inmt-${x}`}>{fmtNum(Math.round(inMt.get(x) ?? 0))}</td>}
@@ -92,8 +104,22 @@ export function SalesAttrForm() {
                   <option value="none">{tc('segNotMt')}</option>
                 </select>
               </td>
+              <td>{ruleKey(x) && <button type="button" class="btn small" data-testid={`seg-remove-${x}`} title={tc('segRemoveHelp')} onClick={() => removeRule(x)}>{tc('segRemove')}</button>}</td>
             </tr>
           ))}</tbody>
+          <tfoot><tr>
+            <td colSpan={1 + (has ? 1 : 0) + (has && head ? 1 : 0)}>
+              <input type="text" data-testid="seg-new-name" placeholder={tc('segNewName')} aria-label={tc('segNewName')} value={newName} maxLength={100}
+                onInput={(e) => setNewName(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') addRule(); }} />
+            </td>
+            <td>
+              <select data-testid="seg-new-role" aria-label={tc('segCountsIn')} value={newRole} onChange={(e) => setNewRole(e.currentTarget.value)}>
+                {ROLES.map((c) => <option key={c} value={c}>{head ? `${head.name} › ${c}` : c}</option>)}
+                <option value="none">{tc('segNotMt')}</option>
+              </select>
+            </td>
+            <td><button type="button" class="btn small" data-testid="seg-add" disabled={!newName.trim()} onClick={addRule}>{tc('segAdd')}</button></td>
+          </tr></tfoot>
         </table></TableWrap>
       )}
       <div class="toolbar">
