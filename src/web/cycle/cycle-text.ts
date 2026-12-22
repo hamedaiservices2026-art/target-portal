@@ -1268,6 +1268,8 @@ export const CY = {
   startOver: ["Start over", "البدء من جديد"],
   startOverHelp: ["Every pack back to empty, the AOP or the uploaded target; the split and the approval are undone (Undo brings it back).", "كل العبوات تعود فارغة أو إلى AOP أو إلى الهدف المرفوع؛ ويُلغى التوزيع والاعتماد (يمكن التراجع)."],
   histTitle: ["Sales history by month", "المبيعات التاريخية حسب الشهر"],
+  histDept: ["Department", "القسم"],
+  histAllDepts: ["All company", "كل الشركة"],
   histHelp: ["Its own months: picking them here does not change the target or its split.", "أشهر خاصة بها: اختيارها هنا لا يغير الهدف ولا توزيعه."],
   histMonths: ["Months to show", "الأشهر المعروضة"],
   tplNoColumn: ["Not on the By Manager sheet, so its totals leave them out (add a column named like the channel): {names}.", "غير موجودة في ورقة By Manager فلا تدخل في مجاميعها (أضف عموداً باسم القناة): {names}."],

@@ -33,7 +33,7 @@ import * as T from '../../cycle/templates';
 import { packKey } from '../../../shared/calc/packs';
 import { BenchCells, BenchHead, MethodSelect, methodNote } from './DistributeExtras';
 import { CdByCategory } from './CdByCategory';
-import { CdCatStep, MonthColsToggle, SalesHistory, UndoBar, UndoCtx, useMonthCols } from './CdCatStep';
+import { CdCatStep, MonthColsToggle, SalesHistory, UndoBar, UndoCtx, useMonthCols, type HistDept } from './CdCatStep';
 import { CdTargetVariance } from './TargetVariance';
 import { approvalLines } from '../../cycle/approval';
 import { hasLayout, orderPacks } from '../../../shared/calc/packOrder';
@@ -74,6 +74,24 @@ function pickableMonths(period: string): string[] {
   const y = Number(period.slice(0, 4));
   // Two years back too: the approval's YTD growth of a January target compares the year before with the one before it.
   return [y - 2, y - 1, y].flatMap((yy) => Array.from({ length: 12 }, (_, i) => `${yy}-${String(i + 1).padStart(2, '0')}`)).filter((m) => m < period);
+}
+
+/** The departments the sales history can show: each one's sales by pack (its channels and assigned people) and its split target. */
+function histDepts(l: Loaded, work: CdWork): HistDept[] {
+  const byChan = groupSales(l.bench.sales, salesChannelKey(l.org));
+  const hasSplit = Object.keys(work.dm).length > 0;
+  return orderedDeptCols(l.org.depts, NO_CHANNEL).map((d) => ({
+    id: d.id, name: d.name,
+    sales: (m: string) => {
+      const g: Grid = {};
+      for (const src of [byChan[m], l.bench.attr[m]]) for (const [k, grid] of Object.entries(src ?? {})) {
+        if (!k.startsWith(`${d.id}\u0000`)) continue;
+        for (const [p, n] of Object.entries(grid)) g[p] = (g[p] ?? 0) + n;
+      }
+      return g;
+    },
+    target: hasSplit ? (list: string[]) => Object.values(work.dm[d.id] ?? {}).reduce((a, g) => a + list.reduce((t, p) => t + (g[p] ?? 0), 0), 0) : undefined,
+  }));
 }
 
 async function loadAll(ws: Workspace, period: string): Promise<Loaded> {
@@ -456,7 +474,7 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
             <div key={x.c}><b>{x.c === 'CSD' ? tc('catTotalCsd') : x.c === 'LRB-Others' ? tc('catLrbOthers') : x.c}:</b> {tc(x.left > 0 ? 'catLeft' : 'catOver', { n: fmtNum(Math.abs(x.left)) })}</div>
           ))}</div>;
         })()}
-        {byMo && <SalesHistory period={l.cycle.period} sales={bench.sales} available={bench.available} testid="gm-hist" target={(list) => sum(work.nt, list)}
+        {byMo && <SalesHistory period={l.cycle.period} sales={bench.sales} available={bench.available} testid="gm-hist" depts={histDepts(l, work)} target={(list) => sum(work.nt, list)}
           rows={rows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0).map((r) => (r.kind === 'sub'
             ? { key: r.label, label: r.label, list: r.packs, cls: `sub l${r.level}` } : { key: r.pack, label: <bdi>{r.pack}</bdi>, list: [r.pack], cls: '' }))} />}
         {over.size > 0 && <div class="banner bad" role="alert">{tc('overCapPacks', { n: over.size, cap: cap ?? 0, list: [...over].slice(0, 8).join(', ') })}</div>}
@@ -880,7 +898,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
         </div>
       )}
       {hasSplit && <MonthColsToggle on={byMo} set={flipMo} testid="dept-month-cols" />}
-      {hasSplit && byMo && <SalesHistory period={cycle.period} sales={bench.sales} available={bench.available} testid="dept-hist" target={(list) => list.reduce((a, p) => a + (work.nt[p] ?? 0), 0)}
+      {hasSplit && byMo && <SalesHistory period={cycle.period} sales={bench.sales} available={bench.available} testid="dept-hist" depts={histDepts(l, work)} target={(list) => list.reduce((a, p) => a + (work.nt[p] ?? 0), 0)}
         rows={rows.map((r) => (r.kind === 'sub' ? { key: r.label, label: r.label, list: r.packs, cls: `sub l${r.level}` } : { key: r.pack, label: <bdi>{r.pack}</bdi>, list: [r.pack], cls: '' }))} />}
       {hasSplit && byCat && <CdByCategory salesSplit={(nt) => splitFor(work, l, nt, 'sales').dm} saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} targetEditable={edit && ntOpen} setWork={setWork} onSaveSplit={edit && calcOn && onSave ? saveSplit : undefined} splitBar={edit && calcOn ? (
         <div class="toolbar cd-split-bar" data-testid="split-bar-cat">
@@ -1449,7 +1467,7 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
           {tab === 'cat' && (() => {
             const orgCats = catMap(l.org);
             const subOf = subMap(l.org.packs);
-            return <CdCatStep work={work} edit={edit} period={period} months={cdMonths(work, l)} available={l.bench.available} sales={l.bench.sales}
+            return <CdCatStep work={work} edit={edit} depts={histDepts(l, work)} period={period} months={cdMonths(work, l)} available={l.bench.available} sales={l.bench.sales}
               catOf={(p) => orgCats.get(p) ?? 'LRB-Others'} subOf={subOf} yago={l.bench.yagoSales} pago={pagoGrid(work, l, fcFactor(fc) / l.bench.fcK)} aop={l.bench.aopNow} uploaded={l.bench.uploaded}
               setWork={setWork} top={<PagoSrcPick work={work} l={l} edit={edit} setWork={setWork} fc={fc} setFc={setFc} />} nextBusy={busy}
               onNext={() => { if (edit && dirty) void save().then((ok) => { if (ok) setTab('gm'); }); else setTab('gm'); }} />;

@@ -39,8 +39,10 @@ export type HistRow = { key: string; label: ComponentChildren; list: string[]; c
  * Sales history by month: its own table and its own months (kept in this browser), apart from the months the
  * target is split by, so looking at the history never changes the target.
  */
-export function SalesHistory({ period, sales, available, rows, target, testid }: {
-  period: string; sales: RouteMonthData; available: Set<string>; rows: HistRow[]; target: (list: string[]) => number; testid: string;
+/** A department the sales history can show on its own: its sales of a month by pack, and its target when split. */
+export type HistDept = { id: string; name: string; sales: (m: string) => Grid; target?: (list: string[]) => number };
+export function SalesHistory({ period, sales, available, rows, target, testid, depts }: {
+  period: string; sales: RouteMonthData; available: Set<string>; rows: HistRow[]; target: (list: string[]) => number; testid: string; depts?: HistDept[];
 }) {
   useLang();
   const key = `cd-hist-months:${period}`;
@@ -50,17 +52,30 @@ export function SalesHistory({ period, sales, available, rows, target, testid }:
   });
   const setMonths = (m: string[]) => { setMonthsState(m); try { localStorage.setItem(key, JSON.stringify(m)); } catch { /* ignore */ } };
   const ms = [...months].sort();
-  const byMonth = useMemo(() => Object.fromEntries(ms.map((m) => [m, companyMonth(sales, m)])), [ms.join(), sales]);
+  // Whose sales: the whole company, or one department (kept in this browser).
+  const [deptId, setDeptState] = useState<string>(() => { try { return localStorage.getItem('cd-hist-dept') ?? ''; } catch { return ''; } });
+  const setDept = (v: string) => { setDeptState(v); try { localStorage.setItem('cd-hist-dept', v); } catch { /* ignore */ } };
+  const dept = depts?.find((d) => d.id === deptId) ?? null;
+  const byMonth = useMemo(() => Object.fromEntries(ms.map((m) => [m, dept ? dept.sales(m) : companyMonth(sales, m)])), [ms.join(), sales, dept]);
   const of = (m: string, list: string[]) => list.reduce((a, p) => a + (byMonth[m]?.[p] ?? 0), 0);
+  const tgt = dept ? dept.target : target;
   return (
     <section class="card cy-section" data-testid={testid}>
       <div class="cy-section-head"><h2>{tc('histTitle')}</h2><span class="muted small">{tc('histHelp')}</span></div>
       <MonthPicker testid={`${testid}-months`} period={period} months={months} available={available} onChange={setMonths} title={tc('histMonths')} />
+      {depts && depts.length > 0 && (
+        <label class="small">{tc('histDept')}{' '}
+          <select data-testid={`${testid}-dept`} value={dept ? dept.id : ''} onChange={(e) => setDept(e.currentTarget.value)}>
+            <option value="">{tc('histAllDepts')}</option>
+            {depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+        </label>
+      )}
       <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid={`${testid}-table`}>
         <thead><tr><th /><th class="num">{tc('newTarget')}</th>{ms.map((m) => <th key={m} class="num bench">{tc('salesOf', { m })}</th>)}<th class="num bench">{tc('avgSales')}</th></tr></thead>
         <tbody>{rows.map((r) => (
           <tr key={r.key} class={r.cls}>
-            <td>{r.label}</td><td class="num">{fmtNum(Math.round(target(r.list)))}</td>
+            <td>{r.label}</td><td class="num">{tgt ? fmtNum(Math.round(tgt(r.list))) : '—'}</td>
             {ms.map((m) => <td key={m} class="num">{fmtNum(Math.round(of(m, r.list)))}</td>)}
             <td class="num">{fmtNum(Math.round(ms.length ? ms.reduce((a, m) => a + of(m, r.list), 0) / ms.length : 0))}</td>
           </tr>
@@ -78,7 +93,8 @@ export function MonthColsToggle({ on, set, testid }: { on: boolean; set: (v: boo
 const gap = (a: number, b: number): number | null => (b > 0 ? a / b - 1 : null);
 const Gap = ({ v }: { v: number | null }) => <span class={gapClass(v)}>{fmtGap(v)}</span>;
 
-export function CdCatStep({ work, edit, period, months, available, sales, catOf, subOf, yago, pago, aop, uploaded, setWork, top, onNext, nextBusy }: {
+export function CdCatStep({ work, edit, depts, period, months, available, sales, catOf, subOf, yago, pago, aop, uploaded, setWork, top, onNext, nextBusy }: {
+  depts?: HistDept[];
   work: CdWork; edit: boolean; period: string; months: string[]; available: Set<string>; sales: RouteMonthData;
   catOf: (p: string) => Category; subOf: (p: string) => string;
   yago: Grid; pago: Grid; aop: Grid; uploaded: Grid;
@@ -195,7 +211,7 @@ export function CdCatStep({ work, edit, period, months, available, sales, catOf,
       <MonthPicker period={period} months={months} available={available} disabled={!editable} onChange={setMonths} title={tc('avgBasedOn')} />
       {top}
       <MonthColsToggle on={byMo} set={flipMo} testid="step-month-cols" />
-      {byMo && <SalesHistory period={period} sales={sales} available={available} rows={defs} testid="step-hist"
+      {byMo && <SalesHistory period={period} sales={sales} available={available} rows={defs} depts={depts} testid="step-hist"
         target={(list) => { const d = defs.find((x) => x.list === list); const c = d?.key.split('/')[0] ?? ''; return d && !d.key.includes('/') && d.key !== 'all' ? catTgt(c) : sum(work.nt, list); }} />}
       <UndoBar />
       <TableWrap><table class="ad-table cy-table" data-testid="step-cat-table">

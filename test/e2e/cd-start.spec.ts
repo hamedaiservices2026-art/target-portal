@@ -67,6 +67,14 @@ test('the CD starts the target, types it by category and moves on to the target 
   await expect(cd.getByTestId('step-hist-table')).toContainText('Sales 2032-07');
   await cd.waitForTimeout(300);
   expect(await vals()).toBe(snap);
+  // Whose sales: one department's sales of those months, then back to the whole company; the target stays.
+  const histDept = cd.getByTestId('step-hist-dept');
+  const histText = (await cd.getByTestId('step-hist-table').textContent()) ?? '';
+  await histDept.selectOption({ index: 1 });
+  await expect(cd.getByTestId('step-hist-table')).not.toHaveText(histText);
+  await histDept.selectOption('');
+  await expect(cd.getByTestId('step-hist-table')).toHaveText(histText);
+  expect(await vals()).toBe(snap);
   // PAGO: no sales of last month's target here, the picker offers the other sources.
   await expect(cd.getByTestId('pago-src-pick')).toBeVisible();
   await cd.getByTestId('step-cat-next').click();
