@@ -146,6 +146,9 @@ describe('cycle compute', () => {
     // M1 leaves its MT key and splits by segment; V9 (no hierarchy, Wholesale) is MT Bulk; TT and X1 (not an MT segment) stay out.
     expect(adj).toEqual({ '2\u0000MT': { CSD_CANS150: -10 + 6 }, '2\u0000MT SSV': { CSD_CANS150: 4 }, '2\u0000MT Bulk': { CSD_CANS150: 7 } });
     expect(segmentAdjust(org, routes, seg)).toBeNull();
+    // The Admin merges Wholesale into MT and counts Groceries as MT Bulk.
+    const adj2 = segmentAdjust({ ...o, segMap: { Wholesale: 'MT', Groceries: 'MT Bulk' } }, routes, seg)!;
+    expect(adj2).toEqual({ '2\u0000MT': { CSD_CANS150: -10 + 6 + 7 }, '2\u0000MT SSV': { CSD_CANS150: 4 }, '2\u0000MT Bulk': { CSD_CANS150: 4 } });
   });
 
   it('the MT Head is found whatever the order of its channel names (SSV MT, Bulk MT)', () => {
@@ -269,6 +272,14 @@ describe('packs with sales and no target', () => {
     expect(segmentChannel('Self Service')).toBe('MT SSV');
     expect(segmentChannel('Wholesale')).toBe('MT Bulk');
     expect(segmentChannel('Grocery')).toBeNull();
+  });
+  it("the Admin's segment choices win over the names: merged, moved, or left out of MT", () => {
+    const segMap = { wholesale: 'MT', ' Grocery ': 'MT Bulk', 'Self Service': 'none' };
+    expect(segmentChannel('Wholesale', { segMap })).toBe('MT');
+    expect(segmentChannel('grocery', { segMap })).toBe('MT Bulk');
+    expect(segmentChannel('Self Service', { segMap })).toBeNull();
+    expect(segmentChannel('Modern Trade', { segMap })).toBe('MT');
+    expect(segmentChannel('Wholesale', { segMap: {} })).toBe('MT Bulk');
   });
 });
 

@@ -828,7 +828,22 @@ export function reconciliation(org: Org, dept: Record<string, Grid>, calc: DeptC
 const SEGMENT_CHANNEL: [RegExp, string][] = [[/wholesale|bulk/i, 'MT Bulk'], [/self\s*-?\s*service|\bssv\b/i, 'MT SSV'], [/modern|super|hyper/i, 'MT']];
 
 /** The MT channel a customer segment counts in (MT, MT SSV or MT Bulk), or null for a segment of no MT channel. */
-export const segmentChannel = (segment: string): string | null => SEGMENT_CHANNEL.find(([re]) => re.test(segment))?.[1] ?? null;
+export const SEGMENT_ROLES = ['MT', 'MT SSV', 'MT Bulk'] as const;
+/** The rule by name alone (Modern Trade -> MT, Self Service -> MT SSV, Wholesale -> MT Bulk), or null. */
+export const defaultSegmentChannel = (segment: string): string | null => SEGMENT_CHANNEL.find(([re]) => re.test(segment))?.[1] ?? null;
+/**
+ * The MT channel a customer segment counts in (MT, MT SSV or MT Bulk), or null for a segment of no MT channel:
+ * as the Admin set it in Cycle setup › MT sales by customer segment ('none' = no MT channel), else by its name.
+ */
+export const segmentChannel = (segment: string, org?: Pick<Org, 'segMap'> | null): string | null => {
+  const map = org?.segMap;
+  if (map) {
+    const k = segment.trim().toLowerCase();
+    const hit = Object.entries(map).find(([x]) => x.trim().toLowerCase() === k);
+    if (hit) return (SEGMENT_ROLES as readonly string[]).includes(hit[1]) ? hit[1] : null;
+  }
+  return defaultSegmentChannel(segment);
+};
 
 /**
  * The sales of the Head with the MT, MT SSV and MT Bulk channels split by the customer segment of each
@@ -864,7 +879,7 @@ export function segmentAdjust(org: Org, routes: Record<string, Grid>, seg: Recor
   if (!sh) return null;
   const head = { id: sh.id };
   const chanName = sh.chan;
-  const chanOf = (segment: string) => { const hit = SEGMENT_CHANNEL.find(([re]) => re.test(segment)); return hit ? chanName(hit[1]) : null; };
+  const chanOf = (segment: string) => { const role = segmentChannel(segment, org); return role ? chanName(role) : null; };
   const main = chanName('MT');
   const idx = routeIndex(org);
   const keyOf = salesChannelKey(org);
@@ -977,7 +992,7 @@ export function channelFixed(args: {
         const own = keyOf(r)?.split('\u0000')[1] ?? NO_CHANNEL;
         if (seg && Object.keys(seg).length) {
           for (const [s, sg] of Object.entries(seg)) {
-            const c = chanName.get((segmentChannel(s) ?? '').toLowerCase()) ?? own;
+            const c = chanName.get((segmentChannel(s, org) ?? '').toLowerCase()) ?? own;
             w[i]!.set(c, (w[i]!.get(c) ?? 0) + total(sg));
           }
         } else w[i]!.set(own, (w[i]!.get(own) ?? 0) + total(g));

@@ -3,7 +3,10 @@
 // MT Bulk channels (Modern Trade -> MT, Self Service -> MT SSV, Wholesale ->
 // MT Bulk; Total MT = the three). Every screen and download with sales or
 // targets of these channels uses it. This panel shows the rule and the latest
-// month's cases per segment, to check against the sales file.
+// month's cases per segment, to check against the sales file. The Admin can
+// choose the channel of each segment found in the file (merge segments into one
+// channel, or leave one out of MT); the choice is saved for every screen.
+import { useState } from 'preact/hooks';
 import type { OrgDto } from '../../../worker/services/cycleData';
 import { api } from '../../api';
 import { fmtNum, useLang } from '../../i18n';
@@ -13,7 +16,7 @@ import { loadRouteData, useAsync } from '../../cycle/load';
 import { Section } from '../../cycle/ui';
 import { TableWrap } from '../../components/TableWrap';
 
-const RULES: [string, string][] = [['Modern Trade (Super / Hyper)', 'MT'], ['Self Service', 'MT SSV'], ['Wholesale', 'MT Bulk']];
+const ROLES = ['MT', 'MT SSV', 'MT Bulk'] as const;
 const total = (g: Grid | undefined) => Object.values(g ?? {}).reduce((s, n) => s + n, 0);
 
 export function SalesAttrForm() {
@@ -27,44 +30,84 @@ export function SalesAttrForm() {
     const sales = month ? await loadRouteData('ops', 'sales', [month]) : null;
     return { org, month, sales };
   }, []);
+  // The Admin's choices, not saved yet: segment -> 'MT' | 'MT SSV' | 'MT Bulk' | 'none'.
+  const [draft, setDraft] = useState<Record<string, string> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   if (data.error) return <Section title={tc('segTitle')}><div class="alert">{data.error}</div></Section>;
   if (!data.data) return <Section title={tc('segTitle')}><p class="muted">{tc('loading')}</p></Section>;
   const { org, month, sales } = data.data;
-  const head = org.depts.find((d) => RULES.every(([, c]) => d.channels.some((x) => x.channel.trim().toLowerCase() === c.toLowerCase())));
-  // The latest month: the Head's cases by channel after the split (as segmentAdjust), and the segments found.
+  const saved = org.segMap ?? {};
+  const map = draft ?? saved;
+  const view = { segMap: map };
+  const head = org.depts.find((d) => ROLES.every((c) => d.channels.some((x) => x.channel.trim().toLowerCase() === c.toLowerCase())));
+  // The latest month: every segment of the file with its cases, and the Head's cases by channel after the split (as segmentAdjust).
   const byChan = new Map<string, number>();
   const found = new Map<string, number>();
   let has = false;
-  if (head && month && sales) {
-    const routes = new Set(org.leaves.filter((l) => l.deptId === head.id).map((l) => l.routeCode));
+  if (month && sales) {
+    const routes = head ? new Set(org.leaves.filter((l) => l.deptId === head.id).map((l) => l.routeCode)) : new Set<string>();
     const mapped = new Set(org.leaves.map((l) => l.routeCode));
     const put = (c: string, n: number) => byChan.set(c.toLowerCase(), (byChan.get(c.toLowerCase()) ?? 0) + n);
     for (const [r, g] of Object.entries(sales.data[month] ?? {})) {
       const sg = (sales.extra[month]?.[r] as { seg?: Record<string, Grid> } | null | undefined)?.seg;
-      if (sg) has = true;
-      const mine = routes.has(r) || (!mapped.has(r) && !!sg && Object.keys(sg).every((x) => segmentChannel(x) !== null));
+      if (sg) { has = true; for (const [x, v] of Object.entries(sg)) found.set(x, (found.get(x) ?? 0) + total(v)); }
+      if (!head) continue;
+      const mine = routes.has(r) || (!mapped.has(r) && !!sg && Object.keys(sg).every((x) => segmentChannel(x, view) !== null));
       if (!mine) continue;
       if (!sg) { put('MT', total(g)); continue; }
-      for (const [x, v] of Object.entries(sg)) { put(segmentChannel(x) ?? 'MT', total(v)); found.set(x, (found.get(x) ?? 0) + total(v)); }
+      for (const [x, v] of Object.entries(sg)) put(segmentChannel(x, view) ?? 'MT', total(v));
     }
   }
+  for (const k of Object.keys(saved)) if (![...found.keys()].some((x) => x.trim().toLowerCase() === k.trim().toLowerCase())) found.set(k, 0);
+  const segs = [...found].sort((a, b) => b[1] - a[1]);
+  const roleOf = (x: string) => segmentChannel(x, view) ?? 'none';
+  const setRole = (x: string, v: string) => { setMsg(null); setDraft({ ...map, [x]: v }); };
+  const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved);
   const cases = (c: string) => byChan.get(c.toLowerCase()) ?? 0;
+  const save = async (next: Record<string, string>) => {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await api<{ segMap: Record<string, string> }>('PUT', '/api/admin/seg-map', { map: next });
+      org.segMap = r.segMap; setDraft(null); setMsg({ ok: true, text: tc('segSaved') });
+    } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
+  };
   return (
     <Section title={tc('segTitle')}>
       <p class="muted small">{tc('segHelp')}</p>
+      <p class="muted small">{tc('segEditHelp')}</p>
       {!head && <div class="banner warn small">{tc('segNoHead')}</div>}
-      {head && !has && <div class="banner warn small">{tc('segNoData')}</div>}
-      <TableWrap><table class="ad-table cy-table" data-testid="segment-rules">
-        <thead><tr><th>{tc('segSegment')}</th><th>{tc('segChannel')}</th>{has && <th class="num">{tc('segCases', { m: month ?? '' })}</th>}</tr></thead>
-        <tbody>
-          {RULES.map(([s, c]) => <tr key={c}><td>{s}</td><td>{head ? `${head.name} › ${c}` : c}</td>{has && <td class="num">{fmtNum(Math.round(cases(c)))}</td>}</tr>)}
-          <tr class="sub l1"><td><strong>{tc('segTotal')}</strong></td><td>{tc('segTotalHelp')}</td>{has && <td class="num"><strong>{fmtNum(Math.round(RULES.reduce((s, [, c]) => s + cases(c), 0)))}</strong></td>}</tr>
-        </tbody>
-      </table></TableWrap>
-      {has && found.size > 0 && (
-        <p class="muted small" data-testid="segment-found">{tc('segFound')}{' '}
-          {[...found].sort((a, b) => b[1] - a[1]).map(([x, n]) => `${x} → ${segmentChannel(x) ?? 'MT'} (${fmtNum(Math.round(n))})`).join(' · ')}
-        </p>
+      {!has && <div class="banner warn small">{tc('segNoData')}</div>}
+      {segs.length > 0 && (
+        <TableWrap><table class="ad-table cy-table" data-testid="segment-map">
+          <thead><tr><th>{tc('segFileSegment')}</th>{has && <th class="num">{tc('segCases', { m: month ?? '' })}</th>}<th>{tc('segCountsIn')}</th></tr></thead>
+          <tbody>{segs.map(([x, n]) => (
+            <tr key={x}>
+              <td>{x}</td>{has && <td class="num">{fmtNum(Math.round(n))}</td>}
+              <td>
+                <select data-testid={`seg-role-${x}`} aria-label={x} value={roleOf(x)} onChange={(e) => setRole(x, e.currentTarget.value)}>
+                  {ROLES.map((c) => <option key={c} value={c}>{head ? `${head.name} › ${c}` : c}</option>)}
+                  <option value="none">{tc('segNotMt')}</option>
+                </select>
+              </td>
+            </tr>
+          ))}</tbody>
+        </table></TableWrap>
+      )}
+      <div class="toolbar">
+        <button type="button" class="btn primary" data-testid="seg-save" disabled={busy || !dirty} onClick={() => void save(map)}>{tc('save')}</button>
+        {dirty && <button type="button" class="btn" disabled={busy} onClick={() => { setDraft(null); setMsg(null); }}>{tc('cancel')}</button>}
+        {Object.keys(saved).length > 0 && <button type="button" class="btn" data-testid="seg-default" disabled={busy} onClick={() => void save({})}>{tc('segDefault')}</button>}
+        {msg && <span class={`small ${msg.ok ? 'ok-text' : 'bad-text'}`} role="status">{msg.text}</span>}
+      </div>
+      {head && (
+        <TableWrap><table class="ad-table cy-table" data-testid="segment-rules">
+          <thead><tr><th>{tc('segChannel')}</th><th>{tc('segSegment')}</th>{has && <th class="num">{tc('segCases', { m: month ?? '' })}</th>}</tr></thead>
+          <tbody>
+            {ROLES.map((c) => <tr key={c}><td>{`${head.name} › ${c}`}</td><td>{segs.filter(([x]) => roleOf(x) === c).map(([x]) => x).join(' + ') || '—'}</td>{has && <td class="num">{fmtNum(Math.round(cases(c)))}</td>}</tr>)}
+            <tr class="sub l1"><td><strong>{tc('segTotal')}</strong></td><td>{tc('segTotalHelp')}</td>{has && <td class="num"><strong>{fmtNum(Math.round(ROLES.reduce((s, c) => s + cases(c), 0)))}</strong></td>}</tr>
+          </tbody>
+        </table></TableWrap>
       )}
     </Section>
   );

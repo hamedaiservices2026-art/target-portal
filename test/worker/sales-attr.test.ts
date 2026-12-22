@@ -2,6 +2,7 @@ import { env } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { run } from '../../src/worker/db';
 import { attrSales } from '../../src/worker/services/salesAttr';
+import { readOrg, setSegMap } from '../../src/worker/services/cycleData';
 
 describe('YAGO sales of the people assigned to a channel (approval template only)', () => {
   it('returns the assigned KA and unmapped Operation codes of that month, nothing else', async () => {
@@ -13,5 +14,16 @@ describe('YAGO sales of the people assigned to a channel (approval template only
     expect(await attrSales(env.DB, '2025-12')).toEqual([
       { deptId: 7, channel: 'MT', src: 'ka', code: 'K1', v: { A: 5 } }, { deptId: 7, channel: 'MT Bulk', src: 'ops', code: 'X9', v: { B: 3 } },
     ]);
+  });
+});
+
+describe('MT sales by customer segment: the Admin\'s channel of each segment', () => {
+  it('saves the choices, reads them with the hierarchy, and refuses an unknown channel', async () => {
+    await run(env.DB, `INSERT INTO users(id, username, name, pw_hash, pw_salt, role, lang) VALUES (9901, 'segadm', 'Seg Adm', 'h', 's', 'admin', 'en')`);
+    await setSegMap(env.DB, 9901, { map: { Wholesale: 'MT', Groceries: 'MT Bulk', 'Self Service': 'none' } });
+    expect((await readOrg(env.DB, 'ops')).segMap).toEqual({ Wholesale: 'MT', Groceries: 'MT Bulk', 'Self Service': 'none' });
+    await expect(setSegMap(env.DB, 9901, { map: { Wholesale: 'TT' } })).rejects.toThrow(/must be one of/);
+    await setSegMap(env.DB, 9901, { map: {} });
+    expect((await readOrg(env.DB, 'ops')).segMap).toEqual({});
   });
 });

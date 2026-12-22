@@ -14,6 +14,7 @@ import {
   clearAllData, clearRouteMonths, dataStatus, month, listCdRoles, logUpload, packSubs, readMonthData, readOrg, readRouteRows, saveMonthData, setCdRoles, setPackSubs,
   setChannels, setDeptWorkspace, uploadRouteRows, workspace,
   setupHistory, undoSetupChange,
+  setSegMap,
 } from '../services/cycleData';
 import { forbidden, parseId } from '../services/masters';
 import { listNotifications, markRead } from '../services/notify';
@@ -47,6 +48,7 @@ cycle.get('/api/admin/rules', h(async (c, db) => c.json(await getRules(db))));
 cycle.put('/api/admin/rules', h(async (c, db, me, body) => c.json(await setRules(db, me, await body()))));
 cycle.get('/api/admin/mail', h(async (c, db) => c.json(await mailStatus(db, c.env))));
 cycle.put('/api/admin/mail', h(async (c, db, me, body) => c.json(await setMailOn(db, me, await body()))));
+cycle.put('/api/admin/seg-map', h(async (c, db, me, body) => c.json(await setSegMap(db, me, await body()))));
 cycle.post('/api/admin/user-emails', h(async (c, db, me, body) => c.json(await setUserEmails(db, me, await body()))));
 cycle.put('/api/admin/pack-place', h(async (c, db, me, body) => { const r = await setPackPlace(db, me, await body()); await syncPackSort(db); return c.json(r); }));
 cycle.put('/api/admin/approval-brand', h(async (c, db, me, body) => c.json(await setBrand(db, me, await body()))));

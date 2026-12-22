@@ -6,7 +6,7 @@
 // as ONE JSON string by SQLite (json_group_array / json_group_object), so the
 // Worker never parses the stored values (CPU budget, docs/decisions.md).
 import type { Workspace } from '../auth';
-import { all, insertJsonStatement, MAX_INSERT_ROWS, one } from '../db';
+import { all, batch, insertJsonStatement, MAX_INSERT_ROWS, one } from '../db';
 import { auditStatement } from './audit';
 import { ApiError, bad, writeBatch, type Obj } from './masters';
 import { canonSub, PACK_ALIASES } from '../../shared/calc/packs';
@@ -177,6 +177,8 @@ export type OrgDto = {
   nodes: { id: number; deptId: number; parentId: number | null; name: string; managerUserId: number | null; managerName: string | null; managerEmpId?: string | null }[];
   leaves: { id: number; deptId: number; nodeId: number; routeCode: string; deliverySystem: string; label: string }[];
   packs: { code: string; grp: string; active: boolean; sort: number; sub?: string | null }[];
+  /** Customer segment (as in the sales file) -> MT channel ('MT', 'MT SSV', 'MT Bulk', or 'none'), as the Admin set it. */
+  segMap?: Record<string, string>;
 };
 
 /** The live hierarchy of one workspace, with channels and the pack master. */
@@ -190,8 +192,11 @@ export async function readOrg(db: D1Database, ws: Workspace): Promise<OrgDto> {
     db.prepare(`SELECT l.id, l.dept_id, l.node_id, l.route_code, l.delivery_system, l.label FROM leaves l
                 JOIN departments d ON d.id = l.dept_id WHERE d.workspace = ? ORDER BY l.route_code, l.id`).bind(ws),
     db.prepare(`SELECT code, grp, active, sort, sub FROM packs ORDER BY sort, code`),
+    db.prepare(`SELECT value FROM settings WHERE key = 'seg_map_json'`),
   ]);
-  const [depts, chans, nodes, leaves, packs] = res.map((r) => r.results as Obj[]);
+  const [depts, chans, nodes, leaves, packs, seg] = res.map((r) => r.results as Obj[]);
+  let segMap: Record<string, string> = {};
+  try { const v = JSON.parse((seg?.[0]?.value as string | undefined) ?? '{}') as unknown; if (v && typeof v === 'object' && !Array.isArray(v)) segMap = v as Record<string, string>; } catch { /* ignore */ }
   return {
     depts: depts!.map((d) => ({
       id: d.id as number, code: d.code as string, name: d.name as string, sort: d.sort as number,
@@ -206,7 +211,28 @@ export async function readOrg(db: D1Database, ws: Workspace): Promise<OrgDto> {
       deliverySystem: l.delivery_system as string, label: l.label as string,
     })),
     packs: packs!.map((p) => ({ code: p.code as string, grp: p.grp as string, active: p.active === 1, sort: p.sort as number, sub: (p.sub as string | null) ?? null })),
+    segMap,
   };
+}
+
+const SEG_ROLES = ['MT', 'MT SSV', 'MT Bulk', 'none'];
+/** Admin › Cycle setup › MT sales by customer segment: which MT channel each segment of the sales file counts in. */
+export async function setSegMap(db: D1Database, actorId: number, body: Obj): Promise<{ segMap: Record<string, string> }> {
+  const m = body.map;
+  if (!m || typeof m !== 'object' || Array.isArray(m)) throw bad('map must be an object');
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(m as Obj)) {
+    const key = String(k).trim();
+    if (!key || key.length > 100) throw bad('segment names must be 1 to 100 characters');
+    if (typeof v !== 'string' || !SEG_ROLES.includes(v)) throw bad(`the channel of ${key} must be one of ${SEG_ROLES.join(', ')}`);
+    out[key] = v;
+  }
+  if (Object.keys(out).length > 200) throw bad('at most 200 segments');
+  await batch(db, [
+    db.prepare(`INSERT INTO settings(key, value) VALUES ('seg_map_json', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(JSON.stringify(out)),
+    auditStatement(db, actorId, 'segmap.set', {}, { segMap: out }),
+  ]);
+  return { segMap: out };
 }
 
 // ---------- channels per Head (Admin > Department & channel targets > Channels per Head) ----------
