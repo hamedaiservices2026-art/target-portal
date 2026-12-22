@@ -1119,7 +1119,31 @@ export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc |
   };
   const l: Loaded = src !== 'target' ? l1 : { ...l1, bench: { ...l1.bench, pagoSales: l1.bench.pagoTarget } };
   const { org, bench, cycle } = l;
-  const final = cdReconcile(work);
+  // The target is the New Target as saved (step 2, or as changed in step 3); the split follows it.
+  const final0 = cdReconcile(work);
+  const final = { ...final0, nt: Object.keys(work.nt).length ? work.nt : final0.nt };
+  // By Manager follows the target by pack (step 2): a pack whose department split no longer adds up to it (the
+  // split was made before the last change) is spread again by the split's shares.
+  const cols = orderedDeptCols(org.depts, NO_CHANNEL);
+  const shown = new Set(cols.flatMap((d) => d.chans.map((c) => `${d.id}\u0000${c}`)));
+  const dmT: Record<string, Record<string, Grid>> = {};
+  for (const d of cols) for (const c of d.chans) ((dmT[d.id] ??= {})[c] = { ...(final.dm[d.id]?.[c] ?? {}) });
+  const stale: string[] = [];
+  const allPacks = new Set([...Object.keys(final.nt), ...cols.flatMap((d) => d.chans.flatMap((c) => Object.keys(dmT[d.id]![c]!)))]);
+  for (const p of allPacks) {
+    const want = final.nt[p] ?? 0;
+    let got = 0;
+    for (const d of cols) for (const c of d.chans) got += dmT[d.id]![c]![p] ?? 0;
+    if (Math.abs(got - want) < 0.5) continue;
+    stale.push(p);
+    if (got > 0) {
+      // Whole cases that add up to the target exactly.
+      const keys = cols.flatMap((d) => d.chans.filter((c) => (dmT[d.id]![c]![p] ?? 0) > 0).map((c) => ({ key: `${d.id}\u0000${c}`, d: d.id, c })));
+      const per = largestRemainder(keys.map((k) => ({ key: k.key, value: (dmT[k.d]![k.c]![p]! * Math.max(0, Math.round(want))) / got })), Math.max(0, Math.round(want)));
+      for (const k of keys) dmT[k.d]![k.c]![p] = per[k.key] ?? 0;
+    }
+  }
+  const hidden = Object.entries(final.dm).flatMap(([d, ch]) => Object.entries(ch).filter(([c, g]) => !shown.has(`${d}\u0000${c}`) && Object.values(g).some((n) => n)).map(([c]) => org.depts.find((x) => String(x.id) === d)?.name ?? c));
   const layout = bench.layout;
   const cats = catMap(org);
   // The admin's own template (Cycle setup): filled with the numbers, everything else kept as it is.
@@ -1138,23 +1162,6 @@ export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc |
     // Last month's target as PAGO: each Head & channel's split of that cycle.
     if (src === 'target') byChan[pmo] = Object.fromEntries(Object.entries(bench.pagoTargetDm).flatMap(([d, ch]) => Object.entries(ch).map(([c, g]) => [`${d}\u0000${c}`, g])));
     const salesOf = (key: string) => Object.fromEntries(Object.entries(byChan).map(([m, k]) => [m, k[key] ?? {}]));
-    // By Manager follows the target by pack (step 2): a pack whose department split no longer adds up to it (the
-    // split was made before the last change) is spread again by the split's shares.
-    const cols = orderedDeptCols(org.depts, NO_CHANNEL);
-    const shown = new Set(cols.flatMap((d) => d.chans.map((c) => `${d.id}\u0000${c}`)));
-    const dmT: Record<string, Record<string, Grid>> = {};
-    for (const d of cols) for (const c of d.chans) ((dmT[d.id] ??= {})[c] = { ...(final.dm[d.id]?.[c] ?? {}) });
-    const stale: string[] = [];
-    const allPacks = new Set([...Object.keys(final.nt), ...cols.flatMap((d) => d.chans.flatMap((c) => Object.keys(dmT[d.id]![c]!)))]);
-    for (const p of allPacks) {
-      const want = final.nt[p] ?? 0;
-      let got = 0;
-      for (const d of cols) for (const c of d.chans) got += dmT[d.id]![c]![p] ?? 0;
-      if (Math.abs(got - want) < 0.5) continue;
-      stale.push(p);
-      if (got > 0) for (const d of cols) for (const c of d.chans) { const g = dmT[d.id]![c]!; if (g[p]) g[p] = Math.round(((g[p]! * want) / got) * 100) / 100; }
-    }
-    const hidden = Object.entries(final.dm).flatMap(([d, ch]) => Object.entries(ch).filter(([c, g]) => !shown.has(`${d}\u0000${c}`) && Object.values(g).some((n) => n)).map(([c]) => org.depts.find((x) => String(x.id) === d)?.name ?? c));
     const r = fillApprovalTemplate(Uint8Array.from(atob(tpl.data), (ch) => ch.charCodeAt(0)), {
       period: cycle.period, target: final.nt, yago: bench.yagoSales, pago: bench.pagoSales, plan: bench.aopNow,
       channels: cols.flatMap((d) => {
@@ -1210,7 +1217,7 @@ export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc |
     heads: orderedDeptCols(org.depts, NO_CHANNEL).map((d) => ({
       // "Total TT", "Total MT": the Head's code, as in the template.
       name: org.depts.find((x) => String(x.id) === d.id)?.code || d.name,
-      chans: d.chans.map((c) => ({ label: c === NO_CHANNEL ? org.depts.find((x) => String(x.id) === d.id)?.name ?? c : c, g: final.dm[d.id]?.[c] ?? {} })),
+      chans: d.chans.map((c) => ({ label: c === NO_CHANNEL ? org.depts.find((x) => String(x.id) === d.id)?.name ?? c : c, g: dmT[d.id]?.[c] ?? {} })),
     })),
   }, `Target_For_Approval_${cycle.period}.xlsx`);
   return null;
