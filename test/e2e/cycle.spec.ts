@@ -238,7 +238,7 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await cd.getByTestId('pago-fc-done').fill('21');
   await cd.getByTestId('pago-fc-left').fill('4');
   await expect(cd.getByTestId('pago-fc-table')).toBeVisible();
-  const [dl] = await Promise.all([cd.waitForEvent('download'), cd.getByTestId('approval-download-banner').click()]);
+  const [dl] = await Promise.all([cd.waitForEvent('download'), cd.getByTestId('approval-download-banner').click().then(() => cd.getByTestId('approval-download-banner-cases').click())]);
   const xlsx = testInfo.outputPath('approval.xlsx');
   await dl.saveAs(xlsx);
   const sheets = await readSheet(xlsx, 'By Manager').then(() => true).catch(() => false);
@@ -261,11 +261,21 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   expect(put.status()).toBe(403); // the CD can't set it; the admin can
   const putA = await page.request.put('/api/admin/approval-template', { data: { name: 'mine.xlsx', data: Buffer.from(tplZip).toString('base64') } });
   expect(putA.ok()).toBe(true);
-  const [dl2] = await Promise.all([cd.waitForEvent('download'), cd.getByTestId('approval-download-banner').click()]);
+  const [dl2] = await Promise.all([cd.waitForEvent('download'), cd.getByTestId('approval-download-banner').click().then(() => cd.getByTestId('approval-download-banner-cases').click())]);
   expect(dl2.suggestedFilename()).toBe(`Target_For_Approval_${P}.xlsx`);
   const filled = unzipSync(new Uint8Array(await (await import('node:fs/promises')).readFile(await dl2.path())));
   expect(strFromU8(filled['xl/workbook.xml']!)).toContain('name="June"');
   expect(strFromU8(filled['xl/worksheets/sheet1.xml']!)).toContain('<c r="C2"><v>550</v></c>');
+  // In 8oz: the same template with every pack times its 8oz rate.
+  const oz = await page.request.put('/api/admin/oz8', { data: { rates: { CSD_CANS150: 2 } } });
+  expect(oz.ok()).toBe(true);
+  await cd.reload();
+  await cd.getByTestId('approval-download-banner').click();
+  const [dl3] = await Promise.all([cd.waitForEvent('download'), cd.getByTestId('approval-download-banner-8oz').click()]);
+  expect(dl3.suggestedFilename()).toBe(`Target_For_Approval_${P}_8oz.xlsx`);
+  const filled8 = unzipSync(new Uint8Array(await (await import('node:fs/promises')).readFile(await dl3.path())));
+  expect(strFromU8(filled8['xl/worksheets/sheet1.xml']!)).toContain('<c r="C2"><v>1100</v></c>');
+  await page.request.put('/api/admin/oz8', { data: { rates: {} } });
   await page.request.put('/api/admin/approval-template', { data: { data: null } });
 
   // Admin calculates the route targets, applies them and sends to the Head.

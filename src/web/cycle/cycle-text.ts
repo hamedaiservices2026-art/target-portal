@@ -891,6 +891,7 @@ export const CY = {
   oz8Rate: ["8oz per case", "8oz لكل كرتونة"],
   unitCases: ["Cases", "كراتين"],
   unit8oz: ["8oz", "8oz"],
+  dlUnitAsk: ["Which unit?", "بأي وحدة؟"],
   unitShow: ["Show in", "العرض بوحدة"],
   oz8View: ["8oz view: every table shows 8oz cases (cases × each pack's rate). Reading only; switch back to Cases to edit.", "عرض 8oz: كل الجداول تعرض كراتين 8oz (الكراتين × معدل كل عبوة). للقراءة فقط؛ ارجع إلى الكراتين للتعديل."],
   oz8NoRates: ["No 8oz rates yet: the Admin uploads them in Cycle setup › 8oz rates.", "لا توجد معدلات 8oz بعد: يرفعها المسؤول في إعداد الدورة › معدلات 8oz."],

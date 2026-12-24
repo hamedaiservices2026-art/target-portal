@@ -1143,7 +1143,12 @@ async function downloadWorkbook(work: CdWork, l: Loaded) {
 // ---------- the approval workbook for signing ----------
 
 /** The approval workbook of the CD's final target (Template For Approval layout). */
-export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc | null): Promise<string | null> {
+export async function downloadApprovalOf(work0: CdWork, lIn: Loaded, fc?: PagoFc | null, unit: 'cases' | '8oz' = 'cases'): Promise<string | null> {
+  // In 8oz: every pack number times its 8oz rate (Cycle setup › 8oz rates), as the CD screen's 8oz view.
+  const oz = unit === '8oz' ? to8oz(lIn, work0) : null;
+  const work = oz?.work ?? work0;
+  const l0 = oz?.l ?? lIn;
+  const sfx = oz ? '_8oz' : '';
   // PAGO forecast closing: the PAGO month's actual sales grow by sales by day x remaining days.
   // The screens' data may carry the Admin's forecast already: scale only by what is left.
   // PAGO as the CD picked it: the sales as uploaded, the forecast closing, or last month's target.
@@ -1223,7 +1228,7 @@ export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc |
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Target_For_Approval_${cycle.period}.${ext}`;
+    a.download = `Target_For_Approval_${cycle.period}${sfx}.${ext}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1261,15 +1266,34 @@ export async function downloadApprovalOf(work: CdWork, l0: Loaded, fc?: PagoFc |
       name: org.depts.find((x) => String(x.id) === d.id)?.code || d.name,
       chans: d.chans.map((c) => ({ label: c === NO_CHANNEL ? org.depts.find((x) => String(x.id) === d.id)?.name ?? c : c, g: dmT[d.id]?.[c] ?? {} })),
     })),
-  }, `Target_For_Approval_${cycle.period}.xlsx`);
+  }, `Target_For_Approval_${cycle.period}${sfx}.xlsx`);
   return null;
 }
 
 /** For the Admin: loads what the CD screen loads, then the approval workbook. */
-export async function downloadApprovalFor(ws: Workspace, period: string, fc?: PagoFc | null): Promise<string | null> {
+export async function downloadApprovalFor(ws: Workspace, period: string, fc?: PagoFc | null, unit: 'cases' | '8oz' = 'cases'): Promise<string | null> {
   const l = await loadAll(ws, period);
   if (!l.cycle.cd) throw new Error('No target from the Commercial Director yet.');
-  return downloadApprovalOf(l.cycle.cd, l, fc);
+  if (unit === '8oz' && !Object.keys(l.org.oz8 ?? {}).length) throw new Error(tc('oz8NoRates'));
+  return downloadApprovalOf(l.cycle.cd, l, fc, unit);
+}
+
+/** The approval download: a button that asks Cases or 8oz (8oz needs the rates of Cycle setup › 8oz rates). */
+export function ApprovalDownloadBtn({ testid, primary, can8oz, onPick }: { testid: string; primary?: boolean; can8oz: boolean; onPick: (unit: 'cases' | '8oz') => void }) {
+  useLang();
+  const [open, setOpen] = useState(false);
+  return (
+    <span class="cy-dl-pick" style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+      <button type="button" class={`btn${primary ? ' primary' : ''}`} data-testid={testid} aria-expanded={open} onClick={() => setOpen(!open)}>{tc('approvalDownload')} {open ? '▸' : '▾'}</button>
+      {open && (
+        <span role="menu" style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', whiteSpace: 'nowrap' }}>
+          <span class="small">{tc('dlUnitAsk')}</span>
+          <button type="button" class="btn small" role="menuitem" data-testid={`${testid}-cases`} onClick={() => { setOpen(false); onPick('cases'); }}>{tc('unitCases')}</button>
+          <button type="button" class="btn small" role="menuitem" data-testid={`${testid}-8oz`} disabled={!can8oz} title={can8oz ? '' : tc('oz8NoRates')} onClick={() => { setOpen(false); onPick('8oz'); }}>{tc('unit8oz')}</button>
+        </span>
+      )}
+    </span>
+  );
 }
 
 // ---------- page ----------
@@ -1465,7 +1489,7 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
             {dirty && <span class="pill warn">{tc('unsaved')}</span>}
             <span class="spacer" />
             <button type="button" class="btn" onClick={() => void downloadWorkbook(work, l).catch((x) => setErr(errText(x)))}>{tc('downloadExcel')}</button>
-            <button type="button" class="btn" data-testid="approval-download" onClick={() => void downloadApprovalOf(work, l, fc).then((m) => { if (m) setErr(m); }).catch((x) => setErr(errText(x)))}>{tc('approvalDownload')}</button>
+            <ApprovalDownloadBtn testid="approval-download" can8oz={hasOz} onPick={(u) => void downloadApprovalOf(work, l, fc, u).then((m) => { if (m) setErr(m); }).catch((x) => setErr(errText(x)))} />
             {edit && <button type="button" class="btn" data-testid="cd-undo" disabled={busy || !past.length} title={tc('undo')} onClick={undo}>↶ {tc('undo')}</button>}
             {edit && <button type="button" class="btn" data-testid="cd-redo" disabled={busy || !future.length} title={tc('redo')} onClick={redo}>↷ {tc('redo')}</button>}
             {edit && <button type="button" class="btn" disabled={busy || !dirty} onClick={() => void save()}>{tc('save')}</button>}
@@ -1477,7 +1501,7 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
             <div class="banner ok cy-approval" data-testid="approval-banner">
               <b>{tc('approvalReady')}</b> {tc('approvalReadyHelp')}{' '}
               <PagoForecast ws={ws} period={period} fc={fc} onChange={setFc} />
-              <button type="button" class="btn primary" data-testid="approval-download-banner" onClick={() => void downloadApprovalOf(work, l, fc).then((m) => { if (m) setErr(m); }).catch((x) => setErr(errText(x)))}>{tc('approvalDownload')}</button>
+              <ApprovalDownloadBtn testid="approval-download-banner" primary can8oz={hasOz} onPick={(u) => void downloadApprovalOf(work, l, fc, u).then((m) => { if (m) setErr(m); }).catch((x) => setErr(errText(x)))} />
             </div>
           )}
           {err && <div class="alert" role="alert">{err}</div>}

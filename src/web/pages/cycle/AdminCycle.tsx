@@ -10,7 +10,7 @@ import { pago as pagoOf, yago as yagoOf } from '../../../shared/calc/periods';
 import { CalcTab } from './AdminCalc';
 import { TargetVariance } from './TargetVariance';
 import { AddCases } from './AddCases';
-import { downloadApprovalFor } from './CdPage';
+import { ApprovalDownloadBtn, downloadApprovalFor } from './CdPage';
 import { PagoForecast, usePagoFc } from './PagoForecast';
 import { WorkflowTab } from './AdminWorkflow';
 import * as T from '../../cycle/templates';
@@ -502,7 +502,7 @@ function SendStep({ ws, period, l, onDone, missing }: { ws: Workspace; period: s
             <div class="banner ok cy-approval" data-testid="admin-approval">
               <b>{tc('approvalAdmin')}</b>{' '}
               <PagoForecast ws={ws} period={period} fc={fc} onChange={setFc} />
-              <button type="button" class="btn primary" data-testid="admin-approval-download" onClick={() => void downloadApprovalFor(ws, period, fc).then((m) => { if (m) setErr(m); }).catch((x) => setErr(errText(x)))}>{tc('approvalDownload')}</button>
+              <ApprovalDownloadBtn testid="admin-approval-download" primary can8oz onPick={(u) => void downloadApprovalFor(ws, period, fc, u).then((m) => { if (m) setErr(m); }).catch((x) => setErr(errText(x)))} />
             </div>
           )}
           {cycle.shift && cycle.cdStatus === 'with_cd' && <div class="banner warn" data-testid="shift-with-cd">{tc('shiftWithCd')}</div>}
