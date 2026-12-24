@@ -116,6 +116,21 @@ describe('approval template: packs with no target', () => {
   });
 });
 
+describe('approval template: a merged pack', () => {
+  it("loses its old row (one row per pack), so its cases count once", () => {
+    // "Old Pack" is now CSD_CANS150 (as STING_240 is now CSD_CANS240).
+    const codes = new Map([['CSD_CANS150', 'CSD_CANS150'], ['Old Pack', 'CSD_CANS150'], ['CSD_SSPET400', 'CSD_SSPET400']]);
+    const r = fillApprovalTemplate(template(), {
+      period: '2027-01', target: { CSD_CANS150: 7, CSD_SSPET400: 5 }, yago: {}, pago: {}, plan: {},
+      channels: [{ label: 'TT DMM', g: { CSD_CANS150: 7, CSD_SSPET400: 5 } }], catOf: () => 'CSD', codeOf: (n) => codes.get(n) ?? null,
+    });
+    expect(r.removed).toEqual(['Old Pack']);
+    const s1 = strFromU8(unzipSync(r.data)['xl/worksheets/sheet1.xml']!);
+    expect(s1).not.toContain('Old Pack');
+    expect(r.check.first).toBe(12);
+  });
+});
+
 describe('approval template v2: YAGO by channel and the Mix sheet', () => {
   const str = ['Pack', 'New TARGET', 'YAGO Sales', 'PAGO Sales', 'AOP', 'CSD_CANS150', 'Water_500', 'Total CSD', 'TT DMM', 'MT', 'Total', 'DEPARTMENT',
     'FY 2025 Sales', 'PAGO Sales', 'YAGO Sales', 'DEC Target', 'YTD Nov Growth %', 'TT DMM - Ali', 'Other', 'Grand Total', 'CSD Target', 'DEC SOM'];

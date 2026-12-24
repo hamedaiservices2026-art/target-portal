@@ -192,7 +192,7 @@ export const CY = {
   recommended: ['Recommended', 'المقترح'],
   splitNeedsNt: ['Approve the New Target in GM Adjustment first.', 'اعتمد الهدف الجديد في تعديل المدير العام أولاً.'],
   viewCases: ['Cases', 'الكراتين'],
-  hideZero: ['Hide zero packs', 'إخفاء العبوات الصفرية'],
+  hideZero: ['Hide zero packs (no target, PAGO, YAGO or AOP)', 'إخفاء العبوات الصفرية (بلا هدف أو PAGO أو YAGO أو AOP)'],
   resetSplit: ['Reset to the share-of-mix split', 'إعادة التوزيع حسب حصة المزيج'],
   packsNotAdding: ['{n} packs don\'t add up to their New Target.', '{n} عبوة لا يساوي مجموعها الهدف الجديد.'],
   somFy: ['SOM full year', 'الحصة للسنة'],

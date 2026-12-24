@@ -214,6 +214,13 @@ function fileOrderRows(layout: FileRow[], packs: string[], cats: Map<string, Cat
  * Packs sold in the PAGO, YAGO or average-sales months with no target are listed with 0 (also in a target sent before
  * this rule): every table shows them and their sales. A split already made keeps them at 0 too.
  */
+/** Packs with PAGO, YAGO or AOP: "Hide zero packs" keeps them even with no target. */
+function refPacks(l: Loaded): Set<string> {
+  const out = new Set<string>();
+  for (const g of [l.bench.aopNow, l.bench.yagoSales, l.bench.pagoSales]) for (const [p, n] of Object.entries(g)) if (n) out.add(p);
+  return out;
+}
+
 function withSold(cd: CdWork | null, l: Loaded): CdWork | null {
   if (!cd) return cd;
   const p = l.cycle.period;
@@ -221,6 +228,8 @@ function withSold(cd: CdWork | null, l: Loaded): CdWork | null {
   const ms = [...new Set([pagoOf(p), yagoOf(p), ...Object.keys(l.bench.sales)])];
   const cats = catMap(l.org);
   const nt = withSalesPacks(cd.nt, l.bench.sales, ms, (x) => cats.has(x));
+  // A pack with an AOP this month is listed too, with no target.
+  for (const [x, n] of Object.entries(l.bench.aopNow)) if (n && !(x in nt) && cats.has(x)) nt[x] = 0;
   const added = Object.keys(nt).filter((x) => !(x in cd.nt));
   if (!added.length) return cd;
   const split = Object.keys(cd.splitNt).length > 0;
@@ -415,6 +424,7 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
   const editable = edit && !work.ntOk;
   const [byMo, flipMo] = useMonthCols();
   const [hideZero, setHideZero] = useState(true);
+  const refs = useMemo(() => refPacks(l), [l]);
   // Each pack's (and Total row's) share of its category total (typed in step 1, else its packs).
   const catTot = (c: string) => work.catFix?.[c] ?? packs.reduce((a, p) => a + ((cats.get(p) ?? 'LRB-Others') === c ? work.nt[p] ?? 0 : 0), 0);
   const shareOf = (list: string[], v: number) => {
@@ -499,7 +509,7 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
           ))}</div>;
         })()}
         {byMo && <SalesHistory period={l.cycle.period} sales={bench.sales} available={bench.available} testid="gm-hist" depts={histDepts(l, work)} target={(list) => sum(work.nt, list)}
-          rows={rows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0).map((r) => (r.kind === 'sub'
+          rows={rows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0 || refs.has(r.pack)).map((r) => (r.kind === 'sub'
             ? { key: r.label, label: r.label, list: r.packs, cls: `sub l${r.level}` } : { key: r.pack, label: <bdi>{r.pack}</bdi>, list: [r.pack], cls: '' }))} />}
         {over.size > 0 && <div class="banner bad" role="alert">{tc('overCapPacks', { n: over.size, cap: cap ?? 0, list: [...over].slice(0, 8).join(', ') })}</div>}
         <UndoBar />
@@ -511,7 +521,7 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
             <th class="num bench">AOP<div class="small muted">AOP {l.cycle.period}</div></th><th class="num">{tc('targetVsAop')}</th>
             <th class="num">{tc('uploadedCol')}</th>
           </tr></thead>
-          <tbody>{rows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0).map((r) => {
+          <tbody>{rows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0 || refs.has(r.pack)).map((r) => {
             if (r.kind === 'sub') {
               const nt = sum(work.nt, r.packs);
               return (
@@ -556,6 +566,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
   // vs PAGO / vs YAGO: the difference in % (default), or the PAGO / YAGO sales themselves.
   const [asPct, setAsPct] = useState(true);
   const [hideZero, setHideZero] = useState(true);
+  const refs = useMemo(() => refPacks(l), [l]);
   // Target by department: categories folded to their total row.
   const [folded, setFolded] = useState<Set<string>>(new Set());
   // The table by department's own "Show average sales, YAGO and PAGO" (off until ticked).
@@ -617,7 +628,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
     if (tot) catTotal.set(c, tot.label);
   }
   const isCatTotal = (r: CdRow) => r.kind === 'sub' && catTotal.get(catOfRow(r) ?? '') === r.label;
-  const rows = baseRows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0)
+  const rows = baseRows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0 || refs.has(r.pack))
     .filter((r) => { const c = catOfRow(r); return !c || !folded.has(c) || !catTotal.has(c) || isCatTotal(r); });
   // By category, then by pack: the CD types each pack's New Target in the table by department; each category's packs
   // must add up to the category total set in the category table (each Head's typed totals, else its packs now).

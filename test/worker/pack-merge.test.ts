@@ -49,3 +49,19 @@ describe('CSD_PET2000+ is CSD_PET2000', () => {
       .toEqual({ layout: [{ p: 'CSD_PET2000' }, { t: 'Total MSPET', of: ['CSD_PET1000', 'CSD_PET2000'] }] });
   });
 });
+
+describe('STING_250_SSPET is STING_250 and STING_240 is CSD_CANS240', () => {
+  it('adds the stored route sales (and their segment split), month files and cycles into the packs they are now', async () => {
+    await run(env.DB, `DELETE FROM settings WHERE key IN ('merge_sting250_v1', 'merge_sting240_v1')`);
+    await run(env.DB, `INSERT INTO data_routes(ws, kind, month, route_code, extra_json, values_json) VALUES ('ops', 'sales', '2040-03', 'R9', ?, ?)`,
+      JSON.stringify({ seg: { Wholesale: { STING_240: 2, CSD_CANS240: 1 } } }), JSON.stringify({ STING_250: 5, STING_250_SSPET: 3, STING_240: 2, CSD_CANS240: 1 }));
+    await run(env.DB, `INSERT INTO cycles(ws, period, settings_json, cd_status, cd_json, version, updated_at) VALUES ('ops', '2040-03', '{}', 'with_cd', ?, 1, 'x')`,
+      JSON.stringify({ nt: { STING_250_SSPET: 4, STING_250: 1, STING_240: 6 } }));
+    await mergePacksOnce(env.DB);
+    const r = await one<{ v: string; x: string }>(env.DB, `SELECT values_json AS v, extra_json AS x FROM data_routes WHERE month = '2040-03' AND route_code = 'R9'`);
+    expect(JSON.parse(r!.v)).toEqual({ STING_250: 8, CSD_CANS240: 3 });
+    expect(JSON.parse(r!.x)).toEqual({ seg: { Wholesale: { CSD_CANS240: 3 } } });
+    const c = await one<{ v: string }>(env.DB, `SELECT cd_json AS v FROM cycles WHERE period = '2040-03'`);
+    expect(JSON.parse(c!.v).nt).toEqual({ STING_250: 5, CSD_CANS240: 6 });
+  });
+});

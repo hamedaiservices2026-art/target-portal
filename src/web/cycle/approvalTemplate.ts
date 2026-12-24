@@ -479,6 +479,23 @@ export function fillApprovalTemplate(file: Uint8Array, inp: TemplateInput): Temp
         return { sx, out };
       };
       if (!packRows().out.some((x) => x.codes.length)) continue;
+      // A merged pack's old row (STING_240 next to CSD_CANS240, which it is now) goes: one row per pack.
+      {
+        const out = packRows().out.filter((x) => x.codes.length === 1);
+        const byCode = new Map<string, typeof out>();
+        for (const x of out) byCode.set(x.codes[0]!, [...(byCode.get(x.codes[0]!) ?? []), x]);
+        const drop: number[] = [];
+        for (const [code, list] of byCode) {
+          if (list.length < 2) continue;
+          const own = list.find((x) => squash(x.name) === squash(code)) ?? list[0]!;
+          for (const x of list) if (x !== own) drop.push(x.r);
+        }
+        for (const r of drop.sort((a, b) => b - a)) {
+          const x = out.find((y) => y.r === r)!;
+          moveRows(sh, h0.pack, r, false);
+          if (!removed.includes(x.name)) removed.push(x.name);
+        }
+      }
       // Rows with no pack of the target go (bottom up); a row left with one pack takes its name.
       for (const x of packRows().out.reverse()) {
         const keep = x.codes.filter((c) => want.has(c));
