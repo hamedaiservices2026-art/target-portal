@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanGroups, groupTotals, parseGroupsSheet } from '../../src/shared/calc/routeGroups';
+import { cleanGroups, groupTotals, parseGroupsBook, parseGroupsSheet } from '../../src/shared/calc/routeGroups';
 
 describe('commission groups', () => {
   const sheet = [
@@ -31,6 +31,16 @@ describe('commission groups', () => {
     ]);
     expect(r.noGroup).toEqual(['999']);
     expect(r.noTarget).toEqual([]);
+  });
+  it('a workbook: the sheet with the routes and their groups, whatever its place (other sheets skipped)', () => {
+    const r = parseGroupsBook([
+      { sheet: 'Total', data: [['PROPOSED ICM USER GROUP', 'Sales Target Category', 'SumCases'], ['C1', 'A', 13]] },
+      { sheet: 'List', data: [['Route Code', 'Column1'], [101, null]] },
+      { sheet: 'Routes', data: sheet },
+    ]);
+    expect(r.error).toBeNull();
+    expect(r.sheet).toBe('Routes');
+    expect(r.groups.types).toEqual(['City', 'Tellsell', 'Planners']);
   });
   it('cleans for saving: a deleted type leaves no group behind', () => {
     const { groups } = parseGroupsSheet(sheet);

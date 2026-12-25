@@ -18,7 +18,7 @@ export const emptyGroups = (): RouteGroups => ({ types: [], routes: {}, exclude:
 
 const text = (c: unknown): string => (c === null || c === undefined ? '' : String(c).trim());
 /** Columns of the commission file that are not group types. */
-const NOT_TYPE = /^(delivery\s*system|route(\s*code)?|kae|sales\s*target\s*category|pack|cases|sumcases|format|salesman.*|period|column\s*\d*)$/i;
+const NOT_TYPE = /^(delivery\s*system|route(\s*code)?|kae|sales\s*target\s*category|pack|cases|sumcases|amount|8\s*oz|format|salesman.*|period.*|creation\s*date.*|category|sub\s*category|column\s*\d*)$/i;
 
 /**
  * The mapping from a sheet like the commission file: a Route Code column and one column per group type (the
@@ -150,4 +150,21 @@ export function cleanGroups(m: RouteGroups): RouteGroups {
   const format: Record<string, string> = {};
   for (const [r, f] of Object.entries(m.format ?? {})) if (routes[r.trim()] && f.trim()) format[r.trim()] = f.trim();
   return { types, routes, exclude, format };
+}
+
+/**
+ * The mapping from a workbook: the sheet with a Route Code column and the most routes and group columns (the
+ * commission file holds other sheets, such as the Total of the groups).
+ */
+export function parseGroupsBook(sheets: { sheet: string; data: unknown[][] }[]): { groups: RouteGroups; sheet: string; error: string | null } {
+  let best: { groups: RouteGroups; sheet: string; error: string | null } | null = null;
+  let firstError: string | null = null;
+  for (const s of sheets) {
+    const r = parseGroupsSheet(s.data);
+    if (r.error) { firstError ??= r.error; continue; }
+    const score = Object.keys(r.groups.routes).length * 100 + r.groups.types.length;
+    const bs = best ? Object.keys(best.groups.routes).length * 100 + best.groups.types.length : -1;
+    if (score > bs) best = { ...r, sheet: s.sheet };
+  }
+  return best ?? { groups: emptyGroups(), sheet: '', error: firstError ?? 'No sheet with a Route Code column.' };
 }

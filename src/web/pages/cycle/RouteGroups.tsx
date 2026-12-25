@@ -7,12 +7,12 @@ import type { OrgDto } from '../../../worker/services/cycleData';
 import type { Workspace } from '../../../worker/auth';
 import { api } from '../../api';
 import { fmtNum, useLang } from '../../i18n';
-import { readSheet } from '../../excel';
+import { readSheets } from '../../excel';
 import { tc } from '../../cycle/i18n';
 import { useAsync } from '../../cycle/load';
 import { Section, writeWorkbook } from '../../cycle/ui';
 import { TableWrap } from '../../components/TableWrap';
-import { cleanGroups, emptyGroups, groupNames, groupOf, groupTotals, parseGroupsSheet, type RouteGroups, type TargetRow } from '../../../shared/calc/routeGroups';
+import { cleanGroups, emptyGroups, groupNames, groupOf, groupTotals, parseGroupsBook, type RouteGroups, type TargetRow } from '../../../shared/calc/routeGroups';
 
 type Loaded = { groups: RouteGroups | null; month: boolean; savedAt: string | null };
 
@@ -50,10 +50,11 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
     if (!f) return;
     setMsg(null);
     try {
-      const r = parseGroupsSheet(await readSheet(f));
+      const r = parseGroupsBook(await readSheets(f));
       if (r.error) { setMsg({ ok: false, text: r.error }); return; }
+      // The file replaces the groups: its group types, groups and routes (a portal's own, e.g. ABP's cities).
       setDraft(cleanGroups(r.groups));
-      setMsg({ ok: true, text: tc('rgRead', { routes: Object.keys(r.groups.routes).length, types: r.groups.types.length }) });
+      setMsg({ ok: true, text: tc('rgRead', { routes: Object.keys(r.groups.routes).length, types: r.groups.types.length, sheet: r.sheet, list: r.groups.types.join(', ') }) });
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
   };
   const put = async (path: string, groups: RouteGroups | null) => api('PUT', path, { groups: groups ? cleanGroups(groups) : null });

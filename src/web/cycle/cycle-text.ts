@@ -178,7 +178,7 @@ export const CY = {
   rgUpload: ['Upload the groups (Route Code + one column per group type)', 'رفع المجموعات (رمز المسار + عمود لكل نوع مجموعة)'],
   rgEdit: ['Edit groups', 'تعديل المجموعات'],
   rgHideEdit: ['Close the editor', 'إغلاق المحرر'],
-  rgRead: ['{routes} routes and {types} group types read. Check them, then Save.', 'تمت قراءة {routes} مسار و{types} نوع مجموعة. راجعها ثم احفظ.'],
+  rgRead: ['Sheet "{sheet}": {routes} routes and {types} group types ({list}). They replace the groups now; check them, then Save.', 'الورقة "{sheet}": {routes} مسار و{types} نوع مجموعة ({list}). تحل محل المجموعات الحالية؛ راجعها ثم احفظ.'],
   rgSaved: ['Groups saved.', 'تم حفظ المجموعات.'],
   rgSaveFirst: ['Save or cancel the changes first.', 'احفظ التغييرات أو ألغها أولاً.'],
   rgUnsaved: ['Unsaved changes to the groups: Save keeps them for the next months (and this month).', 'تغييرات غير محفوظة على المجموعات: الحفظ يبقيها للأشهر القادمة (ولهذا الشهر).'],
