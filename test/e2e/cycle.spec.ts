@@ -385,6 +385,19 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   expect(keys).toContain('G_TS|CSD_CANS150');
   expect(keys).not.toContain('G_TS|AquafinA_330');
   await expect(page.getByTestId('rg-month-copy')).toBeVisible();
+  // By group: a new City group, the route moved into it (it was in G_CITY), saved.
+  await page.getByTestId('rg-edit').click();
+  await page.getByTestId('rg-type-City').click();
+  await page.getByTestId('rg-new-group').fill('G_NEW');
+  await page.getByTestId('rg-add-group').click();
+  await expect(page.getByTestId('rg-group-routes')).toContainText('No routes yet');
+  await page.getByTestId('rg-only-free').uncheck();
+  await page.getByTestId('rg-pick-314023').check();
+  await page.getByTestId('rg-assign').click();
+  await expect(page.getByTestId('rg-group-routes')).toContainText('314023');
+  await page.getByTestId('rg-save').click();
+  await expect(page.getByTestId('rg-summary')).toContainText('G_NEW');
+  await expect(page.getByTestId('rg-summary')).not.toContainText('G_CITY');
   // Shift: Admin sends the split back to the CD after the send to the Heads; the CD lands on the split by department.
   await page.goto(`/admin/cycle/ops/${P}`);
   await page.getByTestId('shift-to-cd').click();

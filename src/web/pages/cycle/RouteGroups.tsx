@@ -32,6 +32,7 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [newRoute, setNewRoute] = useState('');
   const [newType, setNewType] = useState('');
+  const [view, setView] = useState<'group' | 'route'>('group');
   const target: TargetRow[] = useMemo(() => rows.map((r) => ({ route: String(r[2]), ds: String(r[1]), pack: String(r[4]), cases: Number(r[5]) || 0 })), [rows]);
   if (data.error) return <Section title={tc('rgTitle')}><div class="alert">{data.error}</div></Section>;
   if (!data.data) return <Section title={tc('rgTitle')}><p class="muted">{tc('loading')}</p></Section>;
@@ -131,6 +132,13 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
         </table></TableWrap>
       )}
       {edit && (
+        <div class="toolbar small" role="tablist">
+          <button type="button" role="tab" aria-selected={view === 'group'} class={`btn small${view === 'group' ? ' primary' : ''}`} data-testid="rg-view-group" onClick={() => setView('group')}>{tc('rgViewGroup')}</button>
+          <button type="button" role="tab" aria-selected={view === 'route'} class={`btn small${view === 'route' ? ' primary' : ''}`} data-testid="rg-view-route" onClick={() => setView('route')}>{tc('rgViewRoute')}</button>
+        </div>
+      )}
+      {edit && view === 'group' && <ByGroupEditor m={m} routes={allRoutes} dsOf={dsOf} change={change} />}
+      {edit && view === 'route' && (
         <>
           <h3>{tc('rgEditTitle')}</h3>
           <p class="muted small">{tc('rgEditHelp')}</p>
@@ -177,5 +185,112 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
         </>
       )}
     </Section>
+  );
+}
+
+/**
+ * The groups of one type, one at a time: rename or delete the group, see its routes (× takes one out), and tick
+ * routes in the list (search, delivery system, only routes with no group yet) to put them in the group.
+ */
+function ByGroupEditor({ m, routes, dsOf, change }: {
+  m: RouteGroups; routes: string[]; dsOf: Map<string, string>; change: (f: (x: RouteGroups) => void) => void;
+}) {
+  useLang();
+  const [type, setType] = useState(m.types[0] ?? '');
+  const [group, setGroup] = useState('');
+  const [made, setMade] = useState<Record<string, string[]>>({});
+  const [newGroup, setNewGroup] = useState('');
+  const [newType, setNewType] = useState('');
+  const [q, setQ] = useState('');
+  const [ds, setDs] = useState('');
+  const [onlyFree, setOnlyFree] = useState(true);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const t = m.types.includes(type) ? type : m.types[0] ?? '';
+  const names = [...new Set([...(groupNames(m)[t] ?? []), ...(made[t] ?? [])])].sort();
+  const g = names.includes(group) ? group : names[0] ?? '';
+  const inGroup = routes.filter((r) => m.routes[r]?.[t] === g);
+  const dss = [...new Set(routes.map((r) => dsOf.get(r) ?? '').filter(Boolean))].sort();
+  const shown = routes.filter((r) => m.routes[r]?.[t] !== g
+    && (!onlyFree || !m.routes[r]?.[t])
+    && (!ds || dsOf.get(r) === ds)
+    && (!q.trim() || r.toLowerCase().includes(q.trim().toLowerCase()) || (m.routes[r]?.[t] ?? '').toLowerCase().includes(q.trim().toLowerCase())));
+  const assign = (list: string[], to: string | null) => change((x) => {
+    for (const r of list) { const o = (x.routes[r] ??= {}); if (to) o[t] = to; else delete o[t]; }
+  });
+  const flip = (r: string) => { const n = new Set(picked); if (n.has(r)) n.delete(r); else n.add(r); setPicked(n); };
+  return (
+    <div class="rg-by-group" data-testid="rg-by-group">
+      <div class="toolbar small" role="tablist" aria-label={tc('rgType')}>
+        <b>{tc('rgType')}:</b>
+        {m.types.map((x) => <button key={x} type="button" role="tab" aria-selected={x === t} class={`btn small${x === t ? ' primary' : ''}`} data-testid={`rg-type-${x}`} onClick={() => { setType(x); setGroup(''); setPicked(new Set()); }}>{x}</button>)}
+        <input type="text" placeholder={tc('rgNewType')} aria-label={tc('rgNewType')} data-testid="rg-bg-new-type" value={newType} onInput={(e) => setNewType(e.currentTarget.value)} style={{ width: '10em' }} />
+        <button type="button" class="btn small" data-testid="rg-bg-add-type" disabled={!newType.trim() || m.types.includes(newType.trim())} onClick={() => { const n = newType.trim(); change((x) => { x.types.push(n); }); setType(n); setNewType(''); }}>{tc('rgAddType')}</button>
+      </div>
+      {!t ? <p class="muted small">{tc('rgNoTypes')}</p> : (
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(12em, 18em) 1fr', gap: '12px', alignItems: 'start' }}>
+          <div class="card" style={{ padding: '8px' }}>
+            <b class="small">{tc('rgGroupsOf', { type: t })}</b>
+            <ul style={{ listStyle: 'none', padding: 0, margin: '6px 0' }}>
+              {names.map((x) => (
+                <li key={x}>
+                  <button type="button" class={`btn small${x === g ? ' primary' : ''}`} style={{ width: '100%', textAlign: 'start', marginBottom: '4px' }} data-testid={`rg-group-${x}`} onClick={() => { setGroup(x); setPicked(new Set()); }}>
+                    {x} <span class="muted">({routes.filter((r) => m.routes[r]?.[t] === x).length})</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div class="toolbar small">
+              <input type="text" placeholder={tc('rgNewGroup')} aria-label={tc('rgNewGroup')} data-testid="rg-new-group" value={newGroup} onInput={(e) => setNewGroup(e.currentTarget.value)} style={{ width: '100%' }} />
+              <button type="button" class="btn small" data-testid="rg-add-group" disabled={!newGroup.trim() || names.includes(newGroup.trim())}
+                onClick={() => { const n = newGroup.trim(); setMade({ ...made, [t]: [...(made[t] ?? []), n] }); setGroup(n); setNewGroup(''); }}>{tc('rgAddGroup')}</button>
+            </div>
+          </div>
+          {g && (
+            <div class="card" style={{ padding: '8px' }}>
+              <div class="toolbar small">
+                <label>{tc('rgGroupName')} <input type="text" data-testid="rg-group-name" key={`${t}|${g}`} defaultValue={g} style={{ width: '14em' }}
+                  onChange={(e) => { const n = e.currentTarget.value.trim(); if (!n || n === g || names.includes(n)) return;
+                    change((x) => { for (const o of Object.values(x.routes)) if (o[t] === g) o[t] = n; });
+                    setMade({ ...made, [t]: (made[t] ?? []).map((y) => (y === g ? n : y)) }); setGroup(n); }} /></label>
+                <button type="button" class="btn small" data-testid="rg-delete-group" title={tc('rgDeleteGroupHelp')}
+                  onClick={() => { assign(inGroup, null); setMade({ ...made, [t]: (made[t] ?? []).filter((y) => y !== g) }); setGroup(''); }}>{tc('rgDeleteGroup')}</button>
+              </div>
+              <p class="small"><b>{tc('rgInGroup', { n: inGroup.length })}</b></p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }} data-testid="rg-group-routes">
+                {inGroup.length === 0 && <span class="muted small">{tc('rgGroupEmpty')}</span>}
+                {inGroup.map((r) => (
+                  <span key={r} class="pill" style={{ display: 'inline-flex', gap: '4px', alignItems: 'center' }}>
+                    <bdi>{r}</bdi><span class="muted small">{dsOf.get(r) ?? ''}</span>
+                    <button type="button" class="btn small" style={{ padding: '0 6px' }} aria-label={`${tc('rgTakeOut')} ${r}`} data-testid={`rg-out-${r}`} onClick={() => assign([r], null)}>×</button>
+                  </span>
+                ))}
+              </div>
+              <h4 style={{ margin: '12px 0 4px' }}>{tc('rgAddRoutesTo', { group: g })}</h4>
+              <div class="toolbar small">
+                <input type="search" placeholder={tc('rgSearch')} aria-label={tc('rgSearch')} data-testid="rg-search" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
+                <select aria-label={tc('rgDs')} value={ds} onChange={(e) => setDs(e.currentTarget.value)}>
+                  <option value="">{tc('rgAllDs')}</option>
+                  {dss.map((x) => <option key={x} value={x}>{x}</option>)}
+                </select>
+                <label><input type="checkbox" data-testid="rg-only-free" checked={onlyFree} onChange={(e) => setOnlyFree(e.currentTarget.checked)} /> {tc('rgOnlyFree', { type: t })}</label>
+                <button type="button" class="btn small" onClick={() => setPicked(new Set(shown))}>{tc('rgSelectShown', { n: shown.length })}</button>
+                <button type="button" class="btn small" disabled={!picked.size} onClick={() => setPicked(new Set())}>{tc('rgClear')}</button>
+                <button type="button" class="btn primary small" data-testid="rg-assign" disabled={!picked.size} onClick={() => { assign([...picked], g); setPicked(new Set()); }}>{tc('rgAssign', { n: picked.size, group: g })}</button>
+              </div>
+              <div style={{ maxHeight: '18em', overflow: 'auto', border: '1px solid #e4e7ec', borderRadius: '6px', padding: '4px' }} data-testid="rg-pick-list">
+                {shown.length === 0 && <span class="muted small">{tc('rgNothingShown')}</span>}
+                {shown.map((r) => (
+                  <label key={r} style={{ display: 'flex', gap: '8px', padding: '2px 4px' }}>
+                    <input type="checkbox" data-testid={`rg-pick-${r}`} checked={picked.has(r)} onChange={() => flip(r)} />
+                    <bdi style={{ minWidth: '6em' }}>{r}</bdi><span class="muted small" style={{ minWidth: '9em' }}>{dsOf.get(r) ?? ''}</span>
+                    <span class="small">{m.routes[r]?.[t] ? tc('rgNowIn', { group: m.routes[r]![t]! }) : ''}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
