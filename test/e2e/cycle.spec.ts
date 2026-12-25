@@ -398,6 +398,17 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await page.getByTestId('rg-save').click();
   await expect(page.getByTestId('rg-summary')).toContainText('G_NEW');
   await expect(page.getByTestId('rg-summary')).not.toContainText('G_CITY');
+  // Delete a group, then edit a route in the table view.
+  await page.getByTestId('rg-edit').click();
+  await page.getByTestId('rg-type-City').click();
+  await page.getByTestId('rg-del-group-G_NEW').click();
+  await expect(page.getByTestId('rg-group-G_NEW')).toHaveCount(0);
+  await page.getByTestId('rg-view-route').click();
+  await page.getByTestId('rg-route-314023').fill('314099');
+  await page.getByTestId('rg-route-314023').blur();
+  await expect(page.getByTestId('rg-route-314099')).toBeVisible();
+  await page.getByTestId('rg-del-314099').click();
+  await expect(page.getByTestId('rg-route-314099')).toHaveCount(0);
   // Shift: Admin sends the split back to the CD after the send to the Heads; the CD lands on the split by department.
   await page.goto(`/admin/cycle/ops/${P}`);
   await page.getByTestId('shift-to-cd').click();

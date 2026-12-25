@@ -474,7 +474,7 @@ export async function saveRouteGroups(db: D1Database, actorId: number, ws: Works
   for (const v of Object.values(routes)) {
     if (!v || typeof v !== 'object' || Array.isArray(v) || !Object.values(v as Obj).every((x) => typeof x === 'string' && x.length <= 100)) throw bad('each route maps group types to group names');
   }
-  const value = JSON.stringify({ groups: { types: g.types, routes, exclude: g.exclude ?? {}, format: (g as { format?: unknown }).format ?? {} }, savedAt: new Date().toISOString() });
+  const value = JSON.stringify({ groups: { types: g.types, routes, exclude: g.exclude ?? {}, format: (g as { format?: unknown }).format ?? {}, ds: (g as { ds?: unknown }).ds ?? {} }, savedAt: new Date().toISOString() });
   if (value.length > 1_500_000) throw bad('the mapping is too large');
   await batch(db, [
     db.prepare(`INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(key, value),

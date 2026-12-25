@@ -12,9 +12,11 @@ export type RouteGroups = {
   exclude?: Record<string, Record<string, string[]>>;
   /** route -> its Format in the commission file (Large, Small, Non-Retail, Wholesale). */
   format?: Record<string, string>;
+  /** route -> its Delivery System in the commission file (else the target's). */
+  ds?: Record<string, string>;
 };
 
-export const emptyGroups = (): RouteGroups => ({ types: [], routes: {}, exclude: {}, format: {} });
+export const emptyGroups = (): RouteGroups => ({ types: [], routes: {}, exclude: {}, format: {}, ds: {} });
 
 const text = (c: unknown): string => (c === null || c === undefined ? '' : String(c).trim());
 /** Columns of the commission file that are not group types. */
@@ -32,7 +34,9 @@ export function parseGroupsSheet(rows: unknown[][]): { groups: RouteGroups; erro
   const rc = h.findIndex((c) => /^route(\s*code)?$|^kae$/i.test(c));
   const pk = h.findIndex((c) => /^(sales\s*target\s*category|pack)$/i.test(c));
   const fm = h.findIndex((c) => /^format$/i.test(c));
+  const dc = h.findIndex((c) => /^delivery\s*system$/i.test(c));
   const format: Record<string, string> = {};
+  const dsOf: Record<string, string> = {};
   const typeCols = h.map((c, i) => [c, i] as const).filter(([c, i]) => c && i !== rc && i !== pk && !NOT_TYPE.test(c));
   if (!typeCols.length) return { groups: emptyGroups(), error: 'No group columns next to the Route Code.' };
   // route -> type -> group -> packs (or '*' when the sheet has no pack column).
@@ -43,6 +47,7 @@ export function parseGroupsSheet(rows: unknown[][]): { groups: RouteGroups; erro
     if (!route) continue;
     const pack = pk >= 0 ? text(r[pk]) : '*';
     if (fm >= 0 && text(r[fm]) && !format[route]) format[route] = text(r[fm]);
+    if (dc >= 0 && text(r[dc]) && !dsOf[route]) dsOf[route] = text(r[dc]);
     if (!packsOf.has(route)) packsOf.set(route, new Set());
     packsOf.get(route)!.add(pack);
     const byType = seen.get(route) ?? new Map<string, Map<string, Set<string>>>();
@@ -57,7 +62,7 @@ export function parseGroupsSheet(rows: unknown[][]): { groups: RouteGroups; erro
       s.add(pack);
     }
   }
-  const out: RouteGroups = { types: typeCols.map(([t]) => t), routes: {}, exclude: {}, format };
+  const out: RouteGroups = { types: typeCols.map(([t]) => t), routes: {}, exclude: {}, format, ds: dsOf };
   for (const [route, byType] of seen) {
     const all = packsOf.get(route)!;
     out.routes[route] = {};
@@ -149,7 +154,9 @@ export function cleanGroups(m: RouteGroups): RouteGroups {
   }
   const format: Record<string, string> = {};
   for (const [r, f] of Object.entries(m.format ?? {})) if (routes[r.trim()] && f.trim()) format[r.trim()] = f.trim();
-  return { types, routes, exclude, format };
+  const ds: Record<string, string> = {};
+  for (const [r, f] of Object.entries(m.ds ?? {})) if (routes[r.trim()] && f.trim()) ds[r.trim()] = f.trim();
+  return { types, routes, exclude, format, ds };
 }
 
 /**
@@ -167,4 +174,22 @@ export function parseGroupsBook(sheets: { sheet: string; data: unknown[][] }[]):
     if (score > bs) best = { ...r, sheet: s.sheet };
   }
   return best ?? { groups: emptyGroups(), sheet: '', error: firstError ?? 'No sheet with a Route Code column.' };
+}
+
+/** The mapping with a route renamed (its groups, packs left out, format and delivery system move with it). */
+export function renameRoute(m: RouteGroups, from: string, to: string): RouteGroups {
+  const x = structuredClone(m);
+  if (!to || to === from || x.routes[to]) return x;
+  for (const k of ['routes', 'exclude', 'format', 'ds'] as const) {
+    const o = x[k] as Record<string, unknown> | undefined;
+    if (o && from in o) { o[to] = o[from]; delete o[from]; }
+  }
+  return x;
+}
+
+/** The mapping without a route. */
+export function deleteRoute(m: RouteGroups, route: string): RouteGroups {
+  const x = structuredClone(m);
+  for (const k of ['routes', 'exclude', 'format', 'ds'] as const) { const o = x[k] as Record<string, unknown> | undefined; if (o) delete o[route]; }
+  return x;
 }
