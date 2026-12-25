@@ -1,7 +1,7 @@
 // Order and subtotal columns of the department target file (CD › Target by department).
 // ---------- order of the department target file ----------
 
-type DeptCol = { id: string; name: string; chans: string[] };
+type DeptCol = { id: string; name: string; chans: string[]; grp?: string };
 type FlatCol = { kind: 'cell'; d: DeptCol; c: string } | { kind: 'total'; label: string; cells: { d: string; c: string }[] };
 type HeadCol = { kind: 'dept'; d: DeptCol; span: number } | { kind: 'total'; label: string };
 
@@ -19,7 +19,11 @@ function familyOf(c: string, d: DeptCol): string {
  * channel of its own gets "Total <department>").
  */
 export function deptColumns(cols: DeptCol[], totalOf: (name: string) => string): { flat: FlatCol[]; heads: HeadCol[] } {
-  const cells = cols.flatMap((d) => d.chans.map((c) => ({ d, c, f: familyOf(c, d) })));
+  // Heads that share a department (the hierarchy file's Dep: SMALL FORMAT) get one subtotal: "Total SMALL FORMAT".
+  const grpN = new Map<string, number>();
+  for (const d of cols) if (d.grp) grpN.set(d.grp, (grpN.get(d.grp) ?? 0) + 1);
+  const fam = (c: string, d: DeptCol) => (d.grp && (grpN.get(d.grp) ?? 0) > 1 ? `g:${d.grp}` : familyOf(c, d));
+  const cells = cols.flatMap((d) => d.chans.map((c) => ({ d, c, f: fam(c, d) })));
   const count = new Map<string, number>();
   for (const x of cells) count.set(x.f, (count.get(x.f) ?? 0) + 1);
   const flat: FlatCol[] = [];
@@ -31,7 +35,7 @@ export function deptColumns(cols: DeptCol[], totalOf: (name: string) => string):
     else heads.push({ kind: 'dept', d: x.d, span: 1 });
     const next = cells[i + 1];
     if ((count.get(x.f) ?? 0) > 1 && (!next || next.f !== x.f)) {
-      const label = x.f === 'TT' ? 'Total TT' : x.f === 'MT' ? 'Total MT' : totalOf(x.d.name);
+      const label = x.f === 'TT' ? 'Total TT' : x.f === 'MT' ? 'Total MT' : x.f.startsWith('g:') ? `Total ${x.f.slice(2)}` : totalOf(x.d.name);
       flat.push({ kind: 'total', label, cells: cells.filter((y) => y.f === x.f).map((y) => ({ d: y.d.id, c: y.c })) });
       heads.push({ kind: 'total', label });
     }
@@ -57,14 +61,41 @@ export const sortChannels = (list: string[]) => list.map((c, i) => ({ c, i })).s
 /** The channels of the department target file, in its order (Total TT, Total MT and ABC are worked out). */
 export const STANDARD_CHANNELS = ['TT DMM', 'TT Outer', 'MT', 'MT SSV', 'MT Bulk', 'HoReCa', 'WS'];
 
-type OrgDept = { id: number; name: string; code: string; channels: { channel: string }[] };
+type OrgDept = { id: number; name: string; code: string; channels: { channel: string; grp?: string }[] };
+
+/** The shared department of a Head (its channels' group when it is not a TT / MT family name), or ''. */
+const sharedGrp = (d: OrgDept) => {
+  const g = (d.channels[0]?.grp ?? '').trim();
+  return g && !/^(tt|mt|horeca|ws|non.?retail|kam|kae)$/i.test(g) ? g : '';
+};
+
+/**
+ * The hierarchy file's Deps (SMALL FORMAT with five Heads…): each Dep with the channels of its Heads, in Head order.
+ * Empty when the portal has none (the ABC set-up with TT / MT channels).
+ */
+export function depGroups(depts: OrgDept[]): { dep: string; chans: string[] }[] {
+  const out = new Map<string, string[]>();
+  for (const d of depts) {
+    const g = sharedGrp(d);
+    if (!g) continue;
+    out.set(g, [...(out.get(g) ?? []), ...d.channels.map((c) => c.channel)]);
+  }
+  return [...out].map(([dep, chans]) => ({ dep, chans }));
+}
 
 /** Departments and their channels in the order of the department target file (one column per department without channels). */
 export function orderedDeptCols(depts: OrgDept[], none: string): DeptCol[] {
-  return depts
-    .map((d, i) => ({ id: String(d.id), name: d.name, i, chans: d.channels.length ? sortChannels(d.channels.map((c) => c.channel)) : [none] }))
-    .sort((a, b) => channelRank(a.chans[0]!) - channelRank(b.chans[0]!) || a.i - b.i)
-    .map(({ id, name, chans }) => ({ id, name, chans }));
+  const sorted = depts
+    .map((d, i) => ({ id: String(d.id), name: d.name, i, grp: sharedGrp(d), chans: d.channels.length ? sortChannels(d.channels.map((c) => c.channel)) : [none] }))
+    .sort((a, b) => channelRank(a.chans[0]!) - channelRank(b.chans[0]!) || a.i - b.i);
+  // Heads of one shared department stay together, where the first of them is.
+  const out: typeof sorted = [];
+  for (const x of sorted) {
+    if (out.includes(x)) continue;
+    out.push(x);
+    if (x.grp) for (const y of sorted) if (y !== x && y.grp === x.grp && !out.includes(y)) out.push(y);
+  }
+  return out.map(({ id, name, chans, grp }) => ({ id, name, chans, ...(grp ? { grp } : {}) }));
 }
 
 const isTotal = (s: string) => /^(total\b|abc$|grand total)/i.test(s.trim());

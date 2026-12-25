@@ -11,6 +11,7 @@ import { readSheet, writeXlsx } from '../excel';
 import { isolate, shownGenerated, stagePasswords, templateFor, type Generated } from '../importFlow';
 import { fmtNum, t, tf, useLang, type TextKey } from '../i18n';
 import { errText, TreeChangeBanner, type TreeChange } from './AdminBits';
+import { TableWrap } from './TableWrap';
 
 type Preview = { create: number; update: number; unchanged: number; issues: ImportIssue[]; pending?: PasswordOp[] };
 type Applied = { created: number; updated: number; unchanged: number; treeChange?: TreeChange | null; passwordsSet?: string[] };
@@ -40,7 +41,7 @@ function Issues({ issues, level }: { issues: ImportIssue[]; level: 'error' | 'wa
   return (
     <>
       <h3>{level === 'error' ? t('imErrorsTitle') : t('imWarningsTitle')}</h3>
-      <div class="tablewrap">
+      <TableWrap>
         <table class="ad-table issues">
           <thead><tr><th class="s">{t('imColRow')}</th><th class="s">{t('imColProblem')}</th></tr></thead>
           <tbody>
@@ -52,7 +53,7 @@ function Issues({ issues, level }: { issues: ImportIssue[]; level: 'error' | 'wa
             ))}
           </tbody>
         </table>
-      </div>
+      </TableWrap>
       {list.length > MAX_SHOWN && <p class="muted small">{tf('adMapMoreErrors', { n: fmtNum(list.length - MAX_SHOWN) })}</p>}
     </>
   );
@@ -215,7 +216,7 @@ export function ImportPanel({ kind, example = {}, onApplied }: {
             <div class="generated" data-testid="import-generated">
               <h3>{t('imGeneratedTitle')}</h3>
               <p class="banner warn">{t('imGeneratedNote')}</p>
-              <div class="tablewrap">
+              <TableWrap>
                 <table class="ad-table narrow-table">
                   <thead><tr><th class="s">{t('username')}</th><th class="s">{t('password')}</th></tr></thead>
                   <tbody>
@@ -227,7 +228,7 @@ export function ImportPanel({ kind, example = {}, onApplied }: {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableWrap>
               <div class="actions">
                 <button type="button" class="btn" onClick={() => void downloadPasswords(state.generated)}>{t('imGeneratedDownload')}</button>
               </div>

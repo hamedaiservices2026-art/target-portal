@@ -15,6 +15,10 @@ export type Env = {
   APP_URL?: string;
   /** Secret. Brevo API key; without it emails are only written to email_log. */
   BREVO_API_KEY?: string;
+  /** Secrets. Microsoft 365: the Azure app (Mail.Send) that sends from the MAIL_FROM mailbox; used before Brevo. */
+  MS_TENANT_ID?: string;
+  MS_CLIENT_ID?: string;
+  MS_CLIENT_SECRET?: string;
   /** Var. The single verified sender address (also used as reply-to). */
   MAIL_FROM?: string;
   /** Set per request: hands background work (email) to waitUntil so the response does not wait for it. */

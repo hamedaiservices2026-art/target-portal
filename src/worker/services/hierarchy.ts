@@ -154,8 +154,8 @@ export async function updateNode(
   if (Object.keys(changes).length === 0) return { node: before, treeChange: null };
 
   await writeBatch(db, [
-    db.prepare(`UPDATE nodes SET name = ?, parent_id = ?, manager_user_id = ? WHERE id = ?`)
-      .bind(after.name, after.parent_id, after.manager_user_id, id),
+    db.prepare(`UPDATE nodes SET name = ?, parent_id = ?, manager_user_id = ?, acting = CASE WHEN ? THEN ? ELSE acting END WHERE id = ?`)
+      .bind(after.name, after.parent_id, after.manager_user_id, managerChanges ? 1 : 0, body.acting === true ? 1 : 0, id),
     auditStatement(db, actorId, 'node.update', { nodeId: id }, { id, changes }),
   ], nodeConflict);
 

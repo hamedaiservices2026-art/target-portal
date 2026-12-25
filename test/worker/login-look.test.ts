@@ -85,3 +85,42 @@ describe('sign-in page background', () => {
     expect((await put(s, { background: image.id })).status).toBe(400);
   });
 });
+
+describe('portal name', () => {
+  const putName = (s: string, body: unknown) => SELF.fetch('http://x/api/admin/portal-name', {
+    method: 'PUT', headers: { 'content-type': 'application/json', cookie: `sid=${s}` }, body: JSON.stringify(body),
+  });
+  const name = async () => (await SELF.fetch('http://x/api/portal-name')).json();
+
+  it('is public, set by the admin only, trimmed, and empty goes back to the built-in name', async () => {
+    await run(env.DB, `DELETE FROM settings WHERE key = 'portal_name_json'`);
+    expect(await name()).toEqual({ en: '', ar: '', logo: null });
+    expect((await putName(await sid('mgr'), { en: 'X' })).status).toBe(403);
+    expect((await putName(await sid('adm'), { en: 'x'.repeat(61) })).status).toBe(400);
+    const res = await putName(await sid('adm'), { en: '  QA   Portal ', ar: 'بوابة' });
+    expect(res.status).toBe(200);
+    expect(await name()).toEqual({ en: 'QA Portal', ar: 'بوابة', logo: null });
+    await putName(await sid('adm'), { en: '', ar: '' });
+    expect(await name()).toEqual({ en: '', ar: '', logo: null });
+  });
+
+  it('the logo: uploaded by the admin, public, kept when the name changes, removed again', async () => {
+    const putLogo = (s: string, body: unknown) => SELF.fetch('http://x/api/admin/portal-logo', {
+      method: 'PUT', headers: { 'content-type': 'application/json', cookie: `sid=${s}` }, body: JSON.stringify(body),
+    });
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    expect((await putLogo(await sid('mgr'), { data: png })).status).toBe(403);
+    expect((await putLogo(await sid('adm'), { data: 'data:text/html;base64,AAAA' })).status).toBe(400);
+    const r = await (await putLogo(await sid('adm'), { data: png })).json() as { logo: string };
+    expect(r.logo).toMatch(/^[a-z0-9]{6,24}$/);
+    const img = await SELF.fetch(`http://x/api/portal-logo/${r.logo}`);
+    expect([img.status, img.headers.get('content-type')]).toEqual([200, 'image/png']);
+    await img.arrayBuffer();
+    await putName(await sid('adm'), { en: 'QA', ar: '' });
+    expect(((await name()) as { logo: string }).logo).toBe(r.logo);
+    expect(await (await putLogo(await sid('adm'), { data: null })).json()).toEqual({ en: 'QA', ar: '', logo: null });
+    const gone = await SELF.fetch(`http://x/api/portal-logo/${r.logo}`);
+    expect(gone.status).toBe(404);
+    await gone.arrayBuffer();
+  });
+});

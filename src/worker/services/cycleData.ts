@@ -6,13 +6,15 @@
 // as ONE JSON string by SQLite (json_group_array / json_group_object), so the
 // Worker never parses the stored values (CPU budget, docs/decisions.md).
 import type { Workspace } from '../auth';
-import { all, insertJsonStatement, MAX_INSERT_ROWS, one } from '../db';
+import { all, batch, insertJsonStatement, MAX_INSERT_ROWS, one } from '../db';
 import { auditStatement } from './audit';
 import { ApiError, bad, writeBatch, type Obj } from './masters';
+import { canonSub, PACK_ALIASES } from '../../shared/calc/packs';
+import { mergeAllPacks } from './packMerge';
 
 export const ROUTE_KINDS = ['sales', 'prev_target'] as const;
 export type RouteKind = (typeof ROUTE_KINDS)[number];
-export const MONTH_KINDS = ['new_target', 'aop', 'fy_target', 'dept_channel', 'aop_dept', 'target_upload'] as const;
+export const MONTH_KINDS = ['new_target', 'aop', 'fy_target', 'dept_channel', 'aop_dept', 'target_upload', 'ka_tt_sales'] as const;
 export type MonthKind = (typeof MONTH_KINDS)[number];
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -47,7 +49,8 @@ function packValues(v: unknown, where: string): Record<string, number> {
   for (const [k, n] of Object.entries(v as Obj)) {
     if (!k || k.length > 100) throw bad(`${where}: bad pack name`);
     if (typeof n !== 'number' || !Number.isFinite(n) || Math.abs(n) > MAX_VALUE) throw bad(`${where}: cases of ${k} must be a number`);
-    out[k] = n;
+    const pk = PACK_ALIASES[k] ?? k;
+    out[pk] = (out[pk] ?? 0) + n;
   }
   return out;
 }
@@ -130,8 +133,9 @@ export async function readRouteRows(db: D1Database, ws: Workspace, kindRaw: stri
 export async function saveMonthData(db: D1Database, actorId: number, ws: Workspace, body: Obj): Promise<{ month: string }> {
   const kind = monthKind(body.kind);
   const m = month(body.month);
-  const v = body.values;
-  if (!v || typeof v !== 'object' || Array.isArray(v)) throw bad('values must be an object');
+  if (!body.values || typeof body.values !== 'object' || Array.isArray(body.values)) throw bad('values must be an object');
+  // Merged packs (CSD_PET2000+ -> CSD_PET2000…) are stored under the pack they are now.
+  const v = mergeAllPacks(body.values);
   const json = JSON.stringify(v);
   if (json.length > MAX_MONTH_JSON) throw new ApiError(413, { error: 'too_many_rows', detail: 'the month data is too large' });
   await writeBatch(db, [
@@ -170,9 +174,13 @@ export async function dataStatus(db: D1Database, ws: Workspace): Promise<DataSta
 
 export type OrgDto = {
   depts: { id: number; code: string; name: string; sort: number; channels: { channel: string; grp: string }[] }[];
-  nodes: { id: number; deptId: number; parentId: number | null; name: string; managerUserId: number | null; managerName: string | null }[];
+  nodes: { id: number; deptId: number; parentId: number | null; name: string; managerUserId: number | null; managerName: string | null; managerEmpId?: string | null }[];
   leaves: { id: number; deptId: number; nodeId: number; routeCode: string; deliverySystem: string; label: string }[];
   packs: { code: string; grp: string; active: boolean; sort: number; sub?: string | null }[];
+  /** Customer segment (as in the sales file) -> MT channel ('MT', 'MT SSV', 'MT Bulk', or 'none'), as the Admin set it. */
+  segMap?: Record<string, string>;
+  /** Pack -> 8oz cases per case (8oz ÷ cases), as uploaded in Cycle setup › 8oz rates. */
+  oz8?: Record<string, number>;
 };
 
 /** The live hierarchy of one workspace, with channels and the pack master. */
@@ -180,14 +188,20 @@ export async function readOrg(db: D1Database, ws: Workspace): Promise<OrgDto> {
   const res = await db.batch([
     db.prepare(`SELECT id, code, name, sort FROM departments WHERE workspace = ? ORDER BY sort, code`).bind(ws),
     db.prepare(`SELECT c.dept_id, c.channel, c.grp FROM dept_channels c JOIN departments d ON d.id = c.dept_id WHERE d.workspace = ? ORDER BY c.dept_id, c.sort, c.channel`).bind(ws),
-    db.prepare(`SELECT n.id, n.dept_id, n.parent_id, n.name, n.manager_user_id, u.name AS manager_name FROM nodes n
+    db.prepare(`SELECT n.id, n.dept_id, n.parent_id, n.name, n.manager_user_id, u.name AS manager_name, u.employee_id AS manager_emp FROM nodes n
                 JOIN departments d ON d.id = n.dept_id LEFT JOIN users u ON u.id = n.manager_user_id
                 WHERE d.workspace = ? ORDER BY n.name, n.id`).bind(ws),
     db.prepare(`SELECT l.id, l.dept_id, l.node_id, l.route_code, l.delivery_system, l.label FROM leaves l
                 JOIN departments d ON d.id = l.dept_id WHERE d.workspace = ? ORDER BY l.route_code, l.id`).bind(ws),
     db.prepare(`SELECT code, grp, active, sort, sub FROM packs ORDER BY sort, code`),
+    db.prepare(`SELECT value FROM settings WHERE key = 'seg_map_json'`),
+    db.prepare(`SELECT value FROM settings WHERE key = 'oz8_json'`),
   ]);
-  const [depts, chans, nodes, leaves, packs] = res.map((r) => r.results as Obj[]);
+  const [depts, chans, nodes, leaves, packs, seg, oz] = res.map((r) => r.results as Obj[]);
+  let oz8: Record<string, number> = {};
+  try { const v = JSON.parse((oz?.[0]?.value as string | undefined) ?? '{}') as unknown; if (v && typeof v === 'object' && !Array.isArray(v)) oz8 = v as Record<string, number>; } catch { /* ignore */ }
+  let segMap: Record<string, string> = {};
+  try { const v = JSON.parse((seg?.[0]?.value as string | undefined) ?? '{}') as unknown; if (v && typeof v === 'object' && !Array.isArray(v)) segMap = v as Record<string, string>; } catch { /* ignore */ }
   return {
     depts: depts!.map((d) => ({
       id: d.id as number, code: d.code as string, name: d.name as string, sort: d.sort as number,
@@ -195,14 +209,55 @@ export async function readOrg(db: D1Database, ws: Workspace): Promise<OrgDto> {
     })),
     nodes: nodes!.map((n) => ({
       id: n.id as number, deptId: n.dept_id as number, parentId: n.parent_id as number | null, name: n.name as string,
-      managerUserId: n.manager_user_id as number | null, managerName: n.manager_name as string | null,
+      managerUserId: n.manager_user_id as number | null, managerName: n.manager_name as string | null, managerEmpId: (n.manager_emp as string | null) ?? null,
     })),
     leaves: leaves!.map((l) => ({
       id: l.id as number, deptId: l.dept_id as number, nodeId: l.node_id as number, routeCode: l.route_code as string,
       deliverySystem: l.delivery_system as string, label: l.label as string,
     })),
     packs: packs!.map((p) => ({ code: p.code as string, grp: p.grp as string, active: p.active === 1, sort: p.sort as number, sub: (p.sub as string | null) ?? null })),
+    segMap,
+    oz8,
   };
+}
+
+/** Cycle setup › 8oz rates: pack -> 8oz cases per case, replacing the rates saved before. */
+export async function setOz8(db: D1Database, actorId: number, body: Obj): Promise<{ oz8: Record<string, number> }> {
+  const m = body.rates;
+  if (!m || typeof m !== 'object' || Array.isArray(m)) throw bad('rates must be an object');
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(m as Obj)) {
+    const key = String(k).trim();
+    if (!key || key.length > 100) throw bad('pack codes must be 1 to 100 characters');
+    if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 1000) throw bad(`the rate of ${key} must be a number above 0`);
+    out[key] = v;
+  }
+  if (Object.keys(out).length > 1000) throw bad('at most 1000 packs');
+  await batch(db, [
+    db.prepare(`INSERT INTO settings(key, value) VALUES ('oz8_json', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(JSON.stringify(out)),
+    auditStatement(db, actorId, 'oz8.set', {}, { packs: Object.keys(out).length }),
+  ]);
+  return { oz8: out };
+}
+
+const SEG_ROLES = ['MT', 'MT SSV', 'MT Bulk', 'none'];
+/** Admin › Cycle setup › MT sales by customer segment: which MT channel each segment of the sales file counts in. */
+export async function setSegMap(db: D1Database, actorId: number, body: Obj): Promise<{ segMap: Record<string, string> }> {
+  const m = body.map;
+  if (!m || typeof m !== 'object' || Array.isArray(m)) throw bad('map must be an object');
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(m as Obj)) {
+    const key = String(k).trim();
+    if (!key || key.length > 100) throw bad('segment names must be 1 to 100 characters');
+    if (typeof v !== 'string' || !SEG_ROLES.includes(v)) throw bad(`the channel of ${key} must be one of ${SEG_ROLES.join(', ')}`);
+    out[key] = v;
+  }
+  if (Object.keys(out).length > 200) throw bad('at most 200 segments');
+  await batch(db, [
+    db.prepare(`INSERT INTO settings(key, value) VALUES ('seg_map_json', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(JSON.stringify(out)),
+    auditStatement(db, actorId, 'segmap.set', {}, { segMap: out }),
+  ]);
+  return { segMap: out };
 }
 
 // ---------- channels per Head (Admin > Department & channel targets > Channels per Head) ----------
@@ -216,14 +271,17 @@ export async function setChannels(db: D1Database, actorId: number, deptId: numbe
     const name = o.channel.trim();
     if (seen.has(name.toLowerCase())) throw bad(`channel ${name} is listed twice`);
     seen.add(name.toLowerCase());
-    const grp = typeof o.grp === 'string' ? o.grp.trim().slice(0, 30) : '';
+    const grp = typeof o.grp === 'string' ? o.grp.trim().slice(0, 30) : null;
     return { channel: name, grp, sort: i };
   });
   const dept = await one<{ id: number }>(db, `SELECT id FROM departments WHERE id = ?`, deptId);
   if (!dept) throw new ApiError(404, { error: 'not_found' });
   const before = await all<{ channel: string; grp: string }>(db, `SELECT channel, grp FROM dept_channels WHERE dept_id = ? ORDER BY sort, channel`, deptId);
+  // A list sent without groups keeps the Head's group (the hierarchy file's Dep, such as SMALL FORMAT).
+  const keptGrp = before.find((b) => b.grp)?.grp ?? '';
+  for (const c of channels) if (c.grp === null) c.grp = before.find((b) => b.channel === c.channel)?.grp ?? keptGrp;
   if (before.length === channels.length && before.every((b, i) => b.channel === channels[i]!.channel && b.grp === channels[i]!.grp)) {
-    return { channels: channels.map(({ channel, grp }) => ({ channel, grp })) };
+    return { channels: channels.map(({ channel, grp }) => ({ channel, grp: grp ?? '' })) };
   }
   await writeBatch(db, [
     db.prepare(`DELETE FROM dept_channels WHERE dept_id = ?`).bind(deptId),
@@ -233,7 +291,7 @@ export async function setChannels(db: D1Database, actorId: number, deptId: numbe
     ).bind(deptId, JSON.stringify(channels))] : []),
     auditStatement(db, actorId, 'dept.channels', {}, { deptId, channels, before: before.map((b, i) => ({ ...b, sort: i })) }),
   ], 'a channel name is already used by another Head of Department');
-  return { channels: channels.map(({ channel, grp }) => ({ channel, grp })) };
+  return { channels: channels.map(({ channel, grp }) => ({ channel, grp: grp ?? '' })) };
 }
 
 /** Workspace and order of a department (Admin > Departments). */
@@ -336,22 +394,44 @@ export async function listCdRoles(db: D1Database): Promise<{ userId: number; wor
 // ---------- pack sub categories (pack mapping file) ----------
 
 /** Pack -> {grp, sub} for every signed-in user (the distribution and summary screens group by them). */
-export async function packSubs(db: D1Database): Promise<Record<string, { grp: string; sub: string | null }>> {
-  const rows = await all<{ code: string; grp: string; sub: string | null }>(db, `SELECT code, grp, sub FROM packs ORDER BY sort, code`);
-  return Object.fromEntries(rows.map((r) => [r.code, { grp: r.grp, sub: r.sub }]));
+export async function packSubs(db: D1Database): Promise<Record<string, { grp: string; sub: string | null; comm: string | null }>> {
+  const rows = await all<{ code: string; grp: string; sub: string | null; comm: string | null }>(db, `SELECT code, grp, sub, comm FROM packs ORDER BY sort, code`);
+  return Object.fromEntries(rows.map((r) => [r.code, { grp: r.grp, sub: r.sub, comm: r.comm }]));
 }
 
-/** Sets the sub category of the packs listed (`{map: {code: sub}}`); packs not listed keep theirs. */
+/**
+ * Sets the sub category (`{map: {code: sub}}`) and/or the commission category (`{comm: {code: category}}`)
+ * of the packs listed; packs not listed keep theirs.
+ */
 export async function setPackSubs(db: D1Database, actorId: number, body: Obj): Promise<{ updated: number }> {
-  const raw = body.map;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw bad('map must be an object of pack to sub category');
+  const raw = body.map ?? {};
+  if (typeof raw !== 'object' || Array.isArray(raw) || raw === null) throw bad('map must be an object of pack to sub category');
+  const rawC = body.comm ?? {};
+  if (typeof rawC !== 'object' || Array.isArray(rawC) || rawC === null) throw bad('comm must be an object of pack to commission category');
+  const comm = Object.entries(rawC as Obj).map(([code, c]) => {
+    if (!code || code.length > 100) throw bad('bad pack code');
+    if (c !== null && (typeof c !== 'string' || c.trim().length > 60)) throw bad(`commission category of ${code} must be a text of at most 60 characters`);
+    return { code, comm: typeof c === 'string' && c.trim() ? c.trim() : null };
+  });
+  if (comm.length > 2000) throw bad('at most 2000 packs at once');
+  let commChanged = 0;
+  if (comm.length) {
+    const r = await writeBatch(db, [
+      db.prepare(
+        `UPDATE packs SET comm = (SELECT json_extract(value, '$.comm') FROM json_each(?1) WHERE json_extract(value, '$.code') = packs.code)
+         WHERE code IN (SELECT json_extract(value, '$.code') FROM json_each(?1))`,
+      ).bind(JSON.stringify(comm)),
+      auditStatement(db, actorId, 'packs.comm', {}, { count: comm.length }),
+    ], 'conflict');
+    commChanged = r[0]!.meta.changes ?? 0;
+  }
   const list = Object.entries(raw as Obj).map(([code, sub]) => {
     if (!code || code.length > 100) throw bad('bad pack code');
     if (sub !== null && (typeof sub !== 'string' || sub.trim().length > 40)) throw bad(`sub category of ${code} must be a text of at most 40 characters`);
-    return { code, sub: typeof sub === 'string' && sub.trim() ? sub.trim() : null };
+    return { code, sub: typeof sub === 'string' && sub.trim() ? canonSub(sub.trim()) : null };
   });
   if (list.length > 2000) throw bad('at most 2000 packs at once');
-  if (!list.length) return { updated: 0 };
+  if (!list.length) return { updated: commChanged };
   const res = await writeBatch(db, [
     db.prepare(
       `UPDATE packs SET sub = (SELECT json_extract(value, '$.sub') FROM json_each(?1) WHERE json_extract(value, '$.code') = packs.code)
@@ -359,5 +439,46 @@ export async function setPackSubs(db: D1Database, actorId: number, body: Obj): P
     ).bind(JSON.stringify(list)),
     auditStatement(db, actorId, 'packs.sub', {}, { count: list.length }),
   ], 'conflict');
-  return { updated: res[0]!.meta.changes ?? 0 };
+  return { updated: Math.max(res[0]!.meta.changes ?? 0, commChanged) };
+}
+
+// ---------- commission groups (Admin › Route targets › Final target by group) ----------
+
+const RG_KEY = (ws: string, period?: string) => `route_groups:${ws}${period ? `:${period}` : ''}`;
+
+/** The mapping of routes to commission groups: the month's own copy when it has one, else the standing one. */
+export async function readRouteGroups(db: D1Database, ws: Workspace, period?: string): Promise<{ groups: unknown; month: boolean; savedAt: string | null }> {
+  if (period) {
+    const m = await one<{ value: string }>(db, `SELECT value FROM settings WHERE key = ?`, RG_KEY(ws, period));
+    if (m) { const v = JSON.parse(m.value) as { groups: unknown; savedAt: string }; return { groups: v.groups, month: true, savedAt: v.savedAt ?? null }; }
+  }
+  const r = await one<{ value: string }>(db, `SELECT value FROM settings WHERE key = ?`, RG_KEY(ws));
+  if (!r) return { groups: null, month: false, savedAt: null };
+  const v = JSON.parse(r.value) as { groups: unknown; savedAt: string };
+  return { groups: v.groups, month: false, savedAt: v.savedAt ?? null };
+}
+
+/** Saves the standing mapping (period omitted), or the month's copy; body.groups null takes the month's copy away. */
+export async function saveRouteGroups(db: D1Database, actorId: number, ws: Workspace, period: string | undefined, body: Obj): Promise<{ ok: true }> {
+  const g = body.groups as { types?: unknown; routes?: unknown; exclude?: unknown } | null;
+  const key = RG_KEY(ws, period);
+  if (g === null) {
+    if (!period) throw bad('groups must be given');
+    await batch(db, [db.prepare(`DELETE FROM settings WHERE key = ?`).bind(key), auditStatement(db, actorId, 'routegroups.month.clear', {}, { ws, period })]);
+    return { ok: true };
+  }
+  if (!g || typeof g !== 'object' || !Array.isArray(g.types) || !g.routes || typeof g.routes !== 'object') throw bad('groups must have types and routes');
+  if (g.types.length > 50 || !g.types.every((t) => typeof t === 'string' && t.length <= 100)) throw bad('at most 50 group types of 100 characters');
+  const routes = g.routes as Record<string, unknown>;
+  if (Object.keys(routes).length > 20000) throw bad('at most 20000 routes');
+  for (const v of Object.values(routes)) {
+    if (!v || typeof v !== 'object' || Array.isArray(v) || !Object.values(v as Obj).every((x) => typeof x === 'string' && x.length <= 100)) throw bad('each route maps group types to group names');
+  }
+  const value = JSON.stringify({ groups: { types: g.types, routes, exclude: g.exclude ?? {}, format: (g as { format?: unknown }).format ?? {}, ds: (g as { ds?: unknown }).ds ?? {} }, savedAt: new Date().toISOString() });
+  if (value.length > 1_500_000) throw bad('the mapping is too large');
+  await batch(db, [
+    db.prepare(`INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(key, value),
+    auditStatement(db, actorId, period ? 'routegroups.month.save' : 'routegroups.save', {}, { ws, period: period ?? null, routes: Object.keys(routes).length, types: g.types.length }),
+  ]);
+  return { ok: true };
 }

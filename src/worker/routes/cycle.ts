@@ -7,13 +7,14 @@ import { requireUser, type AppEnv } from '../auth';
 import { h, p, type Ctx } from './handler';
 import { benchmarks, salesMonths, setSalesman } from '../services/benchmarks';
 import {
-  applyCalc, approveHeadAll, getCalc, getCycle, getProgress, headSummary, listCycles, myApprovals, recallFromCd, resendShifted, restartHead, shiftToCd, returnFromCd, revertCycle, returnHead,
-  saveCd, saveSettings, sendToCd, sendToHeadAll, setDeptTarget, submitCd,
+  addCases, applyCalc, deptPackCases, approveHeadAll, finalRoutes, getCalc, headUplift, headTt, headTtInfo, getCycle, getProgress, headSummary, listCycles, myApprovals, recallFromCd, resendShifted, restartHead, shiftToCd, returnFromCd, revertCycle, returnHead,
+  saveCd, saveSettings, sendToCd, sendToHeadAll, setDeptTarget, submitCd, startByCd,
 } from '../services/cycle';
 import {
   clearAllData, clearRouteMonths, dataStatus, month, listCdRoles, logUpload, packSubs, readMonthData, readOrg, readRouteRows, saveMonthData, setCdRoles, setPackSubs,
   setChannels, setDeptWorkspace, uploadRouteRows, workspace,
   setupHistory, undoSetupChange,
+  setSegMap, setOz8, readRouteGroups, saveRouteGroups,
 } from '../services/cycleData';
 import { forbidden, parseId } from '../services/masters';
 import { listNotifications, markRead } from '../services/notify';
@@ -47,6 +48,12 @@ cycle.get('/api/admin/rules', h(async (c, db) => c.json(await getRules(db))));
 cycle.put('/api/admin/rules', h(async (c, db, me, body) => c.json(await setRules(db, me, await body()))));
 cycle.get('/api/admin/mail', h(async (c, db) => c.json(await mailStatus(db, c.env))));
 cycle.put('/api/admin/mail', h(async (c, db, me, body) => c.json(await setMailOn(db, me, await body()))));
+cycle.get('/api/admin/route-groups/:ws', h(async (c, db) => c.json(await readRouteGroups(db, ws(c)))));
+cycle.put('/api/admin/route-groups/:ws', h(async (c, db, me, body) => c.json(await saveRouteGroups(db, me, ws(c), undefined, await body()))));
+cycle.get('/api/admin/route-groups/:ws/:period', h(async (c, db) => c.json(await readRouteGroups(db, ws(c), month(c.req.param('period'))))));
+cycle.put('/api/admin/route-groups/:ws/:period', h(async (c, db, me, body) => c.json(await saveRouteGroups(db, me, ws(c), month(c.req.param('period')), await body()))));
+cycle.put('/api/admin/oz8', h(async (c, db, me, body) => c.json(await setOz8(db, me, await body()))));
+cycle.put('/api/admin/seg-map', h(async (c, db, me, body) => c.json(await setSegMap(db, me, await body()))));
 cycle.post('/api/admin/user-emails', h(async (c, db, me, body) => c.json(await setUserEmails(db, me, await body()))));
 cycle.put('/api/admin/pack-place', h(async (c, db, me, body) => { const r = await setPackPlace(db, me, await body()); await syncPackSort(db); return c.json(r); }));
 cycle.put('/api/admin/approval-brand', h(async (c, db, me, body) => c.json(await setBrand(db, me, await body()))));
@@ -101,6 +108,10 @@ cycle.put('/api/admin/cycle/:ws/:period/dept-target', h(async (c, db, me, body) 
   return c.json({ ok: true });
 }));
 cycle.put('/api/admin/cycle/:ws/:period/calc', h(async (c, db, me, body) => c.json(await applyCalc(db, me, ws(c), per(c), await body()))));
+cycle.get('/api/admin/cycle/:ws/:period/heads/:deptId/pack-cases', h(async (c, db) =>
+  c.json(await deptPackCases(db, ws(c), per(c), parseId(p(c, 'deptId'))))));
+cycle.post('/api/admin/cycle/:ws/:period/heads/:deptId/add-cases', h(async (c, db, me, body) =>
+  c.json(await addCases(db, me, ws(c), per(c), parseId(p(c, 'deptId')), await body()))));
 cycle.post('/api/admin/cycle/:ws/:period/heads/:deptId/send', h(async (c, db, me) =>
   c.json(await sendToHeadAll(db, me, ws(c), per(c), parseId(p(c, 'deptId')), c.env))));
 cycle.post('/api/admin/cycle/:ws/:period/revert', h(async (c, db, me) => {
@@ -134,8 +145,10 @@ cycle.get('/api/cycle/:ws/:period', h(async (c, db) => c.json(await getCycle(db,
 cycle.get('/api/cycle/:ws/:period/progress', h(async (c, db) => c.json(await getProgress(db, c.var.user, ws(c), per(c)))));
 cycle.get('/api/cycle/:ws/:period/heads/:deptId/summary', h(async (c, db) =>
   c.json(await headSummary(db, c.var.user, ws(c), per(c), parseId(p(c, 'deptId'))))));
+cycle.get('/api/cycle/:ws/:period/final-routes', h(async (c, db) => c.json(await finalRoutes(db, c.var.user, ws(c), per(c)))));
 cycle.get('/api/cycle/:ws/:period/calc', h(async (c, db) => raw(c, await getCalc(db, c.var.user, ws(c), per(c)))));
 cycle.put('/api/cycle/:ws/:period/cd', h(async (c, db, _me, body) => c.json(await saveCd(db, c.var.user, ws(c), per(c), await body()))));
+cycle.post('/api/cycle/:ws/:period/cd/start', h(async (c, db, _me, body) => { await startByCd(db, c.var.user, ws(c), per(c), await body()); return c.json({ ok: true }); }));
 cycle.post('/api/cycle/:ws/:period/cd/submit', h(async (c, db) => c.json(await submitCd(db, c.var.user, ws(c), per(c)))));
 cycle.post('/api/cycle/:ws/:period/cd/return', h(async (c, db, _me, body) => {
   await returnFromCd(db, c.var.user, ws(c), per(c), await body());
@@ -143,6 +156,12 @@ cycle.post('/api/cycle/:ws/:period/cd/return', h(async (c, db, _me, body) => {
 }));
 cycle.post('/api/cycle/:ws/:period/heads/:deptId/approve', h(async (c, db) =>
   c.json({ ok: true, ...(await approveHeadAll(db, c.env, c.var.user, ws(c), per(c), parseId(p(c, 'deptId')))) })));
+cycle.get('/api/cycle/ka/:period/heads/:deptId/tt', h(async (c, db) =>
+  c.json(await headTtInfo(db, c.var.user, per(c), parseId(p(c, 'deptId')), c.req.query('months'), c.req.query('pct')))));
+cycle.post('/api/cycle/ka/:period/heads/:deptId/tt', h(async (c, db, _me, body) =>
+  c.json(await headTt(db, c.var.user, per(c), parseId(p(c, 'deptId')), await body()))));
+cycle.post('/api/cycle/ka/:period/heads/:deptId/uplift', h(async (c, db, _me, body) =>
+  c.json(await headUplift(db, c.var.user, per(c), parseId(p(c, 'deptId')), await body()))));
 cycle.post('/api/cycle/:ws/:period/heads/:deptId/return', h(async (c, db, _me, body) => {
   await returnHead(db, c.var.user, ws(c), per(c), parseId(p(c, 'deptId')), await body());
   return c.json({ ok: true });

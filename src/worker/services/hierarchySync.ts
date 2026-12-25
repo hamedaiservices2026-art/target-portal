@@ -19,7 +19,7 @@ import type { TreeChangeResult } from './flow';
 export const SYNC_MAX_ROWS = 20000;
 const NAME_MAX = 200;
 
-export type SyncRow = { head: string; manager: string; supervisor: string; route: string; ds: string | null; line: number; label?: string | null };
+export type SyncRow = { head: string; manager: string; supervisor: string; route: string; ds: string | null; line: number; label?: string | null; dep?: string | null };
 export type SyncProblem = { line: number | null; detail: string };
 export type SyncHead = {
   head: string;
@@ -57,7 +57,7 @@ function parseRows(raw: unknown): { rows: SyncRow[]; problems: SyncProblem[] } {
     const line = i + 2;
     if (!r || typeof r !== 'object' || Array.isArray(r)) return void problems.push({ line, detail: 'row must be an object' });
     const o = r as Obj;
-    const row: SyncRow = { head: str(o.head), manager: str(o.manager), supervisor: str(o.supervisor), route: str(o.route), ds: str(o.ds) || null, line };
+    const row: SyncRow = { head: str(o.head), manager: str(o.manager), supervisor: str(o.supervisor), route: str(o.route), ds: str(o.ds) || null, line, dep: str(o.dep).slice(0, 60) || null };
     const miss = (['head', 'route'] as const).filter((k) => !row[k]);
     if (miss.length) return void problems.push({ line, detail: `${miss.map((k) => (k === 'head' ? 'Channel Head' : 'Route Code')).join(' and ')} missing` });
     if ([row.head, row.manager, row.supervisor, row.route].some((x) => x.length > NAME_MAX)) return void problems.push({ line, detail: `names must be at most ${NAME_MAX} characters` });
@@ -246,6 +246,20 @@ export async function applyHierarchySync(
   }
   if (p.plan.problems.length) {
     throw new ApiError(400, { error: 'invalid_request', detail: `${p.plan.problems.length} problem(s); nothing was saved: ${p.plan.problems.slice(0, 5).map((x) => x.detail).join('; ')}` });
+  }
+  // The file's Dep column: Heads that share a department (SMALL FORMAT with four Heads) get it as their channel
+  // group, so the CD screens show them side by side with a "Total SMALL FORMAT". A Head with no channel gets one,
+  // named after the Head.
+  for (const h of p.plan.heads) {
+    const dep = p.rows.find((r) => norm(r.head) === norm(h.head) && r.dep)?.dep;
+    if (!dep || !h.deptId) continue;
+    const has = await one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM dept_channels WHERE dept_id = ?`, h.deptId);
+    if (has && has.n > 0) await db.prepare(`UPDATE dept_channels SET grp = ? WHERE dept_id = ?`).bind(dep, h.deptId).run();
+    else {
+      let name = h.head;
+      for (let i = 2; await one(db, `SELECT 1 AS x FROM dept_channels WHERE channel = ?`, name); i++) name = `${h.head} ${i}`;
+      await db.prepare(`INSERT INTO dept_channels(dept_id, channel, grp, sort) VALUES (?, ?, ?, 0)`).bind(h.deptId, name, dep).run();
+    }
   }
   const changes: TreeChangeResult[] = [];
   const keep = (t: TreeChangeResult | null) => { if (t) changes.push(t); };

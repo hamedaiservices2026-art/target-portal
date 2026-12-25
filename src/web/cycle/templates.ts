@@ -6,7 +6,8 @@ import { addMonths } from '../../shared/calc/periods';
 import type { Workspace } from '../../worker/auth';
 import { packKey } from '../../shared/calc/packs';
 import { subMap, type Org } from './compute';
-import { deptColumns, orderedDeptCols } from './deptOrder';
+import { kamNodes } from './kaTt';
+import { depGroups, deptColumns, orderedDeptCols } from './deptOrder';
 
 type Cell = { value: string | number; type?: unknown; fontWeight?: 'bold'; format?: string } | null;
 type Sheet = { sheet: string; data: Cell[][] };
@@ -77,8 +78,8 @@ const DEPT_LAYOUT: ({ pack: string } | { total: string; refs: string[]; cat?: 'C
   { total: 'Total CSD', refs: ['Total SSNR', 'Total MSPET', 'PMIX'], cat: 'CSD' },
   ...['AquafinA_200', 'AquafinA_330', 'AquafinA_500', 'AquafinA_1500', 'AquafinA_Sparkling_250', 'AquafinA_NRB_330', 'AquafinA_NRB_750'].map((pack) => ({ pack })),
   { total: 'Total Water', refs: ['AquafinA_200', 'AquafinA_330', 'AquafinA_500', 'AquafinA_1500', 'AquafinA_Sparkling_250', 'AquafinA_NRB_330', 'AquafinA_NRB_750'], cat: 'Water' },
-  ...['LIT_CANS150', 'LIT_CANS240', 'LIT_CANS310', 'LIT_CANS315', 'LIT_FSY'].map((pack) => ({ pack })),
-  { total: 'Total LIT', refs: ['LIT_CANS150', 'LIT_CANS240', 'LIT_CANS310', 'LIT_CANS315', 'LIT_FSY'] },
+  ...['LIT_CANS150', 'LIT_CANS240', 'LIT_CANS320', 'LIT_CANS315', 'LIT_FSY'].map((pack) => ({ pack })),
+  { total: 'Total LIT', refs: ['LIT_CANS150', 'LIT_CANS240', 'LIT_CANS320', 'LIT_CANS315', 'LIT_FSY'] },
   { pack: 'GATORADE' },
   { pack: 'MPLUS_NRB300' },
   { pack: 'Rockstar_185' },
@@ -171,6 +172,42 @@ export function newTargetByDept(org: Org, period: string): Promise<void> {
   return save(`new_target_by_pack_and_department_${period}.xlsx`, [channelGridSheet(org, 'New target', null)]);
 }
 
+/**
+ * The target by pack and Dep (ABP layout), sheet "Format": Packages | month on row 1, the Deps on row 2, the
+ * channel row under them (a Dep whose Heads have their own column names, such as MT and SSV, gets those and a
+ * TOTAL; any other Dep one TOTAL), then a grand TOTAL; a Total row at the bottom.
+ */
+export function newTargetByDep(org: Org, period: string): Promise<void> {
+  const deps = depGroups(org.depts);
+  const headName = new Set(org.depts.map((d) => d.name.toLowerCase()));
+  type Col = { dep: string; label: string; sums?: number[] };
+  const cols: Col[] = [];
+  for (const g of deps) {
+    const own = g.chans.filter((c) => !headName.has(c.toLowerCase()));
+    const first = cols.length + 1;
+    for (const c of own) cols.push({ dep: g.dep, label: c });
+    cols.push({ dep: own.length ? '' : g.dep, label: 'TOTAL', ...(own.length ? { sums: own.map((_, i) => first + i) } : {}) });
+  }
+  const depTotals = cols.map((c, i) => ({ c, i: i + 1 })).filter((x) => x.c.label === 'TOTAL').map((x) => x.i);
+  const month = new Date(`${period}-01T00:00:00Z`).toLocaleString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const data: Cell[][] = [];
+  data.push([bold('Packages'), bold(month)]);
+  data.push([null, ...cols.map((c, i) => (c.dep && (i === 0 || cols[i - 1]!.dep !== c.dep) ? bold(c.dep) : null)), bold('TOTAL')]);
+  data.push([null, ...cols.map((c) => bold(c.label)), bold('TOTAL')]);
+  const packs = templatePacks(org);
+  packs.forEach((p, k) => {
+    const row = 4 + k;
+    data.push([
+      str(p.code),
+      ...cols.map((c) => (c.sums ? formula(c.sums.map((i) => `${colName(i)}${row}`).join('+')) : num(0))),
+      formula(depTotals.map((i) => `${colName(i)}${row}`).join('+') || '0'),
+    ]);
+  });
+  const last = 3 + packs.length;
+  data.push([bold('Total'), ...Array.from({ length: cols.length + 1 }, (_, j) => ({ value: `SUM(${colName(j + 1)}4:${colName(j + 1)}${last})`, type: 'Formula', fontWeight: 'bold' as const }))]);
+  return save(`new_target_by_pack_and_dep_${period}.xlsx`, [{ sheet: 'Format', data }]);
+}
+
 /** Previous targets by department: one sheet per month (named like "Oct-26"), the 3 months before the target month. */
 export function deptChannelTargets(org: Org, period: string): Promise<void> {
   const sheets = [-3, -2, -1].map((k) => {
@@ -197,6 +234,19 @@ export function kaSales(org: Org, period: string): Promise<void> {
   }
   const head = ['Year', 'Year Month', 'MDM Name', 'MDM ID', 'KAM Name', 'KAM ID', 'KAE Name', 'KAE ID', 'Product Category', 'Sales Target Category', 'Total Invoiced Cases'];
   return save('key_account_sales_by_month.xlsx', [{ sheet: 'Sheet1', data: [[null], head.map(bold), ...rows] }]);
+}
+
+/** Key Accounts TT sales: Year Month, KAM ID, KAM Name, Sales Target Category, Cases: every KAM x every pack. */
+export function kaTtSales(org: Org, period: string): Promise<void> {
+  const months = [-3, -2, -1].map((k) => addMonths(period, k));
+  const packs = templatePacks(org);
+  const kams = kamNodes(org);
+  const rows: Cell[][] = [];
+  for (const m of months) for (const k of kams.length ? kams : [{ empId: '', name: '' }]) {
+    for (const p of packs) rows.push([str(m), str(k.empId ?? ''), str(k.name), str(p.code), num(0)]);
+  }
+  const head = ['Year Month', 'KAM ID', 'KAM Name', 'Sales Target Category', 'Cases'];
+  return save('key_account_tt_sales_by_kam.xlsx', [{ sheet: 'TT sales', data: [head.map(bold), ...rows] }]);
 }
 
 /** Key Accounts previous targets (the layout of "Key Account Target By month"): one row per month, KAE and pack. */

@@ -9,10 +9,10 @@ async function signIn(page: Page, user: { username: string; password: string }) 
   await page.getByRole('button', { name: 'Sign in' }).click();
 }
 
-test('the sign-in page shows the logo, the new name and background 1 by default', async ({ page }) => {
+test('the sign-in page shows the name and background 1 by default (no logo ships with the code)', async ({ page }) => {
   await page.goto('/login');
   await expect(page.getByTestId('login-bg-1')).toBeVisible();
-  await expect(page.locator('.login-badge img')).toHaveAttribute('src', '/login/logo.png');
+  await expect(page.locator('.login-badge')).toHaveCount(0);
   await expect(page.locator('.login-name')).toHaveText('Target Management');
   await expect(page).toHaveTitle('Target Management');
 });
@@ -71,4 +71,17 @@ test('the admin uploads a background, uses it for everyone, then deletes it', as
   await again.goto('/login');
   await expect(again.getByTestId('login-bg-1')).toBeVisible();
   await again.close();
+});
+
+test('the admin renames the portal; it shows in the top bar, the tab and the sign-in page', async ({ page }) => {
+  await page.goto('/admin/login-look');
+  await signIn(page, ADMIN);
+  const card = page.getByTestId('portal-name');
+  await card.getByTestId('pn-en').fill('QA Portal Name');
+  await card.getByTestId('pn-save').click();
+  await expect(page.locator('.topbar .logo')).toHaveText('QA Portal Name');
+  await expect(page).toHaveTitle('QA Portal Name');
+  await card.getByTestId('pn-en').fill('');
+  await card.getByTestId('pn-save').click();
+  await expect(page.locator('.topbar .logo')).toHaveText('Target Management');
 });

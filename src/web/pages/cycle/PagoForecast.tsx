@@ -13,6 +13,7 @@ import { loadRouteData, useAsync } from '../../cycle/load';
 import { total } from '../../cycle/compute';
 
 import { defaultFc, workingDays, type PagoFc } from '../../cycle/pagoFc';
+import { TableWrap } from '../../components/TableWrap';
 export { fcFactor, type PagoFc } from '../../cycle/pagoFc';
 
 const key = (ws: Workspace, period: string) => `pagoFc:${ws}:${period}`;
@@ -52,10 +53,10 @@ export function PagoForecast({ ws, period, fc, onChange }: { ws: Workspace; peri
             <label class="small">{tc('pfLeft')} <input type="number" min={0} max={31} value={fc.left} style={{ width: '4.5em' }} data-testid="pago-fc-left" onInput={(e) => onChange({ ...fc, left: num(e.currentTarget.value) })} /></label>
             <span class="small muted">{tc('pfWorking', { n: workingDays(pm) })}</span>
           </div>
-          <div class="tablewrap"><table class="ad-table cy-table" data-testid="pago-fc-table">
+          <TableWrap><table class="ad-table cy-table" data-testid="pago-fc-table">
             <thead><tr><th class="num">{tc('pfActual', { n: fc.done })}</th><th class="num">{tc('pfPerDay')}</th><th class="num">{tc('pfRest')}</th><th class="num">{tc('pfClosing')}</th></tr></thead>
             <tbody><tr><td class="num">{fmtNum(Math.round(actual))}</td><td class="num">{fmtNum(Math.round(perDay))}</td><td class="num">{fmtNum(Math.round(rest))}</td><td class="num tot"><b>{fmtNum(Math.round(actual + rest))}</b></td></tr></tbody>
-          </table></div>
+          </table></TableWrap>
         </>
       )}
     </div>

@@ -1,5 +1,6 @@
 /** Commercial Director submit check and final fit (handover section 5, step C). */
 import { fitAndRound } from './fit';
+import { largestRemainder } from '../rounding';
 
 export type PackCat = Map<string, string>;
 
@@ -21,6 +22,22 @@ export type CdWork = {
   colJ: Record<string, Record<string, number>>;
   /** Months the Commercial Director picked for the average sales (default: the cycle's months). */
   avgMonths?: string[];
+  /** Months for the split of each Head's category totals into packs (default: avgMonths). */
+  packMonths?: string[];
+  /**
+   * The category totals typed on the category table: dept -> channel -> category -> cases. They stay as typed
+   * when packs change in the table by pack (the difference shows as a variance) and the pack split keeps them.
+   */
+  catT?: Record<string, Record<string, Record<string, number>>>;
+  /**
+   * A category total typed on the category table (e.g. Total CSD): it stays as typed when a sub row (CAN, SSNR…)
+   * is changed by hand, and the table shows the cases left to reach it.
+   */
+  catFix?: Record<string, number>;
+  /** PAGO on the comparison columns: the sales (default), the forecast closing, or last month's target. */
+  pagoSrc?: 'sales' | 'fc' | 'target';
+  /** Sales contribution: (average sales + PAGO) ÷ 2 (default), or the average sales only. */
+  method?: 'mix' | 'avg' | 'sum';
 };
 
 /** Column J is in use when any department has a value in it (older cycles). */
@@ -93,3 +110,50 @@ export function cdFinal(work: CdWork, cats: PackCat, depts: string[]): Record<st
   return out;
 }
 
+
+/**
+ * Cases the Admin added to (or took from) a department after the CD's split (Change cases): the CD's work
+ * follows the department target, so the company New Target, the Admin's check and the approval template
+ * count them. Each department's change of a pack goes over its channels by their cases of the pack (else
+ * their whole cases, else the first channel). The work is returned unchanged when it already matches.
+ */
+export function cdFollowDept(work: CdWork, dept: Record<string, Record<string, number>> | null): CdWork {
+  if (!dept || Object.keys(work.dm ?? {}).length === 0) return work;
+  if (usesColJ(work)) {
+    // Older cycles (column J): the department target is a fit, so only the company New Target follows it.
+    const sums: Record<string, number> = Object.fromEntries(Object.keys(work.nt).map((p) => [p, 0]));
+    for (const g of Object.values(dept)) for (const [p, n] of Object.entries(g ?? {})) sums[p] = (sums[p] ?? 0) + n;
+    if (Object.keys(sums).every((p) => sums[p] === (work.nt[p] ?? 0))) return work;
+    return { ...work, nt: sums, splitNt: { ...sums } };
+  }
+  let dm: CdWork['dm'] | null = null;
+  for (const [d, want] of Object.entries(dept)) {
+    const chans = work.dm[d] ?? {};
+    const names = Object.keys(chans);
+    const packs = new Set([...Object.keys(want ?? {}), ...names.flatMap((c) => Object.keys(chans[c] ?? {}))]);
+    for (const p of packs) {
+      const have = names.reduce((s, c) => s + (chans[c]?.[p] ?? 0), 0);
+      const delta = Math.round((want?.[p] ?? 0) - have);
+      if (!delta) continue;
+      dm ??= JSON.parse(JSON.stringify(work.dm)) as CdWork['dm'];
+      const g = (dm[d] ??= {});
+      const list = names.length ? names : ['_'];
+      const byPack = list.map((c) => Math.max(0, g[c]?.[p] ?? 0));
+      const tots = list.map((c) => Object.values(g[c] ?? {}).reduce((a, b) => a + Math.max(0, b), 0));
+      const w = delta < 0 || byPack.some((x) => x > 0) ? byPack : tots.some((x) => x > 0) ? tots : list.map((_c, i) => (i === 0 ? 1 : 0));
+      const n = delta < 0 ? Math.min(-delta, byPack.reduce((a, b) => a + b, 0)) : delta;
+      if (n <= 0) continue;
+      const share = w.some((x) => x > 0) ? largestRemainder(list.map((c, i) => ({ key: c, value: w[i]! })), n) : { [list[0]!]: n };
+      for (const c of list) {
+        const x = share[c] ?? 0;
+        if (!x) continue;
+        const t = (g[c] ??= {});
+        t[p] = Math.max(0, (t[p] ?? 0) + (delta < 0 ? -x : x));
+      }
+    }
+  }
+  if (!dm) return work;
+  const nt: Record<string, number> = Object.fromEntries(Object.keys(work.nt).map((p) => [p, 0]));
+  for (const ch of Object.values(dm)) for (const g of Object.values(ch)) for (const [p, n] of Object.entries(g)) nt[p] = (nt[p] ?? 0) + n;
+  return { ...work, dm, nt, splitNt: { ...nt } };
+}

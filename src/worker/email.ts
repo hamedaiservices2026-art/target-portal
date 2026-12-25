@@ -18,9 +18,57 @@ async function logAll(env: Env, ds: Delivery[]): Promise<void> {
   } catch { /* logging must never break a request */ }
 }
 
+/** Microsoft 365 (Graph) is set up: the app's tenant, client and secret, and the mailbox it sends from. */
+export const graphReady = (env: Env) => !!(env.MS_TENANT_ID && env.MS_CLIENT_ID && env.MS_CLIENT_SECRET && env.MAIL_FROM);
+/** Any mail service is set up (Microsoft 365 first, else Brevo). */
+export const mailReady = (env: Env) => graphReady(env) || !!(env.BREVO_API_KEY && env.MAIL_FROM);
+
+// The Graph access token, kept while it is valid (about an hour) so each email does not sign in again.
+let graphToken: { key: string; token: string; until: number } | null = null;
+async function graphAccess(env: Env): Promise<string> {
+  const key = `${env.MS_TENANT_ID}|${env.MS_CLIENT_ID}`;
+  if (graphToken && graphToken.key === key && graphToken.until > Date.now() + 60_000) return graphToken.token;
+  const res = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(env.MS_TENANT_ID!)}/oauth2/v2.0/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: env.MS_CLIENT_ID!, client_secret: env.MS_CLIENT_SECRET!, scope: 'https://graph.microsoft.com/.default', grant_type: 'client_credentials' }).toString(),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) throw new Error(`token:${res.status}`);
+  const j = await res.json() as { access_token?: string; expires_in?: number };
+  if (!j.access_token) throw new Error('token:none');
+  graphToken = { key, token: j.access_token, until: Date.now() + (j.expires_in ?? 3600) * 1000 };
+  return j.access_token;
+}
+
+/** Sends from the company mailbox (MAIL_FROM) through Microsoft Graph. */
+async function deliverGraph(env: Env, msg: MailMsg, base: { to: string; subject: string }): Promise<Delivery> {
+  try {
+    let token: string;
+    try { token = await graphAccess(env); } catch (e) { return { ...base, result: 'failed', logged: `failed:${e instanceof Error && e.message.startsWith('token') ? e.message : 'token'}` }; }
+    const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(env.MAIL_FROM!)}/sendMail`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        message: { subject: msg.subject, body: { contentType: 'HTML', content: msg.html }, toRecipients: [{ emailAddress: { address: msg.to } }] },
+        saveToSentItems: false,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.status === 401) graphToken = null;
+    return res.status >= 200 && res.status < 300
+      ? { ...base, result: 'sent', logged: 'sent' }
+      : { ...base, result: 'failed', logged: `failed:${res.status}` };
+  } catch (e) {
+    const timeout = e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError');
+    return { ...base, result: 'failed', logged: timeout ? 'failed:timeout' : 'failed:error' };
+  }
+}
+
 /** One delivery attempt; never throws and never touches the database. */
 async function deliver(env: Env, msg: MailMsg): Promise<Delivery> {
   const base = { to: msg.to, subject: msg.subject };
+  if (graphReady(env)) return deliverGraph(env, msg, base);
   if (!(env.BREVO_API_KEY && env.MAIL_FROM)) return { ...base, result: 'logged', logged: 'logged' };
   try {
     const res = await fetch('https://api.brevo.com/v3/smtp/email', {
@@ -45,7 +93,7 @@ async function deliver(env: Env, msg: MailMsg): Promise<Delivery> {
   }
 }
 
-/** Sends through Brevo when configured, else only logs. Always writes email_log; never throws. */
+/** Sends through Microsoft 365 or Brevo when set up, else only logs. Always writes email_log; never throws. */
 export async function sendMail(env: Env, msg: MailMsg): Promise<MailResult> {
   const d = await deliver(env, msg);
   await logAll(env, [d]);

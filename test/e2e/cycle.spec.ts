@@ -31,6 +31,10 @@ test('admin opens a cycle, saves the rules, and reads the reports', async ({ pag
   await page.getByRole('button', { name: 'Save' }).first().click();
   await expect(page.getByRole('status').first()).toContainText('Saved');
   await expect(page.getByTestId('dept-setup').first()).toBeVisible();
+  // Threshold exceptions: Heads, managers and supervisors can be picked.
+  await page.getByRole('button', { name: 'Add exception' }).click();
+  await expect(page.getByTestId('exc-name').last().locator('optgroup[label="Supervisors"]')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Remove' }).last().click();
   // Target emails: on by default, can be turned off and on.
   const mail = page.getByTestId('mail-form');
   await expect(mail.getByTestId('mail-on')).toBeChecked();
@@ -52,6 +56,10 @@ test('admin opens a cycle, saves the rules, and reads the reports', async ({ pag
   await expect(page.getByText('Cycle opened')).toBeVisible();
   await page.getByRole('tab', { name: 'Summary' }).click();
   await expect(page.getByText('There is no department target for this month yet.')).toBeVisible();
+  // The CD dashboard filters by category, pack or commission category.
+  await page.getByRole('tab', { name: 'CD dashboard' }).click();
+  await page.getByTestId('cdd-by').selectOption('comm');
+  await expect(page.getByTestId('cdd-cat').locator('option').filter({ hasText: 'Not mapped' })).toHaveCount(1);
 });
 
 test('a Head sees the approvals page and the bell', async ({ page }) => {
@@ -101,6 +109,9 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await signIn(cd, 'head1', 'manager-pass-123', `/cd/ops/${P}`);
   await expect(cd.getByTestId('cd-page')).toBeVisible();
   await expect(cd.getByTestId('submit-reason')).toContainText('the New Target is not approved');
+  // Step 1: the target by category, then on to the target by pack.
+  await expect(cd.getByTestId('step-cat-table')).toContainText('Total CSD');
+  await cd.getByTestId('step-cat-next').click();
   await expect(cd.getByTestId('gm-table')).toContainText('CSD_CANS150');
   // Nothing changed yet: back to the uploaded target has nothing to do.
   await expect(cd.getByTestId('reset-to-uploaded')).toBeDisabled();
@@ -112,6 +123,8 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   // The CD changes a cell: only the cell changes, the pack's New Target stays and the Remaining shows the gap
   // (no submit until it is 0); the CSD target typed in the category table closes it.
   const cell = cd.getByLabel('CSD_CANS150 Presell – TT');
+  await cd.getByTestId('cd-dist-cat').check();
+  await cd.getByTestId('cd-nt-open').check();
   const csdTarget = cd.getByTestId('cd-by-category').getByLabel('CSD Target', { exact: true });
   const raise = async (n: string) => {
     await cell.fill(n);
@@ -144,18 +157,31 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(cell).toHaveValue(/^30$/);
   // The Total row of all categories.
   await expect(cd.getByTestId('cd-by-category').locator('tr.cd-cat-total')).toContainText('Total');
-  // Reset all categories: every pack back to the uploaded target.
+  // Reset all categories: a typed Total CSD stays and is split again by sales; Reset on the category drops it,
+  // and every pack is back to the uploaded target.
   await raise('500');
+  await expect(cd.getByTestId('reset-all-cat')).toBeEnabled();
+  await cell.fill('400');
+  await cell.press('Tab');
+  await cd.getByTestId('reset-all-cat').click();
+  await expect(csdTarget).toHaveValue(/^500$/);
+  await expect(cell).toHaveValue(/^500$/);
+  await cd.getByTestId('cat-reset-CSD').click();
+  await expect(cell).toHaveValue(/^30$/);
+  await expect(cd.getByTestId('reset-all-cat')).toBeDisabled();
+  // A change of the split by department only (the target stays): Reset all categories undoes it too.
+  await cell.fill('500');
+  await cell.press('Tab');
   await expect(cd.getByTestId('reset-all-cat')).toBeEnabled();
   await cd.getByTestId('reset-all-cat').click();
   await expect(cell).toHaveValue(/^30$/);
-  await expect(cd.getByTestId('reset-all-cat')).toBeDisabled();
+  await expect(cd.getByTestId('pack-rem-CSD_CANS150')).toHaveText('0');
   await raise('500');
   await cd.getByTestId('uplift-pct').fill('10');
   await cd.getByTestId('uplift-apply').click();
   await expect(cell).toHaveValue(/550/);
   // Saved, then changed: Reset on the category goes back to the saved numbers.
-  await cd.getByRole('button', { name: 'Save', exact: true }).click();
+  await cd.getByRole('button', { name: 'Save', exact: true }).first().click();
   await expect(cd.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
   await cell.fill('700');
   await cell.press('Tab');
@@ -173,8 +199,24 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(cd.getByTestId('pack-rem-CSD_CANS150')).toHaveText('0');
   await expect(csdTarget).toHaveValue(/551/);
   await raise('550');
-  // Avg sales / PAGO / YAGO columns can be hidden and shown again.
+  // A Head's category total typed stays when a pack changes below: the variance shows; Save and split by pack
+  // spreads the total typed over its packs again (and saves).
   const catTable = cd.getByTestId('cd-by-category');
+  const csdHead = catTable.getByRole('textbox', { name: /^CSD (?!Target)/ }).first();
+  await csdHead.fill('560');
+  await csdHead.press('Tab');
+  await expect(cell).toHaveValue(/^560$/);
+  await cell.fill('600');
+  await cell.press('Tab');
+  await expect(csdHead).toHaveValue(/^560$/);
+  await expect(catTable).toContainText('-40 in packs');
+  await cd.getByTestId('cd-save-split').click();
+  await expect(cd.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+  await expect(cell).toHaveValue(/^560$/);
+  await expect(catTable).not.toContainText('in packs');
+  await raise('550');
+  await expect(cd.getByTestId('split-method-dept')).toHaveValue('mix');
+  // Avg sales / PAGO / YAGO columns can be hidden and shown again.
   await expect(catTable.getByRole('columnheader', { name: 'PAGO' }).first()).toBeVisible();
   await cd.getByTestId('cd-cat-bench').uncheck();
   await expect(catTable.getByRole('columnheader', { name: 'PAGO' })).toHaveCount(0);
@@ -182,7 +224,11 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(catTable.getByRole('columnheader', { name: 'PAGO' }).first()).toBeVisible();
   await cd.getByRole('tab', { name: 'vs PAGO sales' }).click();
   await expect(cd.getByTestId('head-sales-cat')).toContainText('CSD');
-  await cd.getByRole('button', { name: 'Approve and return to Admin' }).click();
+  // vs PAGO: in % (default) or the PAGO sales themselves.
+  await expect(cd.getByTestId('cd-view-pct')).toBeChecked();
+  await cd.getByTestId('cd-view-abs').check();
+  await expect(cd.getByTestId('dept-table')).toBeVisible();
+  await cd.getByRole('button', { name: 'Approve and return to Admin' }).first().click();
   await expect(cd.getByTestId('cd-status')).toHaveText('Submitted by the Commercial Director');
   // After the approval: the approval template for signing.
   await expect(cd.getByTestId('approval-banner')).toBeVisible();
@@ -192,7 +238,7 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await cd.getByTestId('pago-fc-done').fill('21');
   await cd.getByTestId('pago-fc-left').fill('4');
   await expect(cd.getByTestId('pago-fc-table')).toBeVisible();
-  const [dl] = await Promise.all([cd.waitForEvent('download'), cd.getByTestId('approval-download-banner').click()]);
+  const [dl] = await Promise.all([cd.waitForEvent('download'), cd.getByTestId('approval-download-banner').click().then(() => cd.getByTestId('approval-download-banner-cases').click())]);
   const xlsx = testInfo.outputPath('approval.xlsx');
   await dl.saveAs(xlsx);
   const sheets = await readSheet(xlsx, 'By Manager').then(() => true).catch(() => false);
@@ -215,11 +261,21 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   expect(put.status()).toBe(403); // the CD can't set it; the admin can
   const putA = await page.request.put('/api/admin/approval-template', { data: { name: 'mine.xlsx', data: Buffer.from(tplZip).toString('base64') } });
   expect(putA.ok()).toBe(true);
-  const [dl2] = await Promise.all([cd.waitForEvent('download'), cd.getByTestId('approval-download-banner').click()]);
+  const [dl2] = await Promise.all([cd.waitForEvent('download'), cd.getByTestId('approval-download-banner').click().then(() => cd.getByTestId('approval-download-banner-cases').click())]);
   expect(dl2.suggestedFilename()).toBe(`Target_For_Approval_${P}.xlsx`);
   const filled = unzipSync(new Uint8Array(await (await import('node:fs/promises')).readFile(await dl2.path())));
   expect(strFromU8(filled['xl/workbook.xml']!)).toContain('name="June"');
   expect(strFromU8(filled['xl/worksheets/sheet1.xml']!)).toContain('<c r="C2"><v>550</v></c>');
+  // In 8oz: the same template with every pack times its 8oz rate.
+  const oz = await page.request.put('/api/admin/oz8', { data: { rates: { CSD_CANS150: 2 } } });
+  expect(oz.ok()).toBe(true);
+  await cd.reload();
+  await cd.getByTestId('approval-download-banner').click();
+  const [dl3] = await Promise.all([cd.waitForEvent('download'), cd.getByTestId('approval-download-banner-8oz').click()]);
+  expect(dl3.suggestedFilename()).toBe(`Target_For_Approval_${P}_8oz.xlsx`);
+  const filled8 = unzipSync(new Uint8Array(await (await import('node:fs/promises')).readFile(await dl3.path())));
+  expect(strFromU8(filled8['xl/worksheets/sheet1.xml']!)).toContain('<c r="C2"><v>1100</v></c>');
+  await page.request.put('/api/admin/oz8', { data: { rates: {} } });
   await page.request.put('/api/admin/approval-template', { data: { data: null } });
 
   // Admin calculates the route targets, applies them and sends to the Head.
@@ -237,7 +293,15 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await page.getByTestId('apply-upload').click();
   await expect(page.getByTestId('calc-applied')).toContainText(/Applied for \d+ Heads/);
   await page.getByTestId('src-system').check();
-  await page.getByRole('button', { name: 'Calculate target on route by pack' }).click();
+  // The calculator opens on the targets applied (here the uploaded file); Recalculate starts a new calculation.
+  await expect(page.getByTestId('calc-saved')).toBeVisible();
+  await expect(page.getByTestId('apply-calc')).toHaveCount(0);
+  await page.getByTestId('calc-run').click();
+  await expect(page.getByTestId('calc-saved')).toHaveCount(0);
+  // All departments: every Head's tree in one table (one Excel download with every route).
+  const one = await page.getByTestId('contribution-cat').locator('tbody tr').count();
+  await page.getByTestId('calc-dept').selectOption('all');
+  expect(await page.getByTestId('contribution-cat').locator('tbody tr').count()).toBeGreaterThanOrEqual(one);
   await expect(page.getByText('Matches').first()).toBeVisible();
   // The export is the MTFL file.
   const [dlM] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export target (MTFL)' }).click()]);
@@ -265,6 +329,86 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(item).toContainText('Approved');
   await cd.getByTestId('bell').click();
   await expect(cd.getByRole('dialog', { name: 'Notifications' })).toContainText(P);
+  // Admin adds cases to the department already with its team.
+  await page.goto(`/admin/cycle/ops/${P}`);
+  await page.getByRole('tab', { name: 'Send to Heads' }).click();
+  const hr = page.getByTestId('head-row').filter({ hasText: 'Head TT' });
+  await hr.getByTestId('ac-open').click();
+  const acIn = page.getByTestId('add-cases').getByTestId('ac-input').first();
+  await expect(acIn).not.toHaveValue('');
+  const was = Number(await acIn.inputValue());
+  await acIn.fill(String(was + 7));
+  await expect(page.getByTestId('add-cases').getByTestId('ac-diff').first()).toHaveText('+7');
+  await page.getByTestId('ac-add').click();
+  await page.getByTestId('ac-confirm').click();
+  await expect(page.getByTestId('ac-done')).toContainText('by +7 cases');
+  // The variance table: sent vs after the split, by level and by category, pack or commission category.
+  await page.goto(`/admin/cycle/ops/${P}?tab=routes`);
+  const tv = page.getByTestId('tv-table');
+  await expect(tv).toBeVisible();
+  await expect(tv.getByTestId('tv-row').first()).toBeVisible();
+  await page.getByRole('tab', { name: 'Department' }).click();
+  await page.getByTestId('tv-by').selectOption('cat');
+  await expect(tv.getByTestId('tv-row').filter({ hasText: 'CSD' }).first()).toBeVisible();
+  await page.getByTestId('tv-by').selectOption('comm');
+  await expect(tv.getByTestId('tv-row').first()).toBeVisible();
+  // Compared with what the manager handed down, with a total per team.
+  await page.getByTestId('tv-by').selectOption('total');
+  await page.locator('section.cy-section').filter({ has: tv }).getByRole('tab', { name: 'Manager', exact: true }).click();
+  await page.getByTestId('tv-cmp').selectOption('parent');
+  await expect(tv.locator('thead')).toContainText('From manager');
+  await expect(tv.getByTestId('tv-subtotal').first()).toBeVisible();
+  // A team with no supervisors still counts at the Supervisor level, so every level has the same total.
+  const totalAt = async () => (await tv.locator('tfoot td').nth(2).innerText()).trim();
+  const managerTotal = await totalAt();
+  await page.locator('section.cy-section').filter({ has: tv }).getByRole('tab', { name: 'Supervisor', exact: true }).click();
+  await expect(tv.getByTestId('tv-row').filter({ hasText: 'Routes directly under' }).first()).toBeVisible();
+  expect(await totalAt()).toBe(managerTotal);
+  // Final target by group: the groups uploaded (one row per route and pack; Tellsell leaves AquafinA_330 out), saved,
+  // then the download adds the final route targets up per group and pack.
+  await expect(page.getByTestId('rg-empty')).toBeVisible();
+  const { default: writeG } = await import('write-excel-file/node');
+  const gx = await (writeG as unknown as (d: unknown) => { toBuffer: () => Promise<Buffer> })([
+    ['Delivery System', 'Route Code', 'City', 'Tellsell', 'Sales Target Category', 'Cases', 'Format'],
+    ['Presell – TT', 314023, 'G_CITY', 'G_TS', 'CSD_CANS150', 1, 'Small'], ['Presell – TT', 314023, 'G_CITY', null, 'AquafinA_330', 1, 'Small'],
+  ].map((r) => r.map((value) => (value === null ? null : { value })))).toBuffer();
+  await page.getByTestId('rg-file').setInputFiles({ name: 'groups.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: gx });
+  await page.getByTestId('rg-save').click();
+  await expect(page.getByTestId('rg-summary')).toContainText('G_TS');
+  const [gdl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('rg-download').click()]);
+  const gfile = testInfo.outputPath('groups-total.xlsx');
+  await gdl.saveAs(gfile);
+  const gt = await readSheet(gfile, 'Total');
+  expect(gt[0]).toEqual(['PROPOSED ICM USER GROUP', 'Sales Target Category', 'SumCases']);
+  const keys = gt.slice(1).map((r) => `${r[0]}|${r[1]}`);
+  expect(keys).toContain('G_CITY|CSD_CANS150');
+  expect(keys).toContain('G_TS|CSD_CANS150');
+  expect(keys).not.toContain('G_TS|AquafinA_330');
+  await expect(page.getByTestId('rg-month-copy')).toBeVisible();
+  // By group: a new City group, the route moved into it (it was in G_CITY), saved.
+  await page.getByTestId('rg-edit').click();
+  await page.getByTestId('rg-type-City').click();
+  await page.getByTestId('rg-new-group').fill('G_NEW');
+  await page.getByTestId('rg-add-group').click();
+  await expect(page.getByTestId('rg-group-routes')).toContainText('No routes yet');
+  await page.getByTestId('rg-only-free').uncheck();
+  await page.getByTestId('rg-pick-314023').check();
+  await page.getByTestId('rg-assign').click();
+  await expect(page.getByTestId('rg-group-routes')).toContainText('314023');
+  await page.getByTestId('rg-save').click();
+  await expect(page.getByTestId('rg-summary')).toContainText('G_NEW');
+  await expect(page.getByTestId('rg-summary')).not.toContainText('G_CITY');
+  // Delete a group, then edit a route in the table view.
+  await page.getByTestId('rg-edit').click();
+  await page.getByTestId('rg-type-City').click();
+  await page.getByTestId('rg-del-group-G_NEW').click();
+  await expect(page.getByTestId('rg-group-G_NEW')).toHaveCount(0);
+  await page.getByTestId('rg-view-route').click();
+  await page.getByTestId('rg-route-314023').fill('314099');
+  await page.getByTestId('rg-route-314023').blur();
+  await expect(page.getByTestId('rg-route-314099')).toBeVisible();
+  await page.getByTestId('rg-del-314099').click();
+  await expect(page.getByTestId('rg-route-314099')).toHaveCount(0);
   // Shift: Admin sends the split back to the CD after the send to the Heads; the CD lands on the split by department.
   await page.goto(`/admin/cycle/ops/${P}`);
   await page.getByTestId('shift-to-cd').click();
@@ -284,9 +428,11 @@ test('admin sets the department columns of the CD screen', async ({ page }) => {
   await page.getByRole('button', { name: 'Open the cycle' }).click();
   const step = page.getByTestId('dept-columns');
   await expect(step).toBeVisible();
-  const boxes = step.locator('tbody tr').first().getByRole('checkbox');
-  await boxes.nth(1).check(); // TT Outer
-  await boxes.nth(0).check(); // TT DMM
+  // Only the channels in use are listed: a column is added by name.
+  for (const c of ['TT DMM', 'TT Outer']) { await step.getByTestId('dc-new-col').fill(c); await step.getByTestId('dc-add-col').click(); }
+  const row = step.locator('tbody tr').first();
+  await row.getByRole('checkbox', { name: /TT Outer$/ }).check();
+  await row.getByRole('checkbox', { name: /TT DMM$/ }).check();
   await step.getByTestId('dc-save').click();
   await expect(step.getByRole('status')).toContainText('Saved');
   await expect(step.getByTestId('dc-order')).toContainText(/TT DMM · TT Outer · .*Total TT/);
