@@ -2,7 +2,7 @@ import { env } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { run } from '../../src/worker/db';
 import { attrSales } from '../../src/worker/services/salesAttr';
-import { readOrg, setOz8, setSegMap } from '../../src/worker/services/cycleData';
+import { readOrg, readRouteGroups, saveRouteGroups, setOz8, setSegMap } from '../../src/worker/services/cycleData';
 
 describe('YAGO sales of the people assigned to a channel (approval template only)', () => {
   it('returns the assigned KA and unmapped Operation codes of that month, nothing else', async () => {
@@ -34,5 +34,22 @@ describe('8oz rates', () => {
     await setOz8(env.DB, 9902, { rates: { CSD_CANS330: 1.3949, PMIX: 20 } });
     expect((await readOrg(env.DB, 'ops')).oz8).toEqual({ CSD_CANS330: 1.3949, PMIX: 20 });
     await expect(setOz8(env.DB, 9902, { rates: { CSD_CANS330: 0 } })).rejects.toThrow(/above 0/);
+  });
+});
+
+describe('commission groups mapping', () => {
+  it('saves the standing groups and a month copy; the month reads its copy until it is taken away', async () => {
+    await run(env.DB, `INSERT INTO users(id, username, name, pw_hash, pw_salt, role, lang) VALUES (9903, 'rgadm', 'Rg Adm', 'h', 's', 'admin', 'en')`);
+    const g = { types: ['City'], routes: { 101: { City: 'C1' } }, exclude: {} };
+    await saveRouteGroups(env.DB, 9903, 'ops', undefined, { groups: g });
+    expect((await readRouteGroups(env.DB, 'ops', '2041-01')).month).toBe(false);
+    await saveRouteGroups(env.DB, 9903, 'ops', '2041-01', { groups: g });
+    await saveRouteGroups(env.DB, 9903, 'ops', undefined, { groups: { ...g, routes: { 101: { City: 'C2' } } } });
+    const m = await readRouteGroups(env.DB, 'ops', '2041-01');
+    expect(m.month).toBe(true);
+    expect((m.groups as typeof g).routes[101]!.City).toBe('C1');
+    await saveRouteGroups(env.DB, 9903, 'ops', '2041-01', { groups: null });
+    expect(((await readRouteGroups(env.DB, 'ops', '2041-01')).groups as typeof g).routes[101]!.City).toBe('C2');
+    await expect(saveRouteGroups(env.DB, 9903, 'ops', undefined, { groups: { types: 'x' } })).rejects.toThrow(/types and routes/);
   });
 });

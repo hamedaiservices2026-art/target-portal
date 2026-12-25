@@ -441,3 +441,44 @@ export async function setPackSubs(db: D1Database, actorId: number, body: Obj): P
   ], 'conflict');
   return { updated: Math.max(res[0]!.meta.changes ?? 0, commChanged) };
 }
+
+// ---------- commission groups (Admin › Route targets › Final target by group) ----------
+
+const RG_KEY = (ws: string, period?: string) => `route_groups:${ws}${period ? `:${period}` : ''}`;
+
+/** The mapping of routes to commission groups: the month's own copy when it has one, else the standing one. */
+export async function readRouteGroups(db: D1Database, ws: Workspace, period?: string): Promise<{ groups: unknown; month: boolean; savedAt: string | null }> {
+  if (period) {
+    const m = await one<{ value: string }>(db, `SELECT value FROM settings WHERE key = ?`, RG_KEY(ws, period));
+    if (m) { const v = JSON.parse(m.value) as { groups: unknown; savedAt: string }; return { groups: v.groups, month: true, savedAt: v.savedAt ?? null }; }
+  }
+  const r = await one<{ value: string }>(db, `SELECT value FROM settings WHERE key = ?`, RG_KEY(ws));
+  if (!r) return { groups: null, month: false, savedAt: null };
+  const v = JSON.parse(r.value) as { groups: unknown; savedAt: string };
+  return { groups: v.groups, month: false, savedAt: v.savedAt ?? null };
+}
+
+/** Saves the standing mapping (period omitted), or the month's copy; body.groups null takes the month's copy away. */
+export async function saveRouteGroups(db: D1Database, actorId: number, ws: Workspace, period: string | undefined, body: Obj): Promise<{ ok: true }> {
+  const g = body.groups as { types?: unknown; routes?: unknown; exclude?: unknown } | null;
+  const key = RG_KEY(ws, period);
+  if (g === null) {
+    if (!period) throw bad('groups must be given');
+    await batch(db, [db.prepare(`DELETE FROM settings WHERE key = ?`).bind(key), auditStatement(db, actorId, 'routegroups.month.clear', {}, { ws, period })]);
+    return { ok: true };
+  }
+  if (!g || typeof g !== 'object' || !Array.isArray(g.types) || !g.routes || typeof g.routes !== 'object') throw bad('groups must have types and routes');
+  if (g.types.length > 50 || !g.types.every((t) => typeof t === 'string' && t.length <= 100)) throw bad('at most 50 group types of 100 characters');
+  const routes = g.routes as Record<string, unknown>;
+  if (Object.keys(routes).length > 20000) throw bad('at most 20000 routes');
+  for (const v of Object.values(routes)) {
+    if (!v || typeof v !== 'object' || Array.isArray(v) || !Object.values(v as Obj).every((x) => typeof x === 'string' && x.length <= 100)) throw bad('each route maps group types to group names');
+  }
+  const value = JSON.stringify({ groups: { types: g.types, routes, exclude: g.exclude ?? {}, format: (g as { format?: unknown }).format ?? {} }, savedAt: new Date().toISOString() });
+  if (value.length > 1_500_000) throw bad('the mapping is too large');
+  await batch(db, [
+    db.prepare(`INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(key, value),
+    auditStatement(db, actorId, period ? 'routegroups.month.save' : 'routegroups.save', {}, { ws, period: period ?? null, routes: Object.keys(routes).length, types: g.types.length }),
+  ]);
+  return { ok: true };
+}

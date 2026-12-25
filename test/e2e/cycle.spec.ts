@@ -364,6 +364,27 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await page.locator('section.cy-section').filter({ has: tv }).getByRole('tab', { name: 'Supervisor', exact: true }).click();
   await expect(tv.getByTestId('tv-row').filter({ hasText: 'Routes directly under' }).first()).toBeVisible();
   expect(await totalAt()).toBe(managerTotal);
+  // Final target by group: the groups uploaded (one row per route and pack; Tellsell leaves AquafinA_330 out), saved,
+  // then the download adds the final route targets up per group and pack.
+  await expect(page.getByTestId('rg-empty')).toBeVisible();
+  const { default: writeG } = await import('write-excel-file/node');
+  const gx = await (writeG as unknown as (d: unknown) => { toBuffer: () => Promise<Buffer> })([
+    ['Delivery System', 'Route Code', 'City', 'Tellsell', 'Sales Target Category', 'Cases', 'Format'],
+    ['Presell – TT', 314023, 'G_CITY', 'G_TS', 'CSD_CANS150', 1, 'Small'], ['Presell – TT', 314023, 'G_CITY', null, 'AquafinA_330', 1, 'Small'],
+  ].map((r) => r.map((value) => (value === null ? null : { value })))).toBuffer();
+  await page.getByTestId('rg-file').setInputFiles({ name: 'groups.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: gx });
+  await page.getByTestId('rg-save').click();
+  await expect(page.getByTestId('rg-summary')).toContainText('G_TS');
+  const [gdl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('rg-download').click()]);
+  const gfile = testInfo.outputPath('groups-total.xlsx');
+  await gdl.saveAs(gfile);
+  const gt = await readSheet(gfile, 'Total');
+  expect(gt[0]).toEqual(['PROPOSED ICM USER GROUP', 'Sales Target Category', 'SumCases']);
+  const keys = gt.slice(1).map((r) => `${r[0]}|${r[1]}`);
+  expect(keys).toContain('G_CITY|CSD_CANS150');
+  expect(keys).toContain('G_TS|CSD_CANS150');
+  expect(keys).not.toContain('G_TS|AquafinA_330');
+  await expect(page.getByTestId('rg-month-copy')).toBeVisible();
   // Shift: Admin sends the split back to the CD after the send to the Heads; the CD lands on the split by department.
   await page.goto(`/admin/cycle/ops/${P}`);
   await page.getByTestId('shift-to-cd').click();

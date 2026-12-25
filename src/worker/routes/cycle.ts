@@ -14,7 +14,7 @@ import {
   clearAllData, clearRouteMonths, dataStatus, month, listCdRoles, logUpload, packSubs, readMonthData, readOrg, readRouteRows, saveMonthData, setCdRoles, setPackSubs,
   setChannels, setDeptWorkspace, uploadRouteRows, workspace,
   setupHistory, undoSetupChange,
-  setSegMap, setOz8,
+  setSegMap, setOz8, readRouteGroups, saveRouteGroups,
 } from '../services/cycleData';
 import { forbidden, parseId } from '../services/masters';
 import { listNotifications, markRead } from '../services/notify';
@@ -48,6 +48,10 @@ cycle.get('/api/admin/rules', h(async (c, db) => c.json(await getRules(db))));
 cycle.put('/api/admin/rules', h(async (c, db, me, body) => c.json(await setRules(db, me, await body()))));
 cycle.get('/api/admin/mail', h(async (c, db) => c.json(await mailStatus(db, c.env))));
 cycle.put('/api/admin/mail', h(async (c, db, me, body) => c.json(await setMailOn(db, me, await body()))));
+cycle.get('/api/admin/route-groups/:ws', h(async (c, db) => c.json(await readRouteGroups(db, ws(c)))));
+cycle.put('/api/admin/route-groups/:ws', h(async (c, db, me, body) => c.json(await saveRouteGroups(db, me, ws(c), undefined, await body()))));
+cycle.get('/api/admin/route-groups/:ws/:period', h(async (c, db) => c.json(await readRouteGroups(db, ws(c), month(c.req.param('period'))))));
+cycle.put('/api/admin/route-groups/:ws/:period', h(async (c, db, me, body) => c.json(await saveRouteGroups(db, me, ws(c), month(c.req.param('period')), await body()))));
 cycle.put('/api/admin/oz8', h(async (c, db, me, body) => c.json(await setOz8(db, me, await body()))));
 cycle.put('/api/admin/seg-map', h(async (c, db, me, body) => c.json(await setSegMap(db, me, await body()))));
 cycle.post('/api/admin/user-emails', h(async (c, db, me, body) => c.json(await setUserEmails(db, me, await body()))));

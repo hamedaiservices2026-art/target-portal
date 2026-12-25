@@ -622,3 +622,4 @@ table thead tr:has(+ tr:not(.h2)) th:not([rowspan="2"]) :is(.sub, .muted, .small
 .logo { display: inline-flex; align-items: center; gap: 8px; }
 .logo-img { block-size: 28px; inline-size: auto; max-inline-size: 120px; object-fit: contain; }
 .pl-preview { block-size: 40px; inline-size: auto; max-inline-size: 200px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
+.warn-row td { background: #fdecec; }

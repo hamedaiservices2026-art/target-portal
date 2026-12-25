@@ -11,6 +11,7 @@ import { CalcTab } from './AdminCalc';
 import { TargetVariance } from './TargetVariance';
 import { AddCases } from './AddCases';
 import { ApprovalDownloadBtn, downloadApprovalFor } from './CdPage';
+import { RouteGroupsSection } from './RouteGroups';
 import { PagoForecast, usePagoFc } from './PagoForecast';
 import { WorkflowTab } from './AdminWorkflow';
 import * as T from '../../cycle/templates';
@@ -1567,6 +1568,7 @@ function RoutesTab({ ws, period, l }: { ws: Workspace; period: string; l: Loaded
         {sentOff.length > 0 && <p class="banner warn small" data-testid="sent-off">{tc('sentOff', { list: sentOff.map((h) => h.name).join(', ') })}</p>}
         <p class="small">{tc('routeTargetsHelp', { n: fmtNum(rows.length) })}</p>
       </Section>
+      <RouteGroupsSection ws={ws} period={period} org={org} rows={rows} />
       <FinalSummary ws={ws} period={period} org={org} calc={calc} rows={rows} />
       <TargetVariance ws={ws} period={period} org={org} calc={calc} />
     </>
