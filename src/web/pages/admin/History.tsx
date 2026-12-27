@@ -13,6 +13,7 @@ const PAGE = 50;
 
 const ACTION_KEY: Record<string, TextKey> = {
   'backup.download': 'hiBackupDownload', 'dept.create': 'hiDeptCreate', 'dept.update': 'hiDeptUpdate',
+  'error.fixed': 'hiErrorFixed', 'error_alerts.emails': 'hiErrorEmails',
   'leaf.create': 'hiLeafCreate', 'leaf.delete': 'hiLeafDelete', 'leaf.update': 'hiLeafUpdate', 'leaves.bulk_map': 'hiLeavesBulkMap',
   'month.batch': 'hiMonthBatch', 'month.create': 'hiMonthCreate', 'month.dept_reset': 'hiDeptReset',
   'month.dept_start': 'hiDeptStart', 'month.export': 'hiMonthExport', 'month.file_add': 'hiFileAdd', 'month.update': 'hiMonthUpdate', 'month.tree_refresh': 'hiTreeRefresh',

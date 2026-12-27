@@ -131,6 +131,8 @@ export const BACKUP_TABLES: Record<string, BackupTable> = {
   cycles: { select: 'SELECT * FROM cycles', key: ['ws', 'period'] },
   head_approvals: { select: 'SELECT * FROM head_approvals', key: ['period', 'dept_id'] },
   notifications: { select: 'SELECT * FROM notifications', key: ['id'] },
+  signin_log: { select: 'SELECT * FROM signin_log', key: ['id'] },
+  error_log: { select: 'SELECT * FROM error_log', key: ['id'] },
   delegations: { select: 'SELECT * FROM delegations', key: ['from_user_id', 'to_user_id'] },
 };
 

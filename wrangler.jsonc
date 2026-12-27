@@ -9,6 +9,8 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
+  // Server logs in the Cloudflare dashboard (Workers > this Worker > Logs).
+  "observability": { "enabled": true },
   "triggers": { "crons": ["0 5 * * *"] },
   "d1_databases": [
     {

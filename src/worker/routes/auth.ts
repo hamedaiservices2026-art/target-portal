@@ -19,6 +19,7 @@ import {
 } from '../auth';
 import { batch, one, run } from '../db';
 import { auditStatement } from '../services/audit';
+import { recordSignin } from '../services/monitor';
 import { getLoginLook, getPortalName, portalLogoFile, loginImageFile } from '../services/loginLook';
 
 const MAX_USERNAME = 100;
@@ -68,7 +69,11 @@ auth.post('/api/auth/login', async (c) => {
       .bind(key, windowStart),
   ]);
   const attempts = (counted?.results[0] as { n: number } | undefined)?.n ?? 0;
-  if (attempts > MAX_FAILURES) return c.json({ error: 'too_many_attempts' }, 429);
+  if (attempts > MAX_FAILURES) {
+    // Once per lock, not per blocked try: a script hammering a locked account must not fill the log.
+    if (attempts === MAX_FAILURES + 1) await recordSignin(c, key, 'locked');
+    return c.json({ error: 'too_many_attempts' }, 429);
+  }
 
   const user = await one<UserRow>(
     db,
@@ -79,9 +84,10 @@ auth.post('/api/auth/login', async (c) => {
   );
 
   let sessionUser: SessionUser | null = null;
+  let passwordOk = false;
   if (user) {
-    const ok = await verifyPassword(password, user.pw_hash, user.pw_salt);
-    if (ok && user.active) {
+    passwordOk = await verifyPassword(password, user.pw_hash, user.pw_salt);
+    if (passwordOk && user.active) {
       const cd = (user.cd ?? '').split(',').filter((w): w is Workspace => w === 'ops' || w === 'ka');
       sessionUser = { id: user.id, role: user.role, lang: user.lang, name: user.name, cd, mustChangePw: user.must_change_pw === 1 };
     }
@@ -94,7 +100,10 @@ auth.post('/api/auth/login', async (c) => {
   }
 
   // The failed attempt is already recorded (see the throttle above).
-  if (!sessionUser) return c.json({ error: 'invalid_credentials' }, 401);
+  if (!sessionUser) {
+    await recordSignin(c, key, !user ? 'unknown_user' : passwordOk ? 'disabled' : 'wrong_password');
+    return c.json({ error: 'invalid_credentials' }, 401);
+  }
 
   const sid = newSessionToken();
   const expires = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000).toISOString();
@@ -105,6 +114,7 @@ auth.post('/api/auth/login', async (c) => {
     db.prepare(`INSERT INTO sessions(token, user_id, expires_at) VALUES (?, ?, ?)`)
       .bind(await sha256Hex(sid), sessionUser.id, expires),
   ]);
+  await recordSignin(c, key, 'ok');
   setCookie(c, SESSION_COOKIE, sid, cookieOpts);
   return c.json({ user: sessionUser });
 });

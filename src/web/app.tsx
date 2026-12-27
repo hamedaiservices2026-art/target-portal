@@ -13,6 +13,7 @@ import { Departments } from './pages/admin/Departments';
 import { Hierarchy } from './pages/admin/Hierarchy';
 import { History } from './pages/admin/History';
 import { MonthDetail } from './pages/admin/MonthDetail';
+import { Monitoring } from './pages/admin/Monitoring';
 import { Months } from './pages/admin/Months';
 import { Packs } from './pages/admin/Packs';
 import { Users } from './pages/admin/Users';
@@ -46,6 +47,7 @@ const AdminHierarchy = adminOnly(Hierarchy);
 const AdminMonths = adminOnly(Months);
 const AdminMonthDetail = adminOnly(MonthDetail);
 const AdminHistory = adminOnly(History);
+const AdminMonitoring = adminOnly(Monitoring);
 const AdminCyclePage = adminOnly(AdminCycle);
 const AdminCycleSetup = adminOnly(CycleSetup);
 
@@ -107,6 +109,7 @@ function Routes() {
         <Route path="/admin/months" component={AdminMonths} />
         <Route path="/admin/months/:mid" component={AdminMonthDetail} />
         <Route path="/admin/history" component={AdminHistory} />
+        <Route path="/admin/monitoring" component={AdminMonitoring} />
         <Route path="/admin/cycle-setup" component={AdminCycleSetup} />
         <Route path="/admin/cycle" component={AdminCyclePage} />
         <Route path="/admin/cycle/:ws" component={AdminCyclePage} />
