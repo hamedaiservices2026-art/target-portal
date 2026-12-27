@@ -38,10 +38,13 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
   const [bulkGroup, setBulkGroup] = useState('');
   const [find, setFind] = useState('');
   const [pinned, setPinned] = useState<string[]>([]);
+  const [focus, setFocus] = useState('');
+  // What was just saved, until the page reads it back (an upload right after Save then builds on it).
+  const [justSaved, setJustSaved] = useState<{ g: RouteGroups; from: unknown } | null>(null);
   const target: TargetRow[] = useMemo(() => rows.map((r) => ({ route: String(r[2]), ds: String(r[1]), pack: String(r[4]), cases: Number(r[5]) || 0 })), [rows]);
   if (data.error) return <Section title={tc('rgTitle')}><div class="alert">{data.error}</div></Section>;
   if (!data.data) return <Section title={tc('rgTitle')}><p class="muted">{tc('loading')}</p></Section>;
-  const saved = data.data.groups ? cleanGroups(data.data.groups) : emptyGroups();
+  const saved = justSaved && justSaved.from === data.data ? justSaved.g : data.data.groups ? cleanGroups(data.data.groups) : emptyGroups();
   const m = draft ?? saved;
   const dirty = draft !== null;
   const packOrder = org.packs.map((p) => p.code);
@@ -84,7 +87,7 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
       await put(`/api/admin/route-groups/${ws}`, draft);
       // This month's copy follows the mapping saved here.
       if (data.data?.month) await put(`/api/admin/route-groups/${ws}/${period}`, draft);
-      setDraft(null); setEdit(false); data.reload(); setMsg({ ok: true, text: tc('rgSaved') });
+      setJustSaved({ g: cleanGroups(draft), from: data.data }); setDraft(null); setEdit(false); data.reload(); setMsg({ ok: true, text: tc('rgSaved') });
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
   };
   const useCurrent = async () => {
@@ -134,6 +137,8 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
   for (const x of res.total) groupSum.set(`${x.type}\u0000${x.group}`, (groupSum.get(`${x.type}\u0000${x.group}`) ?? 0) + x.cases);
   const hasMap = m.types.length > 0 && Object.keys(m.routes).length > 0;
   // Routes with a target and no group (new this month); a route stays listed while its groups are being picked.
+  // Headers no route is in yet (a header just added or uploaded): their routes and groups are still to assign.
+  const emptyHeaders = Object.keys(m.routes).length ? m.types.filter((t) => !Object.values(m.routes).some((o) => o[t])) : [];
   const newRoutes = [...new Set([...(dirty ? pinned : []), ...res.noGroup])].filter((r) => allRoutes.includes(r)).sort();
   return (
     <Section title={tc('rgTitle')} right={
@@ -166,6 +171,15 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
       {dirty && <div class="banner warn small">{tc('rgUnsaved')}</div>}
       {msg && <div class={`banner small ${msg.ok ? 'ok' : 'warn'}`} role="status">{msg.text}</div>}
       {!hasMap && <div class="banner warn small" data-testid="rg-empty">{tc('rgNone')}</div>}
+      {emptyHeaders.length > 0 && (
+        <div class="banner warn small" data-testid="rg-new-headers">
+          <b>{tc('rgEmptyHeaders', { n: emptyHeaders.length })}</b> {tc('rgEmptyHeadersHelp')}{' '}
+          {emptyHeaders.map((t) => (
+            <button key={t} type="button" class="btn small" style={{ margin: '2px' }} data-testid={`rg-go-${t}`}
+              onClick={() => { setEdit(true); setView('group'); setFocus(t); }}>{tc('rgAssignHeader', { type: t })}</button>
+          ))}
+        </div>
+      )}
       {m.types.length > 0 && newRoutes.length > 0 && (
         <div class="banner warn small" data-testid="rg-no-group">
           <b>{tc('rgNewRoutes', { n: newRoutes.length })}</b> {tc('rgNewRoutesHelp')}
@@ -203,7 +217,7 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
           <button type="button" role="tab" aria-selected={view === 'route'} class={`btn small${view === 'route' ? ' primary' : ''}`} data-testid="rg-view-route" onClick={() => setView('route')}>{tc('rgViewRoute')}</button>
         </div>
       )}
-      {edit && view === 'group' && <ByGroupEditor m={m} routes={allRoutes} dsOf={dsOf} change={change} />}
+      {edit && view === 'group' && <ByGroupEditor key={focus} focus={focus} m={m} routes={allRoutes} dsOf={dsOf} change={change} />}
       {edit && view === 'route' && (
         <>
           <h3>{tc('rgEditTitle')}</h3>
@@ -305,11 +319,11 @@ function GroupCell({ value, options, label, testid, onSet }: { value: string; op
  * The groups of one type, one at a time: rename or delete the group, see its routes (× takes one out), and tick
  * routes in the list (search, delivery system, only routes with no group yet) to put them in the group.
  */
-function ByGroupEditor({ m, routes, dsOf, change }: {
-  m: RouteGroups; routes: string[]; dsOf: Map<string, string>; change: (f: (x: RouteGroups) => void) => void;
+function ByGroupEditor({ m, routes, dsOf, change, focus }: {
+  focus?: string; m: RouteGroups; routes: string[]; dsOf: Map<string, string>; change: (f: (x: RouteGroups) => void) => void;
 }) {
   useLang();
-  const [type, setType] = useState(m.types[0] ?? '');
+  const [type, setType] = useState(focus && m.types.includes(focus) ? focus : m.types[0] ?? '');
   const [group, setGroup] = useState('');
   const [newGroup, setNewGroup] = useState('');
   const [newType, setNewType] = useState('');

@@ -447,6 +447,20 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(page.getByTestId('rg-summary')).toContainText('C_DAMMAM');
   await expect(page.getByTestId('rg-summary')).toContainText('M_LF');
   await expect(page.getByTestId('rg-no-group')).toHaveCount(0);
+  // A headers list with a new header: it has no routes yet, so the page asks to assign them.
+  const hx2 = await (writeG as unknown as (d: unknown) => { toBuffer: () => Promise<Buffer> })([
+    ['City', 'Managers Format', 'Logistic'], ['C_DAMMAM', 'M_LF', 'L_ONE'], ['C_HASSA', 'M_SF', null],
+  ].map((r) => r.map((value) => (value === null ? null : { value })))).toBuffer();
+  await page.getByTestId('rg-file').setInputFiles({ name: 'headers2.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: hx2 });
+  await expect(page.getByTestId('rg-new-headers')).toContainText('Logistic');
+  await page.getByTestId('rg-go-Logistic').click();
+  await page.getByTestId('rg-group-L_ONE').click();
+  await page.getByTestId('rg-pick-314023').check();
+  await page.getByTestId('rg-assign').click();
+  await expect(page.getByTestId('rg-group-routes')).toContainText('314023');
+  await expect(page.getByTestId('rg-new-headers')).toHaveCount(0);
+  await page.getByTestId('rg-save').click();
+  await expect(page.getByTestId('rg-summary')).toContainText('L_ONE');
   // Shift: Admin sends the split back to the CD after the send to the Heads; the CD lands on the split by department.
   await page.goto(`/admin/cycle/ops/${P}`);
   await page.getByTestId('shift-to-cd').click();
