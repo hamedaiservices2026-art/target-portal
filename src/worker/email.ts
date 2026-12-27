@@ -1,5 +1,6 @@
 import type { Env } from './index';
 import { all, insertJson } from './db';
+import { recordError } from './services/monitor';
 import { departmentComplete, deadlineReminder, turnOpened, type Lang } from './emailTemplates';
 
 export type MailMsg = { to: string; subject: string; text: string; html: string };
@@ -16,6 +17,10 @@ async function logAll(env: Env, ds: Delivery[]): Promise<void> {
     await insertJson(env.DB, 'email_log', ['at', 'to_addr', 'subject', 'result'],
       ds.map((d) => ({ at, to_addr: d.to, subject: d.subject, result: d.logged })));
   } catch { /* logging must never break a request */ }
+  // An email that could not be sent goes to the error list (one entry per reason, not per email).
+  for (const why of new Set(ds.filter((d) => d.result === 'failed').map((d) => d.logged))) {
+    await recordError(env, { source: 'email', place: 'Email', error: `Email could not be sent (${why})` });
+  }
 }
 
 /** Microsoft 365 (Graph) is set up: the app's tenant, client and secret, and the mailbox it sends from. */
@@ -118,7 +123,7 @@ export async function sendMailBatch(env: Env, msgs: MailMsg[]): Promise<void> {
  * (waitUntil) the response does not wait for email; without one (tests,
  * cron) the work is awaited.
  */
-async function dispatch(env: Env, work: Promise<unknown>): Promise<void> {
+export async function dispatch(env: Env, work: Promise<unknown>): Promise<void> {
   const safe = work.catch(() => {});
   if (env.defer) env.defer(safe);
   else await safe;
@@ -244,7 +249,8 @@ export async function sendDeadlineReminders(db: D1Database, env: Env, now: Date)
     const grpOf = await packGroups(db);
     await sendMailBatch(env, rows.map((r) => nodeMail(env, r, deadlineReminder, grpOf)));
     return rows.length;
-  } catch {
+  } catch (e) {
+    await recordError(env, { source: 'job', place: 'Deadline reminders', error: e });
     return 0;
   }
 }

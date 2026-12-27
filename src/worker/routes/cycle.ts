@@ -16,8 +16,9 @@ import {
   setupHistory, undoSetupChange,
   setSegMap, setOz8, readRouteGroups, saveRouteGroups,
 } from '../services/cycleData';
-import { forbidden, parseId } from '../services/masters';
+import { bad, forbidden, parseId } from '../services/masters';
 import { listNotifications, markRead } from '../services/notify';
+import { placeOf, recordError } from '../services/monitor';
 import { getRules, setRules } from '../services/rulesSettings';
 import { getApprovalTemplate, getBrand, setApprovalTemplate, setBrand } from '../services/brand';
 import { getPackPlace, setPackPlace } from '../services/packPlace';
@@ -171,6 +172,14 @@ cycle.get('/api/my/approvals', h(async (c, db, me) => c.json({ approvals: await 
 cycle.get('/api/my/notifications', h(async (c, db, me) => c.json(await listNotifications(db, me))));
 cycle.post('/api/my/notifications/read', h(async (c, db, me) => {
   await markRead(db, me);
+  return c.json({ ok: true });
+}));
+
+// An error on someone's screen (web/errorReport.ts).
+cycle.post('/api/my/screen-error', h(async (c, _db, me, body) => {
+  const b = await body();
+  if (typeof b.message !== 'string' || !b.message.trim() || typeof b.path !== 'string') throw bad('message and path are required');
+  await recordError(c.env, { source: 'browser', place: placeOf(b.path), error: b.message, userId: me });
   return c.json({ ok: true });
 }));
 

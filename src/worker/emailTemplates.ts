@@ -73,6 +73,26 @@ export function deadlineReminder(i: TurnInfo): Mail {
     }, i.link);
 }
 
+export type ErrorAlertInfo = { portal: string; place: string; message: string; at: string; test: boolean; link: string | null; lang?: Lang };
+
+export function errorAlert(i: ErrorAlertInfo): Mail {
+  // Riyadh time (UTC+3, no daylight saving).
+  const at = new Date(new Date(i.at).getTime() + 3 * 3600_000).toISOString().slice(0, 16).replace('T', ' ');
+  return compose(i.lang ?? 'en',
+    {
+      subject: i.test ? `Test alert (${i.portal})` : `Portal error (${i.portal})`,
+      lines: i.test ? ['This is a test. Error alerts by email are working.']
+        : [`An error happened in ${i.portal}.`, `Where: ${i.place}`, `Error: ${i.message}`, `Time: ${at} (Riyadh)`, 'The same error will not be sent again for 24 hours.'],
+      linkLabel: 'Open the error list',
+    },
+    {
+      subject: i.test ? `تنبيه تجريبي (${i.portal})` : `خطأ في البوابة (${i.portal})`,
+      lines: i.test ? ['هذه رسالة تجريبية. تنبيهات الأخطاء بالبريد تعمل.']
+        : [`حدث خطأ في ${i.portal}.`, `المكان: ${i.place}`, `الخطأ: ${i.message}`, `الوقت: ${at} (الرياض)`, 'لن يُرسل الخطأ نفسه مرة أخرى خلال 24 ساعة.'],
+      linkLabel: 'فتح قائمة الأخطاء',
+    }, i.link);
+}
+
 export type DeptInfo = { period: string; deptName: string; link: string | null; lang?: Lang };
 
 export function departmentComplete(i: DeptInfo): Mail {

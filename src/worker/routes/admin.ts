@@ -7,6 +7,7 @@ import { addLoginImage, deleteLoginImage, listLoginImages, setLoginLook, setPort
 import { requireAdmin, requireUser, type AppEnv } from '../auth';
 import { h, p } from './handler';
 import { backupIndex, backupPage, listAudit } from '../services/export';
+import { listErrors, listSignins, markErrorFixed, sendTestAlert, setAlertEmails } from '../services/monitor';
 import importRoutes from './imports';
 import { deleteUser, deleteUsers, getPositions, listAccounts, listKaLinks, setEmployeeId, setEmployeeIds, setKaLink, setPositions, syncNextAccount, unlockUser, usernamesFromIds, usernamesFromIdsOnce } from '../services/accounts';
 import { applyHierarchySync, deleteHead, deleteHierarchy, listPeople, previewHierarchySync, removeKaFromOps } from '../services/hierarchySync';
@@ -106,6 +107,12 @@ admin.delete('/api/admin/leaves/:id', h(async (c, db, me) => {
 
 admin.get('/api/admin/audit', h(async (c, db) =>
   c.json(await listAudit(db, { month: c.req.query('month'), limit: c.req.query('limit'), before: c.req.query('before') }))));
+admin.get('/api/admin/signins', h(async (c, db) =>
+  c.json(await listSignins(db, { failed: c.req.query('failed'), user: c.req.query('user'), before: c.req.query('before'), limit: c.req.query('limit') }))));
+admin.get('/api/admin/errors', h(async (c) => c.json(await listErrors(c.env))));
+admin.post('/api/admin/errors/:id/fixed', h(async (c, db, me) => c.json(await markErrorFixed(db, me, parseId(p(c, 'id'))))));
+admin.put('/api/admin/error-alerts', h(async (c, db, me, body) => c.json(await setAlertEmails(db, me, await body()))));
+admin.post('/api/admin/error-alerts/test', h(async (c) => c.json(await sendTestAlert(c.env))));
 // Paged: no `table` -> the table list; `table` (+ after, limit) -> one bounded page.
 admin.get('/api/admin/backup', h(async (c, db, me) => {
   const table = c.req.query('table');
