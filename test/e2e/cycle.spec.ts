@@ -367,6 +367,13 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   // Final target by group: the groups uploaded (one row per route and pack; Tellsell leaves AquafinA_330 out), saved,
   // then the download adds the final route targets up per group and pack.
   await expect(page.getByTestId('rg-empty')).toBeVisible();
+  // The empty template lists this month's routes under the upload's columns.
+  const [tdl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('rg-template').click()]);
+  const tfile = testInfo.outputPath('groups-template.xlsx');
+  await tdl.saveAs(tfile);
+  const gtpl = await readSheet(tfile, 'SalesTarget_Groups');
+  expect(gtpl[0]).toEqual(['Delivery System', 'Route Code', 'Format', 'City', 'Tellsell']);
+  expect(gtpl.slice(1).map((r) => String(r[1]))).toContain('314023');
   const { default: writeG } = await import('write-excel-file/node');
   const gx = await (writeG as unknown as (d: unknown) => { toBuffer: () => Promise<Buffer> })([
     ['Delivery System', 'Route Code', 'City', 'Tellsell', 'Sales Target Category', 'Cases', 'Format'],
@@ -404,6 +411,14 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await page.getByTestId('rg-del-group-G_NEW').click();
   await expect(page.getByTestId('rg-group-G_NEW')).toHaveCount(0);
   await page.getByTestId('rg-view-route').click();
+  // By route: tick routes and set a group for all of them, or pick the group in a route's cell.
+  await page.getByTestId('rg-sel-314023').check();
+  await page.getByTestId('rg-bulk-type').selectOption('Tellsell');
+  await page.getByTestId('rg-bulk-group').fill('G_BULK');
+  await page.getByTestId('rg-bulk-set').click();
+  await expect(page.getByTestId('rg-cell-314023-Tellsell')).toHaveValue('G_BULK');
+  await page.getByTestId('rg-cell-314023-Tellsell').selectOption('');
+  await expect(page.getByTestId('rg-cell-314023-Tellsell')).toHaveValue('');
   await page.getByTestId('rg-route-314023').fill('314099');
   await page.getByTestId('rg-route-314023').blur();
   await expect(page.getByTestId('rg-route-314099')).toBeVisible();

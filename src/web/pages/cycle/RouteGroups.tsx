@@ -33,6 +33,10 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
   const [newRoute, setNewRoute] = useState('');
   const [newType, setNewType] = useState('');
   const [view, setView] = useState<'group' | 'route'>('group');
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [bulkType, setBulkType] = useState('');
+  const [bulkGroup, setBulkGroup] = useState('');
+  const [find, setFind] = useState('');
   const target: TargetRow[] = useMemo(() => rows.map((r) => ({ route: String(r[2]), ds: String(r[1]), pack: String(r[4]), cases: Number(r[5]) || 0 })), [rows]);
   if (data.error) return <Section title={tc('rgTitle')}><div class="alert">{data.error}</div></Section>;
   if (!data.data) return <Section title={tc('rgTitle')}><p class="muted">{tc('loading')}</p></Section>;
@@ -74,6 +78,17 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
     try { await put(`/api/admin/route-groups/${ws}/${period}`, null); data.reload(); setMsg({ ok: true, text: tc('rgUseCurrentDone') }); }
     catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
   };
+  // The upload's layout, filled with this month's routes and the current groups (one row per route).
+  const downloadTemplate = async () => {
+    const types = m.types.length ? m.types : ['City', 'Tellsell'];
+    const dsBy = new Map(target.map((r) => [r.route, r.ds]));
+    const all = [...new Set([...target.map((r) => r.route), ...Object.keys(m.routes)])].sort();
+    await writeWorkbook(`groups_template_${ws}.xlsx`, [{
+      name: 'SalesTarget_Groups',
+      columns: ['Delivery System', 'Route Code', 'Format', ...types],
+      rows: all.map((r) => [m.ds?.[r] ?? dsBy.get(r) ?? '', r, m.format?.[r] ?? '', ...types.map((t) => m.routes[r]?.[t] ?? '')]),
+    }]);
+  };
   const download = async () => {
     setBusy(true);
     try {
@@ -107,11 +122,12 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
       <details class="banner info small" open={!hasMap} data-testid="rg-how">
         <summary><b>{tc('rgHowTitle')}</b></summary>
         <ol style={{ margin: '6px 0 0', paddingInlineStart: '1.4em' }}>
-          <li>{tc('rgHow1')}</li><li>{tc('rgHow2')}</li><li>{tc('rgHow3')}</li><li>{tc('rgHow4')}</li><li>{tc('rgHow5')}</li>
+          <li>{tc('rgHow1')} {tc('rgHow1b')}</li><li>{tc('rgHow2')}</li><li>{tc('rgHow3')}</li><li>{tc('rgHow4')}</li><li>{tc('rgHow5')}</li>
         </ol>
       </details>
       <div class="toolbar small">
         <label>{tc('rgUpload')} <input type="file" accept=".xlsx" data-testid="rg-file" onChange={(e) => { const el = e.currentTarget; void onFile(el.files?.[0]).finally(() => { el.value = ''; }); }} /></label>
+        <button type="button" class="btn small" data-testid="rg-template" title={tc('rgTemplateHelp')} onClick={() => void downloadTemplate()}>⬇ {tc('rgTemplate')}</button>
         <button type="button" class="btn small primary" data-testid="rg-download-2" disabled={busy || !hasMap} onClick={() => void download()}>⬇ {tc('rgDownload')} ({period})</button>
         {!hasMap && <span class="muted">{tc('rgDlNeedFile')}</span>}
         <button type="button" class="btn small" data-testid="rg-edit" onClick={() => setEdit(!edit)}>{edit ? tc('rgHideEdit') : tc('rgEdit')}</button>
@@ -159,8 +175,25 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
             <input type="text" data-testid="rg-new-route" placeholder={tc('rgNewRoute')} aria-label={tc('rgNewRoute')} value={newRoute} onInput={(e) => setNewRoute(e.currentTarget.value)} />
             <button type="button" class="btn small" data-testid="rg-add-route" disabled={!newRoute.trim() || !!m.routes[newRoute.trim()]} onClick={() => { change((x) => { x.routes[newRoute.trim()] = {}; }); setNewRoute(''); }}>{tc('rgAddRoute')}</button>
           </div>
+          {(() => {
+            const bt = m.types.includes(bulkType) ? bulkType : (m.types[0] ?? '');
+            const shown = allRoutes.filter((r) => !find.trim() || `${r} ${dsOf.get(r) ?? ''} ${Object.values(m.routes[r] ?? {}).join(' ')}`.toLowerCase().includes(find.trim().toLowerCase()));
+            const picked = [...sel].filter((r) => allRoutes.includes(r));
+            return (
+              <>
+                <div class="toolbar small" data-testid="rg-bulk">
+                  <input type="search" placeholder={tc('rgSearch')} aria-label={tc('rgSearch')} data-testid="rg-route-search" value={find} onInput={(e) => setFind(e.currentTarget.value)} />
+                  <b>{tc('rgSelected', { n: picked.length })}</b>
+                  <label>{tc('rgType')} <select data-testid="rg-bulk-type" value={bt} onChange={(e) => setBulkType(e.currentTarget.value)}>{m.types.map((t) => <option key={t} value={t}>{t}</option>)}</select></label>
+                  <input type="text" list={`rg-dl-${bt}`} placeholder={tc('rgGroup')} aria-label={tc('rgGroup')} data-testid="rg-bulk-group" value={bulkGroup} onInput={(e) => setBulkGroup(e.currentTarget.value)} style={{ width: '11em' }} />
+                  <button type="button" class="btn small primary" data-testid="rg-bulk-set" disabled={!picked.length || !bt || !bulkGroup.trim()} onClick={() => change((x) => { for (const r of picked) (x.routes[r] ??= {})[bt] = bulkGroup.trim(); })}>{tc('rgBulkSet')}</button>
+                  <button type="button" class="btn small" data-testid="rg-bulk-clear" disabled={!picked.length || !bt} onClick={() => change((x) => { for (const r of picked) if (x.routes[r]) delete x.routes[r][bt]; })}>{tc('rgBulkNone')}</button>
+                  <button type="button" class="btn small" style={{ color: '#b42318' }} data-testid="rg-bulk-delete" disabled={!picked.some((r) => m.routes[r])} onClick={() => { change((x) => { let y = x; for (const r of picked) y = deleteRoute(y, r); Object.assign(x, y); }); setSel(new Set()); }}>🗑 {tc('rgBulkDelete')}</button>
+                </div>
           <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="rg-edit-table">
             <thead><tr>
+              <th><input type="checkbox" aria-label={tc('rgSelectAll')} data-testid="rg-sel-all" checked={shown.length > 0 && shown.every((r) => sel.has(r))}
+                onChange={(e) => { const on = e.currentTarget.checked; const n = new Set(sel); for (const r of shown) { if (on) n.add(r); else n.delete(r); } setSel(n); }} /></th>
               <th /><th>{tc('rgRoute')}</th><th>{tc('rgDs')}</th><th>{tc('rgFormat')}</th>
               {m.types.map((t, i) => (
                 <th key={t}>
@@ -175,8 +208,9 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
               ))}
               <th />
             </tr></thead>
-            <tbody>{allRoutes.map((r) => (
+            <tbody>{shown.map((r) => (
               <tr key={r} class={m.routes[r] ? '' : 'warn-row'}>
+                <td><input type="checkbox" aria-label={`${tc('rgSelect')} ${r}`} data-testid={`rg-sel-${r}`} checked={sel.has(r)} onChange={(e) => { const n = new Set(sel); if (e.currentTarget.checked) n.add(r); else n.delete(r); setSel(n); }} /></td>
                 <td><button type="button" class="btn small" style={{ color: '#b42318' }} data-testid={`rg-del-${r}`} title={tc('rgDeleteRoute')} aria-label={`${tc('rgDeleteRoute')} ${r}`} disabled={!m.routes[r]} onClick={() => change((x) => { Object.assign(x, deleteRoute(x, r)); })}>🗑</button></td>
                 <td><input type="text" aria-label={`${tc('rgRoute')} ${r}`} data-testid={`rg-route-${r}`} value={r} style={{ width: '7em' }}
                   onChange={(e) => { const v = e.currentTarget.value.trim(); if (!v || v === r) return; if (m.routes[v]) { e.currentTarget.value = r; return; } change((x) => { if (!x.routes[r]) x.routes[r] = {}; Object.assign(x, renameRoute(x, r, v)); }); }} /></td>
@@ -188,8 +222,8 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
                   const ex = m.exclude?.[r]?.[t];
                   return (
                     <td key={t}>
-                      <input type="text" list={`rg-dl-${t}`} aria-label={`${r} ${t}`} data-testid={`rg-cell-${r}-${t}`} value={m.routes[r]?.[t] ?? ''} style={{ width: '11em' }}
-                        onChange={(e) => { const v = e.currentTarget.value.trim(); change((x) => { const o = (x.routes[r] ??= {}); if (v) o[t] = v; else delete o[t]; }); }} />
+                      <GroupCell value={m.routes[r]?.[t] ?? ''} options={names[t] ?? []} label={`${r} ${t}`} testid={`rg-cell-${r}-${t}`}
+                        onSet={(v) => change((x) => { const o = (x.routes[r] ??= {}); if (v) o[t] = v; else delete o[t]; })} />
                       {ex?.length ? <div class="small muted" title={ex.join(', ')}>{tc('rgLeavesOut', { n: ex.length })}</div> : null}
                     </td>
                   );
@@ -198,9 +232,31 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
               </tr>
             ))}</tbody>
           </table></TableWrap>
+              </>
+            );
+          })()}
         </>
       )}
     </Section>
+  );
+}
+
+/** A route's group of one type: pick an existing group, none, or type a new one. */
+function GroupCell({ value, options, label, testid, onSet }: { value: string; options: string[]; label: string; testid: string; onSet: (v: string) => void }) {
+  const [typing, setTyping] = useState(false);
+  const opts = value && !options.includes(value) ? [value, ...options] : options;
+  if (typing) {
+    return <input type="text" autoFocus aria-label={label} data-testid={`${testid}-new`} placeholder={tc('rgNewGroup')} style={{ width: '11em' }}
+      onKeyDown={(e) => { if (e.key === 'Escape') setTyping(false); if (e.key === 'Enter') e.currentTarget.blur(); }}
+      onBlur={(e) => { const v = e.currentTarget.value.trim(); if (v) onSet(v); setTyping(false); }} />;
+  }
+  return (
+    <select aria-label={label} data-testid={testid} value={value} style={{ width: '11em' }}
+      onChange={(e) => { const v = e.currentTarget.value; if (v === '\u0000new') setTyping(true); else onSet(v); }}>
+      <option value="">—</option>
+      {opts.map((g) => <option key={g} value={g}>{g}</option>)}
+      <option value={'\u0000new'}>{tc('rgNewGroupOpt')}</option>
+    </select>
   );
 }
 
