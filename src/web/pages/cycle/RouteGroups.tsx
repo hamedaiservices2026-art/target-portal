@@ -12,7 +12,7 @@ import { tc } from '../../cycle/i18n';
 import { useAsync } from '../../cycle/load';
 import { Section, writeWorkbook } from '../../cycle/ui';
 import { TableWrap } from '../../components/TableWrap';
-import { cleanGroups, deleteRoute, emptyGroups, groupNames, groupOf, groupTotals, parseGroupsBook, renameRoute, type RouteGroups, type TargetRow } from '../../../shared/calc/routeGroups';
+import { applyHeaders, cleanGroups, deleteRoute, parseHeadersBook, emptyGroups, groupNames, groupOf, groupTotals, parseGroupsBook, renameRoute, type RouteGroups, type TargetRow } from '../../../shared/calc/routeGroups';
 
 type Loaded = { groups: RouteGroups | null; month: boolean; savedAt: string | null };
 
@@ -37,6 +37,7 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
   const [bulkType, setBulkType] = useState('');
   const [bulkGroup, setBulkGroup] = useState('');
   const [find, setFind] = useState('');
+  const [pinned, setPinned] = useState<string[]>([]);
   const target: TargetRow[] = useMemo(() => rows.map((r) => ({ route: String(r[2]), ds: String(r[1]), pack: String(r[4]), cases: Number(r[5]) || 0 })), [rows]);
   if (data.error) return <Section title={tc('rgTitle')}><div class="alert">{data.error}</div></Section>;
   if (!data.data) return <Section title={tc('rgTitle')}><p class="muted">{tc('loading')}</p></Section>;
@@ -55,11 +56,24 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
     if (!f) return;
     setMsg(null);
     try {
-      const r = parseGroupsBook(await readSheets(f));
-      if (r.error) { setMsg({ ok: false, text: r.error }); return; }
-      // The file replaces the groups: its group types, groups and routes (a portal's own, e.g. ABP's cities).
-      setDraft(cleanGroups(r.groups));
-      setMsg({ ok: true, text: tc('rgRead', { routes: Object.keys(r.groups.routes).length, types: r.groups.types.length, sheet: r.sheet, list: r.groups.types.join(', ') }) });
+      const sheets = await readSheets(f);
+      const r = parseGroupsBook(sheets);
+      const h = parseHeadersBook(sheets);
+      if (r.error) {
+        // A headers list only (headers in a row, their groups under them): the routes keep their groups.
+        if (!h) { setMsg({ ok: false, text: r.error }); return; }
+        const x = cleanGroups(applyHeaders(m, h));
+        setDraft(x);
+        setMsg({ ok: true, text: tc('rgHeadersRead', { types: h.types.length, groups: Object.values(h.lists).reduce((a, l) => a + l.length, 0), list: h.types.join(', ') }) });
+        return;
+      }
+      // The file replaces the routes' groups (a portal's own, e.g. ABP's cities); its columns go under the
+      // headers list (the file's own, else the one kept here).
+      const keep = m.lists && Object.keys(m.lists).length ? { types: m.types, lists: m.lists } : null;
+      const hl = h ?? keep;
+      const x = cleanGroups(hl ? applyHeaders(r.groups, hl) : r.groups);
+      setDraft(x);
+      setMsg({ ok: true, text: tc('rgRead', { routes: Object.keys(x.routes).length, types: x.types.length, sheet: r.sheet, list: x.types.join(', ') }) });
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
   };
   const put = async (path: string, groups: RouteGroups | null) => api('PUT', path, { groups: groups ? cleanGroups(groups) : null });
@@ -87,7 +101,13 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
       name: 'SalesTarget_Groups',
       columns: ['Delivery System', 'Route Code', 'Format', ...types],
       rows: all.map((r) => [m.ds?.[r] ?? dsBy.get(r) ?? '', r, m.format?.[r] ?? '', ...types.map((t) => m.routes[r]?.[t] ?? '')]),
-    }]);
+    }, headersSheet()]);
+  };
+  // The headers list as the commission file lays it out: the headers in a row, each one's groups under it.
+  const headersSheet = () => {
+    const cols = m.types.length ? m.types : ['City', 'Tellsell'];
+    const depth = Math.max(0, ...cols.map((t) => (names[t] ?? []).length));
+    return { name: 'Headers', columns: cols, rows: Array.from({ length: depth }, (_, i) => cols.map((t) => names[t]?.[i] ?? '')) };
   };
   const download = async () => {
     setBusy(true);
@@ -102,7 +122,8 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
       await writeWorkbook(`final_target_by_group_${ws}_${period}.xlsx`, [
         { name: sheetName('Total', used), columns: head, rows: res.total.map((x) => [x.group, x.pack, Math.round(x.cases)]) },
         ...m.types.filter((t) => res.total.some((x) => x.type === t)).map((t) => ({ name: sheetName(t, used), columns: head, rows: res.total.filter((x) => x.type === t).map((x) => [x.group, x.pack, Math.round(x.cases)]) })),
-        { name: sheetName('SalesTarget_Routes', used), columns: ['Delivery System', 'Route Code', ...m.types, 'Sales Target Category', 'Cases', 'Format'], rows: detail },
+        { name: sheetName(m.sheet || 'SalesTarget_Routes', used), columns: ['Delivery System', 'Route Code', ...m.types, 'Sales Target Category', 'Cases', 'Format'], rows: detail },
+        { ...headersSheet(), name: sheetName('Headers', used) },
       ]);
       if (!data.data?.month && !dirty) data.reload();
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
@@ -112,6 +133,8 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
   const groupSum = new Map<string, number>();
   for (const x of res.total) groupSum.set(`${x.type}\u0000${x.group}`, (groupSum.get(`${x.type}\u0000${x.group}`) ?? 0) + x.cases);
   const hasMap = m.types.length > 0 && Object.keys(m.routes).length > 0;
+  // Routes with a target and no group (new this month); a route stays listed while its groups are being picked.
+  const newRoutes = [...new Set([...(dirty ? pinned : []), ...res.noGroup])].filter((r) => allRoutes.includes(r)).sort();
   return (
     <Section title={tc('rgTitle')} right={
       <div class="toolbar">
@@ -143,7 +166,24 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
       {dirty && <div class="banner warn small">{tc('rgUnsaved')}</div>}
       {msg && <div class={`banner small ${msg.ok ? 'ok' : 'warn'}`} role="status">{msg.text}</div>}
       {!hasMap && <div class="banner warn small" data-testid="rg-empty">{tc('rgNone')}</div>}
-      {hasMap && res.noGroup.length > 0 && <div class="banner warn small" data-testid="rg-no-group">{tc('rgNoGroup', { n: res.noGroup.length, list: res.noGroup.slice(0, 20).join(', ') })}</div>}
+      {m.types.length > 0 && newRoutes.length > 0 && (
+        <div class="banner warn small" data-testid="rg-no-group">
+          <b>{tc('rgNewRoutes', { n: newRoutes.length })}</b> {tc('rgNewRoutesHelp')}
+          <TableWrap><table class="ad-table cy-table" data-testid="rg-new-routes" style={{ marginTop: '6px' }}>
+            <thead><tr><th>{tc('rgRoute')}</th><th>{tc('rgDs')}</th><th class="num">{tc('rgCases')}</th>{m.types.map((t) => <th key={t}>{t}</th>)}</tr></thead>
+            <tbody>{newRoutes.map((r) => (
+              <tr key={r}>
+                <td><bdi>{r}</bdi></td><td class="small">{dsOf.get(r) ?? ''}</td>
+                <td class="num">{fmtNum(Math.round(target.filter((x) => x.route === r).reduce((a, x) => a + x.cases, 0)))}</td>
+                {m.types.map((t) => (
+                  <td key={t}><GroupCell value={m.routes[r]?.[t] ?? ''} options={names[t] ?? []} label={`${r} ${t}`} testid={`rg-new-${r}-${t}`}
+                    onSet={(v) => { if (!pinned.includes(r)) setPinned([...pinned, r]); change((x) => { const o = (x.routes[r] ??= {}); if (v) o[t] = v; else delete o[t]; }); }} /></td>
+                ))}
+              </tr>
+            ))}</tbody>
+          </table></TableWrap>
+        </div>
+      )}
       {hasMap && res.noTarget.length > 0 && <div class="banner info small" data-testid="rg-no-target">{tc('rgNoTarget', { n: res.noTarget.length, list: res.noTarget.slice(0, 20).join(', ') })}</div>}
       {hasMap && (
         <TableWrap><table class="ad-table cy-table" data-testid="rg-summary">
@@ -202,8 +242,9 @@ export function RouteGroupsSection({ ws, period, org, rows }: { ws: Workspace; p
                       x.types[i] = nt;
                       for (const r of Object.values(x.routes)) if (t in r) { r[nt] = r[t]!; delete r[t]; }
                       for (const r of Object.values(x.exclude ?? {})) if (t in r) { r[nt] = r[t]!; delete r[t]; }
+                      if (x.lists && t in x.lists) { x.lists[nt] = x.lists[t]!; delete x.lists[t]; }
                     }); }} />
-                  <button type="button" class="btn small" style={{ color: '#b42318', background: '#fff', marginInlineStart: '4px' }} title={tc('rgDeleteType')} aria-label={`${tc('rgDeleteType')} ${t}`} onClick={() => change((x) => { x.types = x.types.filter((y) => y !== t); for (const r of Object.values(x.routes)) delete r[t]; })}>×</button>
+                  <button type="button" class="btn small" style={{ color: '#b42318', background: '#fff', marginInlineStart: '4px' }} title={tc('rgDeleteType')} aria-label={`${tc('rgDeleteType')} ${t}`} onClick={() => change((x) => { x.types = x.types.filter((y) => y !== t); for (const r of Object.values(x.routes)) delete r[t]; if (x.lists) delete x.lists[t]; })}>×</button>
                 </th>
               ))}
               <th />
@@ -270,7 +311,6 @@ function ByGroupEditor({ m, routes, dsOf, change }: {
   useLang();
   const [type, setType] = useState(m.types[0] ?? '');
   const [group, setGroup] = useState('');
-  const [made, setMade] = useState<Record<string, string[]>>({});
   const [newGroup, setNewGroup] = useState('');
   const [newType, setNewType] = useState('');
   const [q, setQ] = useState('');
@@ -278,7 +318,7 @@ function ByGroupEditor({ m, routes, dsOf, change }: {
   const [onlyFree, setOnlyFree] = useState(true);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const t = m.types.includes(type) ? type : m.types[0] ?? '';
-  const names = [...new Set([...(groupNames(m)[t] ?? []), ...(made[t] ?? [])])].sort();
+  const names = groupNames(m)[t] ?? [];
   const g = names.includes(group) ? group : names[0] ?? '';
   const inGroup = routes.filter((r) => m.routes[r]?.[t] === g);
   const dss = [...new Set(routes.map((r) => dsOf.get(r) ?? '').filter(Boolean))].sort();
@@ -289,15 +329,19 @@ function ByGroupEditor({ m, routes, dsOf, change }: {
   const assign = (list: string[], to: string | null) => change((x) => {
     for (const r of list) { const o = (x.routes[r] ??= {}); if (to) o[t] = to; else delete o[t]; }
   });
+  const dropGroup = (x0: string) => change((x) => {
+    for (const o of Object.values(x.routes)) if (o[t] === x0) delete o[t];
+    if (x.lists?.[t]) x.lists[t] = x.lists[t]!.filter((y) => y !== x0);
+  });
   const flip = (r: string) => { const n = new Set(picked); if (n.has(r)) n.delete(r); else n.add(r); setPicked(n); };
   return (
     <div class="rg-by-group" data-testid="rg-by-group">
       <div class="toolbar small" role="tablist" aria-label={tc('rgType')}>
         <b>{tc('rgType')}:</b>
         {m.types.map((x) => <button key={x} type="button" role="tab" aria-selected={x === t} class={`btn small${x === t ? ' primary' : ''}`} data-testid={`rg-type-${x}`} onClick={() => { setType(x); setGroup(''); setPicked(new Set()); }}>{x}</button>)}
-        {t && <button type="button" class="btn small" style={{ color: '#b42318' }} data-testid="rg-bg-del-type" title={tc('rgDeleteType')} onClick={() => { change((x) => { x.types = x.types.filter((y) => y !== t); for (const r of Object.values(x.routes)) delete r[t]; }); setType(''); }}>🗑 {t}</button>}
+        {t && <button type="button" class="btn small" style={{ color: '#b42318' }} data-testid="rg-bg-del-type" title={tc('rgDeleteType')} onClick={() => { change((x) => { x.types = x.types.filter((y) => y !== t); for (const r of Object.values(x.routes)) delete r[t]; if (x.lists) delete x.lists[t]; }); setType(''); }}>🗑 {t}</button>}
         <input type="text" placeholder={tc('rgNewType')} aria-label={tc('rgNewType')} data-testid="rg-bg-new-type" value={newType} onInput={(e) => setNewType(e.currentTarget.value)} style={{ width: '10em' }} />
-        <button type="button" class="btn small" data-testid="rg-bg-add-type" disabled={!newType.trim() || m.types.includes(newType.trim())} onClick={() => { const n = newType.trim(); change((x) => { x.types.push(n); }); setType(n); setNewType(''); }}>{tc('rgAddType')}</button>
+        <button type="button" class="btn small" data-testid="rg-bg-add-type" disabled={!newType.trim() || m.types.includes(newType.trim())} onClick={() => { const n = newType.trim(); change((x) => { x.types.push(n); (x.lists ??= {})[n] = []; }); setType(n); setNewType(''); }}>{tc('rgAddType')}</button>
       </div>
       {!t ? <p class="muted small">{tc('rgNoTypes')}</p> : (
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(12em, 18em) 1fr', gap: '12px', alignItems: 'start' }}>
@@ -310,14 +354,14 @@ function ByGroupEditor({ m, routes, dsOf, change }: {
                     {x} <span class="muted">({routes.filter((r) => m.routes[r]?.[t] === x).length})</span>
                   </button>
                   <button type="button" class="btn small" style={{ color: '#b42318' }} title={tc('rgDeleteGroupHelp')} aria-label={`${tc('rgDeleteGroup')} ${x}`} data-testid={`rg-del-group-${x}`}
-                    onClick={() => { assign(routes.filter((r) => m.routes[r]?.[t] === x), null); setMade({ ...made, [t]: (made[t] ?? []).filter((y) => y !== x) }); if (x === g) setGroup(''); }}>🗑</button>
+                    onClick={() => { dropGroup(x); if (x === g) setGroup(''); }}>🗑</button>
                 </li>
               ))}
             </ul>
             <div class="toolbar small">
               <input type="text" placeholder={tc('rgNewGroup')} aria-label={tc('rgNewGroup')} data-testid="rg-new-group" value={newGroup} onInput={(e) => setNewGroup(e.currentTarget.value)} style={{ width: '100%' }} />
               <button type="button" class="btn small" data-testid="rg-add-group" disabled={!newGroup.trim() || names.includes(newGroup.trim())}
-                onClick={() => { const n = newGroup.trim(); setMade({ ...made, [t]: [...(made[t] ?? []), n] }); setGroup(n); setNewGroup(''); }}>{tc('rgAddGroup')}</button>
+                onClick={() => { const n = newGroup.trim(); change((x) => { x.lists ??= {}; x.lists[t] = [...(x.lists[t] ?? names), n]; }); setGroup(n); setNewGroup(''); setOnlyFree(true); }}>{tc('rgAddGroup')}</button>
             </div>
           </div>
           {g && (
@@ -325,10 +369,10 @@ function ByGroupEditor({ m, routes, dsOf, change }: {
               <div class="toolbar small">
                 <label>{tc('rgGroupName')} <input type="text" data-testid="rg-group-name" key={`${t}|${g}`} defaultValue={g} style={{ width: '14em' }}
                   onChange={(e) => { const n = e.currentTarget.value.trim(); if (!n || n === g || names.includes(n)) return;
-                    change((x) => { for (const o of Object.values(x.routes)) if (o[t] === g) o[t] = n; });
-                    setMade({ ...made, [t]: (made[t] ?? []).map((y) => (y === g ? n : y)) }); setGroup(n); }} /></label>
+                    change((x) => { for (const o of Object.values(x.routes)) if (o[t] === g) o[t] = n; x.lists ??= {}; x.lists[t] = (x.lists[t] ?? names).map((y) => (y === g ? n : y)); });
+                    setGroup(n); }} /></label>
                 <button type="button" class="btn small" data-testid="rg-delete-group" title={tc('rgDeleteGroupHelp')}
-                  onClick={() => { assign(inGroup, null); setMade({ ...made, [t]: (made[t] ?? []).filter((y) => y !== g) }); setGroup(''); }}>{tc('rgDeleteGroup')}</button>
+                  onClick={() => { dropGroup(g); setGroup(''); }}>{tc('rgDeleteGroup')}</button>
               </div>
               <p class="small"><b>{tc('rgInGroup', { n: inGroup.length })}</b></p>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }} data-testid="rg-group-routes">

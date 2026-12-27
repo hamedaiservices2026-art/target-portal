@@ -48,3 +48,32 @@ describe('commission groups', () => {
     expect(parseGroupsSheet([['a', 'b']]).error).toMatch(/Route Code/);
   });
 });
+
+describe('commission headers list', () => {
+  it('reads headers with their groups and puts the route file columns under them', async () => {
+    const { parseHeadersSheet, applyHeaders, parseGroupsSheet, groupNames, cleanGroups } = await import('../../src/shared/calc/routeGroups');
+    const h = parseHeadersSheet([
+      ['City', null, 'Managers Format', 'CIM Logistic', 'Tellsell'],
+      ['C1', null, 'M1', 'L1', null],
+      ['C2', null, 'M2', 'L2', null],
+      [null, null, null, 'L3', null],
+    ])!;
+    expect(h.types).toEqual(['City', 'Managers Format', 'CIM Logistic', 'Tellsell']);
+    expect(h.lists['CIM Logistic']).toEqual(['L1', 'L2', 'L3']);
+    expect(h.lists.Tellsell).toEqual([]);
+    const r = parseGroupsSheet([
+      ['Route Code', 'City', 'CIM 1', 'Managers', 'Other'],
+      ['R1', 'C1', 'L2', 'M1', 'X'],
+      ['R2', 'C2', 'L1', 'M2', ''],
+    ]).groups;
+    const m = cleanGroups(applyHeaders(r, h));
+    expect(m.types).toEqual(['City', 'Managers Format', 'CIM Logistic', 'Tellsell', 'Other']);
+    expect(m.routes.R1).toEqual({ City: 'C1', 'CIM Logistic': 'L2', 'Managers Format': 'M1', Other: 'X' });
+    // The list keeps groups with no route yet, in its order.
+    expect(groupNames(m)['CIM Logistic']).toEqual(['L1', 'L2', 'L3']);
+  });
+  it('is not a headers list when the sheet has a Route Code', async () => {
+    const { parseHeadersSheet } = await import('../../src/shared/calc/routeGroups');
+    expect(parseHeadersSheet([['Route Code', 'City'], ['R1', 'C1']])).toBeNull();
+  });
+});

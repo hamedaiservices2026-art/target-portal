@@ -424,6 +424,29 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(page.getByTestId('rg-route-314099')).toBeVisible();
   await page.getByTestId('rg-del-314099').click();
   await expect(page.getByTestId('rg-route-314099')).toHaveCount(0);
+  // The route has a target and no group now: it is listed as new, with a group to pick under each header.
+  await expect(page.getByTestId('rg-new-routes')).toContainText('314023');
+  // The commission headers list (headers in a row, their groups under them): the routes keep their groups.
+  const hx = await (writeG as unknown as (d: unknown) => { toBuffer: () => Promise<Buffer> })([
+    ['City', null, 'Managers Format'], ['C_DAMMAM', null, 'M_LF'], ['C_HASSA', null, 'M_SF'],
+  ].map((r) => r.map((value) => (value === null ? null : { value })))).toBuffer();
+  await page.getByTestId('rg-file').setInputFiles({ name: 'headers.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: hx });
+  await expect(page.getByText(/2 commission headers with 4 groups/)).toBeVisible();
+  await page.getByTestId('rg-new-314023-City').selectOption('C_HASSA');
+  await page.getByTestId('rg-new-314023-Managers Format').selectOption('M_LF');
+  await expect(page.getByTestId('rg-new-routes')).toContainText('314023');
+  await page.getByTestId('rg-view-group').click();
+  await page.getByTestId('rg-type-City').click();
+  await expect(page.getByTestId('rg-group-C_DAMMAM')).toBeVisible();
+  await page.getByTestId('rg-group-C_DAMMAM').click();
+  await page.getByTestId('rg-only-free').uncheck();
+  await page.getByTestId('rg-pick-314023').check();
+  await page.getByTestId('rg-assign').click();
+  await expect(page.getByTestId('rg-group-routes')).toContainText('314023');
+  await page.getByTestId('rg-save').click();
+  await expect(page.getByTestId('rg-summary')).toContainText('C_DAMMAM');
+  await expect(page.getByTestId('rg-summary')).toContainText('M_LF');
+  await expect(page.getByTestId('rg-no-group')).toHaveCount(0);
   // Shift: Admin sends the split back to the CD after the send to the Heads; the CD lands on the split by department.
   await page.goto(`/admin/cycle/ops/${P}`);
   await page.getByTestId('shift-to-cd').click();
