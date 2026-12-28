@@ -74,18 +74,18 @@ export function Layout({ children }: { children?: ComponentChildren }) {
         <button type="button" class="btn" data-testid="logout" onClick={onLogout}>{t('logout')}</button>
       </header>
       {!blocked && (isAdmin || cycleNav.length > 0) && (
-        <nav class="nav" aria-label={t('mainNav')}>
+        <nav class="nav" aria-label={t('mainNav')}><div class="seg">
           <a class={`tab${path === '/' ? ' on' : ''}`} href="/">{t('navHome')}</a>
           {cycleNav.map((n) => tab(n.path, n.label))}
           {isAdmin && (
             <a class={`tab${inSettings(path) ? ' on' : ''}`} href="/admin/packs" data-testid="nav-settings">{t('navSettings')}</a>
           )}
-        </nav>
+        </div></nav>
       )}
       {!blocked && isAdmin && inSettings(path) && (
-        <nav class="nav subnav" aria-label={t('navSettings')} data-testid="settings-nav">
+        <nav class="nav subnav" aria-label={t('navSettings')} data-testid="settings-nav"><div class="seg">
           {ADMIN_NAV.map((n) => tab(n.path, t(n.label)))}
-        </nav>
+        </div></nav>
       )}
       <main class="page">{children}</main>
     </div>

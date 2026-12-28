@@ -179,7 +179,7 @@ export function Hierarchy() {
     <section data-testid="admin-hierarchy">
       <PageHead title={t('navHierarchy')} intro={tc('hzIntro')} />
       {err && <LoadError message={err} onRetry={reload} />}
-      <div class="toolbar" role="tablist" data-testid="hz-tabs">
+      <div class="seg" role="tablist" data-testid="hz-tabs">
         <button type="button" role="tab" class={`tab${ws === 'ops' ? ' on' : ''}`} aria-selected={ws === 'ops'} onClick={() => pickWs('ops')}>{tc('hzTabOps')}</button>
         <button type="button" role="tab" class={`tab${ws === 'ka' ? ' on' : ''}`} aria-selected={ws === 'ka'} onClick={() => pickWs('ka')}>{tc('hzTabKa')}</button>
       </div>

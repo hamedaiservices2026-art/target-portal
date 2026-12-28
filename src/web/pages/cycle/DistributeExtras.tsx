@@ -16,7 +16,7 @@ import { fmtNum, t, useLang } from '../../i18n';
 import type { PackCheck } from '../../../shared/rules';
 import { tc } from '../../cycle/i18n';
 import { useAsync } from '../../cycle/load';
-import { fmtGap, gapClass, MonthPicker, NumCell } from '../../cycle/ui';
+import { fmtGap, gapClass, MonthDrop, NumCell } from '../../cycle/ui';
 import { balancePacks, keepCategoryTotals, type Grid } from '../../cycle/compute';
 import { mixWeight, splitByWeights } from '../../cycle/split';
 import { writeXlsxSheets, type HeadKind } from '../../excel';
@@ -78,10 +78,12 @@ export function BenchControls({ ws, b }: { ws: Workspace; b: BenchState }) {
   useLang();
   return (
     <div class="cy-bench-controls" data-testid="benchmarks">
-      <label class="small">
+      <label>
         <input type="checkbox" checked={b.on} onChange={(e) => b.setOn(e.currentTarget.checked)} />{' '}{tc('showBench')}
       </label>
-      {b.on && <MonthPicker period={ws.month.period} months={b.months} onChange={b.setMonths} available={b.available} title={tc('benchTitle')} />}
+      {b.on && (
+        <MonthDrop period={ws.month.period} months={b.months} onChange={b.setMonths} available={b.available} title={tc('benchTitle')} />
+      )}
       {b.on && !b.months.length && <p class="small muted">{tc('pickMonths')}</p>}
       {b.error && <div class="alert">{b.error}</div>}
     </div>
@@ -664,12 +666,11 @@ export function DownloadTables({ ws, codes, info, totals, bench, cats = {} }: {
  * commission category of the packs (Admin › Packs, "OIC Target Based Category"). Read only: the
  * numbers are the ones of the table by pack.
  */
-export function CommissionView({ ws, codes, info, totals }: {
-  ws: Workspace; codes: string[]; info: (p: string) => PackInfo; totals: Record<string, number>;
+export function CommissionView({ ws, codes, info, totals, open }: {
+  open: boolean; ws: Workspace; codes: string[]; info: (p: string) => PackInfo; totals: Record<string, number>;
 }) {
   useLang();
   const meta = useAsync(() => api<PackMeta>('GET', '/api/data/packs-sub'), []);
-  const [open, setOpen] = useState(false);
   const people = ws.children;
   const none = tc('commNone');
   const rows = useMemo(() => {
@@ -685,27 +686,23 @@ export function CommissionView({ ws, codes, info, totals }: {
   const sumT = (ps: string[]) => ps.reduce((a, p) => a + (totals[p] ?? 0), 0);
   const sumM = (ps: string[], i: number) => ps.reduce((a, p) => a + fin(info(p).nums[i]), 0);
   const all = rows.flatMap(([, ps]) => ps);
+  if (!open) return null;
   return (
     <>
-      <div class="toolbar">
-        <button type="button" class={`btn${open ? ' primary' : ''}`} aria-pressed={open} data-testid="comm-toggle" onClick={() => setOpen(!open)}>{tc('commTitle')}</button>
-        {open && <span class="muted small">{tc('commHelp')}</span>}
-      </div>
-      {open && (
-        <TableWrap>
-          <table class="cy-table" data-testid="comm-table">
-            <thead><tr><th>{tc('commCol')}</th><th class="num">{tc('commPacks')}</th><th class="num">{t('dsColTarget')}</th>{people.map((c) => <th key={c.key} class="num">{c.label}</th>)}</tr></thead>
-            <tbody>
-              {rows.map(([c, ps]) => (
-                <tr key={c} data-testid="comm-row"><td><b>{c}</b></td><td class="num small muted" title={ps.join(', ')}>{ps.length}</td><td class="num"><b>{fmtNum(sumT(ps))}</b></td>
-                  {people.map((p, i) => <td key={p.key} class="num">{fmtNum(sumM(ps, i))}</td>)}</tr>
-              ))}
-              <tr class="sub l1"><td><b>{tc('totalLrb')}</b></td><td class="num small muted">{all.length}</td><td class="num"><b>{fmtNum(sumT(all))}</b></td>
-                {people.map((p, i) => <td key={p.key} class="num"><b>{fmtNum(sumM(all, i))}</b></td>)}</tr>
-            </tbody>
-          </table>
-        </TableWrap>
-      )}
+      <h2 style={{ marginBlockStart: '12px' }}>{tc('commTitle')} <span class="muted small">{tc('commHelp')}</span></h2>
+      <TableWrap>
+        <table class="cy-table" data-testid="comm-table">
+          <thead><tr><th>{tc('commCol')}</th><th class="num">{tc('commPacks')}</th><th class="num">{t('dsColTarget')}</th>{people.map((c) => <th key={c.key} class="num">{c.label}</th>)}</tr></thead>
+          <tbody>
+            {rows.map(([c, ps]) => (
+              <tr key={c} data-testid="comm-row"><td><b>{c}</b></td><td class="num small muted" title={ps.join(', ')}>{ps.length}</td><td class="num"><b>{fmtNum(sumT(ps))}</b></td>
+                {people.map((p, i) => <td key={p.key} class="num">{fmtNum(sumM(ps, i))}</td>)}</tr>
+            ))}
+            <tr class="sub l1"><td><b>{tc('totalLrb')}</b></td><td class="num small muted">{all.length}</td><td class="num"><b>{fmtNum(sumT(all))}</b></td>
+              {people.map((p, i) => <td key={p.key} class="num"><b>{fmtNum(sumM(all, i))}</b></td>)}</tr>
+          </tbody>
+        </table>
+      </TableWrap>
     </>
   );
 }

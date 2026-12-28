@@ -68,6 +68,7 @@ test('the CD types a Head\'s CSD total, then Save and split by pack moves the Ne
   // Another month picked: the CSD total stays, its packs move to the new months' sales (CANS150 sold more in June).
   const cans = cd.getByTestId('dept-table').locator('tbody tr').filter({ hasText: 'CSD_CANS150' }).getByLabel(/CSD_CANS150 New Target|Presell/).first();
   const before = await cans.inputValue();
+  await cd.getByTestId('month-drop').first().locator('summary').first().click();
   await cd.getByTestId('month-picker').locator('.cy-mp-row', { hasText: '2031' }).locator('label', { hasText: /Jun/ }).locator('input').check();
   await expect(cans).not.toHaveValue(before);
   await expect(cd.getByTestId('dept-table').locator('tbody tr').filter({ hasText: 'Total CSD' })).toContainText('1,500');

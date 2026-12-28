@@ -37,7 +37,7 @@ import { CdCatStep, MonthColsToggle, SalesHistory, UndoBar, UndoCtx, useMonthCol
 import { CdTargetVariance } from './TargetVariance';
 import { approvalLines } from '../../cycle/approval';
 import { hasLayout, orderPacks } from '../../../shared/calc/packOrder';
-import { defaultPeriod, rowColour, fmtGap, gapClass, MonthPicker, monthsLabel, NumCell, Section, Tabs, useMyWorkspaces, writeWorkbook, WsPeriod } from '../../cycle/ui';
+import { defaultPeriod, rowColour, fmtGap, gapClass, MonthDrop, MonthPicker, monthsLabel, NumCell, Section, Tabs, useMyWorkspaces, writeWorkbook, WsPeriod } from '../../cycle/ui';
 import { TableWrap } from '../../components/TableWrap';
 
 type TabId = 'cat' | 'gm' | 'dept';
@@ -892,7 +892,7 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
         </div>
       )}
       {calcOn && (<>
-      <MonthPicker period={cycle.period} months={months} available={bench.available} disabled={!edit} onChange={setMonths} title={tc('avgBasedOn')} />
+      <div class="toolbar"><MonthDrop period={cycle.period} months={months} available={bench.available} disabled={!edit} onChange={setMonths} title={tc('avgBasedOn')} /></div>
       <div class="banner info small" data-testid="split-how">{fromUpload ? tc('splitHowUploaded') : fromPrev ? tc('splitHowPrev', { months: monthsLabel(prevTargetMonths(bench.deptChannel, months)) }) : tc('splitHowSales', { months: monthsLabel(months), pago: pm })}
         <div class="cy-formula" data-testid="split-formula"><b>{tc('formulaWord')}</b> {fromUpload ? tc('formulaUploaded') : fromPrev
           ? tc('formulaPrev', { months: monthsLabel(prevTargetMonths(bench.deptChannel, months)) })
@@ -1473,10 +1473,11 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
     }
   }
 
+  const monthPick = <WsPeriod ws={ws} period={period} allowed={[]} onChange={(w, p) => { setDirty(false); route(`/cd/${w}/${p}`); }} />;
   return (
     <section class="cycle" data-testid="cd-page">
       <PageHead title={tc('cdTitle')} intro={tc('cdIntro')} />
-      <WsPeriod ws={ws} period={period} allowed={[]} onChange={(w, p) => { setDirty(false); route(`/cd/${w}/${p}`); }} />
+      {!(l && work) && monthPick}
       {loaded.error && <div class="alert" role="alert">{loaded.error}</div>}
       {!l && !loaded.error && <p class="muted">{tc('loading')}</p>}
       {l && !work && !l.cycle.heads.some((h) => h.sentAt) && !isCd && <p class="card muted">{tc('cdNothingYet')}</p>}
@@ -1495,18 +1496,36 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
       {l && !work && l.cycle.heads.some((h) => h.sentAt) && <CdTargetVariance ws={ws} period={period} org={l.org} direct />}
       {l && work && (
         <>
-          <div class="cy-status-row">
-            <span>{tc('cdStatus')}: <b data-testid="cd-status">{tc(`cd_${l.cycle.cdStatus}` as 'cd_draft')}</b></span>
-            {dirty && <span class="pill warn">{tc('unsaved')}</span>}
-            <span class="spacer" />
-            <button type="button" class="btn" onClick={() => void downloadWorkbook(work, l).catch((x) => setErr(errText(x)))}>{tc('downloadExcel')}</button>
-            <ApprovalDownloadBtn testid="approval-download" can8oz={hasOz} onPick={(u) => void downloadApprovalOf(work, l, fc, u).then((m) => { if (m) setErr(m); }).catch((x) => setErr(errText(x)))} />
-            {edit && <button type="button" class="btn" data-testid="cd-undo" disabled={busy || !past.length} title={tc('undo')} onClick={undo}>↶ {tc('undo')}</button>}
-            {edit && <button type="button" class="btn" data-testid="cd-redo" disabled={busy || !future.length} title={tc('redo')} onClick={redo}>↷ {tc('redo')}</button>}
-            {edit && <button type="button" class="btn" disabled={busy || !dirty} onClick={() => void save()}>{tc('save')}</button>}
-            {edit && <button type="button" class="btn primary" disabled={busy || problems.length > 0} title={problems.join('; ')} onClick={() => void submit()}>{tc('approveReturnAdmin')}</button>}
+          {/* Month, status, actions, steps and unit in one box, so the table starts high on the page. */}
+          <div class="card ds-box cd-box" data-testid="cd-box">
+            <div class="cy-status-row">
+              {monthPick}
+              <span title={tc('cdStatus')}><b data-testid="cd-status">{tc(`cd_${l.cycle.cdStatus}` as 'cd_draft')}</b></span>
+              {dirty && <span class="pill warn">{tc('unsaved')}</span>}
+              <span class="spacer" />
+              <button type="button" class="btn" onClick={() => void downloadWorkbook(work, l).catch((x) => setErr(errText(x)))}>{tc('downloadExcel')}</button>
+              <ApprovalDownloadBtn testid="approval-download" can8oz={hasOz} onPick={(u) => void downloadApprovalOf(work, l, fc, u).then((m) => { if (m) setErr(m); }).catch((x) => setErr(errText(x)))} />
+              {edit && <button type="button" class="btn" data-testid="cd-undo" disabled={busy || !past.length} title={tc('undo')} aria-label={tc('undo')} onClick={undo}>↶</button>}
+              {edit && <button type="button" class="btn" data-testid="cd-redo" disabled={busy || !future.length} title={tc('redo')} aria-label={tc('redo')} onClick={redo}>↷</button>}
+              {edit && <button type="button" class="btn" disabled={busy || !dirty} onClick={() => void save()}>{tc('save')}</button>}
+              {edit && <button type="button" class="btn primary" disabled={busy || problems.length > 0} title={problems.join('; ')} onClick={() => void submit()}>{tc('approveReturnAdmin')}</button>}
+            </div>
+            <div class="toolbar" data-testid="cd-flow">
+              <Tabs<TabId> value={tab} onChange={(t) => { if (t === 'dept' && !work.ntOk) return; setTab(t); }} items={[
+                { id: 'cat', label: `1 · ${tc('tabCat')}` },
+                { id: 'gm', label: <>2 · {tc('tabGm')} <span class={`pill ${work.ntOk ? 'ok' : 'warn'}`}>{work.ntOk ? tc('approvedWord') : tc('toApprove')}</span></> },
+                { id: 'dept', label: <>3 · {tc('tabDept')}{work.ntOk ? '' : ' 🔒'} <span class={`pill ${work.ntOk && Object.keys(work.dm).length && problems.length === 0 ? 'ok' : ''}`}>{!work.ntOk ? tc('notYet') : problems.length === 0 ? tc('doneWord') : tc('inProgressWord')}</span></> },
+              ]} />
+              <span class="spacer" />
+              <b class="small">{tc('unitShow')}</b>
+              <div class="seg" role="radiogroup" aria-label={tc('unitShow')} data-testid="cd-unit">
+                <label class={`tab${oz && hasOz ? '' : ' on'}`}><input type="radio" name="cd-unit" data-testid="cd-unit-cases" checked={!oz || !hasOz} onChange={() => setOz(false)} />{tc('unitCases')}</label>
+                <label class={`tab${oz && hasOz ? ' on' : ''}`} title={hasOz ? '' : tc('oz8NoRates')}><input type="radio" name="cd-unit" data-testid="cd-unit-8oz" disabled={!hasOz} checked={oz && hasOz} onChange={() => setOz(true)} />{tc('unit8oz')}</label>
+              </div>
+              {!hasOz && <span class="muted small">{tc('oz8NoRates')}</span>}
+            </div>
+            {edit && problems.length > 0 && <p class="small muted" data-testid="submit-reason">{tc('cannotSubmit')}: {problems.join('; ')}</p>}
           </div>
-          {edit && problems.length > 0 && <p class="small muted" data-testid="submit-reason">{tc('cannotSubmit')}: {problems.join('; ')}</p>}
           {msg && <div class="banner ok" role="status">{msg}</div>}
           {l.cycle.cdStatus === 'submitted' && (
             <div class="banner ok cy-approval" data-testid="approval-banner">
@@ -1517,19 +1536,6 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
           )}
           {err && <div class="alert" role="alert">{err}</div>}
           {l.cycle.shift && l.cycle.cdStatus === 'with_cd' && <div class="banner warn" data-testid="cd-shift">{tc('cdShiftBanner')}</div>}
-          <div class="cy-flow banner small" data-testid="cd-flow">
-            <span>1 · {tc('tabCat')}</span>
-            <span aria-hidden="true">→</span>
-            <span>2 · {tc('tabGm')} <span class={`pill ${work.ntOk ? 'ok' : 'warn'}`}>{work.ntOk ? tc('approvedWord') : tc('toApprove')}</span></span>
-            <span aria-hidden="true">→</span>
-            <span>3 · {tc('tabDept')} <span class={`pill ${work.ntOk && Object.keys(work.dm).length && problems.length === 0 ? 'ok' : ''}`}>{!work.ntOk ? tc('notYet') : problems.length === 0 ? tc('doneWord') : tc('inProgressWord')}</span></span>
-          </div>
-          <div class="toolbar small" data-testid="cd-unit">
-            <b>{tc('unitShow')}</b>
-            <label><input type="radio" name="cd-unit" data-testid="cd-unit-cases" checked={!oz || !hasOz} onChange={() => setOz(false)} /> {tc('unitCases')}</label>
-            <label title={hasOz ? '' : tc('oz8NoRates')}><input type="radio" name="cd-unit" data-testid="cd-unit-8oz" disabled={!hasOz} checked={oz && hasOz} onChange={() => setOz(true)} /> {tc('unit8oz')}</label>
-            {!hasOz && <span class="muted">{tc('oz8NoRates')}</span>}
-          </div>
           {oz && hasOz && <div class="banner info small" data-testid="cd-8oz-banner">{tc('oz8View')}</div>}
           {(() => {
           const v8 = oz && hasOz ? to8oz(l, work) : null;
@@ -1539,9 +1545,6 @@ export function CdPage({ ws: wsParam, period: periodParam }: { ws?: string; peri
           const vSet = v8 ? () => { /* reading only */ } : setWork;
           return (
           <UndoCtx.Provider value={vEdit ? { undo, redo, canUndo: !busy && past.length > 0, canRedo: !busy && future.length > 0 } : null}>
-          <Tabs<TabId> value={tab} onChange={(t) => { if (t === 'dept' && !work.ntOk) return; setTab(t); }} items={[
-            { id: 'cat', label: `1 · ${tc('tabCat')}` }, { id: 'gm', label: `2 · ${tc('tabGm')}` }, { id: 'dept', label: `3 · ${tc('tabDept')}${work.ntOk ? '' : ' 🔒'}` },
-          ]} />
           {tab === 'cat' && (() => {
             const orgCats = catMap(l.org);
             const subOf = subMap(l.org.packs);
