@@ -71,11 +71,13 @@ export function WsPeriod({ ws, period, onChange, allowed }: {
   const go = (y: number, m: number) => onChange(ws, `${y}-${String(m).padStart(2, '0')}`);
   return (
     <div class="toolbar cy-picker">
-      {list.map((w) => (
-        <button type="button" key={w} class={`tab${w === ws ? ' on' : ''}`} aria-pressed={w === ws} onClick={() => onChange(w, period)}>
-          {WS_LABEL(w)}
-        </button>
-      ))}
+      <span class="seg">
+        {list.map((w) => (
+          <button type="button" key={w} class={`tab${w === ws ? ' on' : ''}`} aria-pressed={w === ws} onClick={() => onChange(w, period)}>
+            {WS_LABEL(w)}
+          </button>
+        ))}
+      </span>
       <span class="cy-month" role="group" aria-label={tc('targetMonth')}>
         <span>{tc('targetMonth')}</span>
         <button type="button" class="btn small" aria-label={tc('prevMonth')} onClick={() => onChange(ws, addMonths(period, -1))}>‹</button>
@@ -161,7 +163,7 @@ export function Checks({ checks }: { checks: Check[] }) {
 
 export function Tabs<T extends string>({ value, items, onChange }: { value: T; items: { id: T; label: string }[]; onChange: (v: T) => void }) {
   return (
-    <div class="toolbar" role="tablist">
+    <div class="seg" role="tablist">
       {items.map((it) => (
         <button type="button" role="tab" key={it.id} class={`tab${value === it.id ? ' on' : ''}`} aria-selected={value === it.id} onClick={() => onChange(it.id)}>
           {it.label}

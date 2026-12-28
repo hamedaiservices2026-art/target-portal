@@ -2,7 +2,7 @@
    Logical properties only, so Arabic (dir=rtl) mirrors without extra rules. */
 :root {
   --bg: #f5f6f8; --panel: #ffffff; --ink: #1b2430; --muted: #6b7684; --line: #e3e6eb;
-  --brand: #0b4ea2; --ok: #1f8a4c; --ok-bg: #e7f5ec; --bad: #c62f2f; --bad-bg: #fbeaea; --row-bg: #fbeaea; --row-line: #ead7d7; --err-bg: #ffd28a; --err-ink: #7a3300;
+  --brand: #0e0e96; --box-line: #ccd5e3; --seg-bg: #f2f5fa; --seg-line: #e2e8f1; --seg-ink: #55657f; --ok: #1f8a4c; --ok-bg: #e7f5ec; --bad: #c62f2f; --bad-bg: #fbeaea; --row-bg: #fbeaea; --row-line: #ead7d7; --err-bg: #ffd28a; --err-ink: #7a3300;
   --warn: #a66300; --warn-bg: #fdf3e1; --chip: #eef2f7; --input: #ffffff; --grp: #e9eef6;
   --on-brand: #ffffff;
   --th-bg: #0b4ea2; --th-ink: #ffffff; --th-share-bg: #d6e4f7; --th-share-ink: #0b4ea2; --th-bench-bg: #fdf3e1; --th-bench-ink: #7a4a00;
@@ -10,7 +10,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #12161c; --panel: #1a2029; --ink: #e7ebf0; --muted: #97a2af; --line: #2b333f;
-    --brand: #6aa5ff; --ok: #5fd08f; --ok-bg: #16301f; --bad: #ff7a7a; --bad-bg: #3a1c1c; --row-bg: #2a1f22; --row-line: #3d2e32; --err-bg: #5a3a0a; --err-ink: #ffd28a;
+    --brand: #6aa5ff; --box-line: #3a4453; --seg-bg: #151b23; --seg-line: #2b333f; --seg-ink: #97a2af; --ok: #5fd08f; --ok-bg: #16301f; --bad: #ff7a7a; --bad-bg: #3a1c1c; --row-bg: #2a1f22; --row-line: #3d2e32; --err-bg: #5a3a0a; --err-ink: #ffd28a;
     --warn: #f2b45a; --warn-bg: #3a2c14; --chip: #232b36; --input: #11161d; --grp: #1f2836;
     --on-brand: #0b1220;
     --th-bg: #1d3f73; --th-ink: #ffffff; --th-share-bg: #1e2f48; --th-share-ink: #9cc3ff; --th-bench-bg: #3a2c14; --th-bench-ink: #f2b45a;
@@ -18,7 +18,7 @@
 }
 :root[data-theme="dark"] {
   --bg: #12161c; --panel: #1a2029; --ink: #e7ebf0; --muted: #97a2af; --line: #2b333f;
-  --brand: #6aa5ff; --ok: #5fd08f; --ok-bg: #16301f; --bad: #ff7a7a; --bad-bg: #3a1c1c; --row-bg: #2a1f22; --row-line: #3d2e32; --err-bg: #5a3a0a; --err-ink: #ffd28a;
+  --brand: #6aa5ff; --box-line: #3a4453; --seg-bg: #151b23; --seg-line: #2b333f; --seg-ink: #97a2af; --ok: #5fd08f; --ok-bg: #16301f; --bad: #ff7a7a; --bad-bg: #3a1c1c; --row-bg: #2a1f22; --row-line: #3d2e32; --err-bg: #5a3a0a; --err-ink: #ffd28a;
   --warn: #f2b45a; --warn-bg: #3a2c14; --chip: #232b36; --input: #11161d; --grp: #1f2836;
   --on-brand: #0b1220;
   --th-bg: #1d3f73; --th-ink: #ffffff; --th-share-bg: #1e2f48; --th-share-ink: #9cc3ff; --th-bench-bg: #3a2c14; --th-bench-ink: #f2b45a;
@@ -30,9 +30,9 @@ html { color-scheme: light dark; }
 :root[data-theme="dark"] { color-scheme: dark; }
 body {
   margin: 0; background: var(--bg); color: var(--ink);
-  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Tahoma, Roboto, sans-serif;
+  font: 14px/1.4 "Nunito Variable", system-ui, -apple-system, "Segoe UI", Tahoma, Roboto, sans-serif;
 }
-html[dir="rtl"] body { font-family: "Segoe UI", Tahoma, "Noto Sans Arabic", system-ui, sans-serif; }
+html[dir="rtl"] body { font-family: "Nunito Variable", "Segoe UI", Tahoma, "Noto Sans Arabic", system-ui, sans-serif; }
 h1 { font-size: 20px; margin: 0 0 8px; }
 a { color: var(--brand); }
 .muted { color: var(--muted); }
@@ -102,7 +102,7 @@ a { color: var(--brand); }
 .login-page .login-card h1 { margin: 0; }
 .login-page .login-card .muted, .login-page .login-card label { color: #6b7684; }
 .login-page .login-card input { background: #fff; color: #1b2430; border-color: #d7dce3; }
-.login-page .login-card .btn.primary { background: #004B93; border-color: #004B93; color: #fff; }
+.login-page .login-card .btn.primary { background: #0e0e96; border-color: #0e0e96; color: #fff; }
 .login-page .login-top .btn, .login-page .login-top button { background: rgba(255,255,255,.95); color: #004B93; border-color: transparent; }
 .login-top { display: flex; align-items: center; justify-content: flex-end; padding-block: 8px 16px; }
 @media (max-width: 820px) {
@@ -623,3 +623,72 @@ table thead tr:has(+ tr:not(.h2)) th:not([rowspan="2"]) :is(.sub, .muted, .small
 .logo-img { block-size: 28px; inline-size: auto; max-inline-size: 120px; object-fit: contain; }
 .pl-preview { block-size: 40px; inline-size: auto; max-inline-size: 200px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
 .warn-row td { background: #fdecec; }
+
+/* ---------- Buttons and boxes: one look on every screen ----------
+   Buttons and filter boxes share one height, border and corner; choices sit in one light strip (.seg);
+   number boxes have a bar at their start. Inside tables everything stays compact. */
+.btn, .lang {
+  min-block-size: 42px; padding: 8px 16px; border-color: var(--box-line); border-radius: 8px; font-weight: 800;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+}
+a.btn, label.btn { display: inline-flex; }
+.btn[hidden] { display: none; }
+.btn:hover:not(:disabled):not(.primary):not(.danger):not(.link):not(.split-sales) { background: var(--seg-bg); }
+.btn.primary, .btn.danger, .btn.split-sales { font-weight: 800; }
+.btn.small, .toolbar.small .btn { min-block-size: 34px; padding: 5px 12px; font-size: 13px; }
+.btn.link { min-block-size: 0; padding: 6px; font-weight: 700; }
+.btn.link.cat-tog { padding: 0; font-weight: inherit; }
+td .btn, th .btn { min-block-size: 32px; padding: 4px 10px; font-size: 13px; }
+td .btn.link, th .btn.link, .table-tools .btn.link { min-block-size: 0; padding: 2px 4px; }
+td .btn.link.cat-tog { padding: 0; font-size: inherit; }
+
+.seg {
+  display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; max-inline-size: 100%; vertical-align: middle;
+  background: var(--seg-bg); border: 1px solid var(--seg-line); border-radius: 8px;
+}
+div.seg { display: flex; inline-size: fit-content; margin-block-end: 10px; }
+.toolbar > .seg, .nav > .seg, .cycle > .seg { margin: 0; }
+.seg:empty { display: none; }
+.seg .tab, .subnav .seg .tab {
+  display: inline-flex; align-items: center; min-block-size: 34px; padding: 4px 12px; font-size: 13.5px; font-weight: 700;
+  border: 0; border-radius: 7px; background: none; color: var(--seg-ink);
+}
+.seg .tab:hover:not(.on) { color: var(--ink); background: var(--panel); }
+.seg .tab.on, .subnav .seg .tab.on { background: var(--brand); color: var(--on-brand); font-weight: 800; box-shadow: 0 4px 12px color-mix(in srgb, var(--brand) 25%, transparent); }
+.subnav { background: var(--panel); }
+
+.field :is(input:not([type="checkbox"], [type="radio"], [type="file"]), select), .toolbar :is(input:not([type="checkbox"], [type="radio"], [type="file"]), select),
+.search input, .inline-form :is(input:not([type="checkbox"], [type="radio"], [type="file"]), select), .act-as-pick input {
+  font: inherit; min-block-size: 42px; padding: 8px 12px; border: 1px solid var(--box-line); border-radius: 8px;
+  background: var(--input); color: var(--ink);
+}
+.toolbar .search input:not([type="file"]) { padding-inline-start: 34px; }
+.toolbar label.btn { color: var(--ink); }
+/* Any other box on a page (no weight: a class of its own wins). */
+:where(.page) :where(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"]), select) {
+  font: inherit; min-block-size: 42px; padding: 8px 12px; border: 1px solid var(--box-line); border-radius: 8px; background: var(--input); color: var(--ink);
+}
+:where(.page td, .page th) :where(input:not([type="checkbox"], [type="radio"]), select), :where(.f, .cy-num, .cell input, .link-box) { min-block-size: 0; }
+.toolbar.small :is(input:not([type="checkbox"], [type="radio"], [type="file"]), select) { min-block-size: 34px; padding: 5px 10px; }
+td :is(.toolbar, .field) :is(input, select) { min-block-size: 32px; padding: 4px 8px; }
+
+/* The search and filters of a page: a white box with a soft shadow. */
+.toolbar:not(.small):has(> input[type="search"], > .search), .cy-picker {
+  background: var(--panel); border: 1px solid var(--seg-line); border-radius: 10px; padding: 10px; box-shadow: 0 4px 14px rgba(20, 40, 90, .06);
+}
+:is(.card, .cy-step) .toolbar:not(.small):has(> input[type="search"], > .search) { border: 0; padding: 0; box-shadow: none; }
+
+/* Number boxes: the number, then its name. */
+.summary, .totals, .cdd-kpis { display: flex; flex-wrap: wrap; gap: 10px; }
+.summary .card, .totals .card, .cdd-kpi {
+  display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-block-size: 54px; min-inline-size: 138px;
+  padding: 8px 18px 8px 16px; border: 1px solid var(--seg-line); border-inline-start: 4px solid var(--box-line); border-radius: 8px;
+}
+/* The words after a number ("of 31", "cases") come after the name. */
+.summary .v { display: contents; }
+.summary .k { order: 1; }
+.summary .v small { order: 2; }
+:is(.summary, .totals) .v, .cdd-kpi b { order: -1; margin: 0; font: 700 21px/1.3 "Poppins", "Nunito Variable", system-ui, sans-serif; }
+.summary .v small { font: 700 13px "Nunito Variable", system-ui, sans-serif; }
+:is(.summary, .totals) .k, .cdd-kpi span { font-size: 14px; font-weight: 800; color: var(--ink); }
+.cy-mini-cards .card { border-inline-start: 4px solid var(--box-line); border-radius: 8px; }

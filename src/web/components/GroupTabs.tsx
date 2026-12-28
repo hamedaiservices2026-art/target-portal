@@ -13,7 +13,7 @@ const TABS: { id: GroupTab; label: TextKey }[] = [
 /** All packs / CSD / Water / LRB-Others. */
 export function GroupTabs({ value, onChange }: { value: GroupTab; onChange: (g: GroupTab) => void }) {
   return (
-    <div class="toolbar" role="group" aria-label={t('dsGroupsLabel')}>
+    <div class="seg" role="group" aria-label={t('dsGroupsLabel')}>
       {TABS.map((tab) => (
         <button
           type="button" key={tab.id} class={`tab${value === tab.id ? ' on' : ''}`}
