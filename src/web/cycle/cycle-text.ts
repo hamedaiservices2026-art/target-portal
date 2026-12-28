@@ -749,6 +749,7 @@ export const CY = {
   cdHowUploaded: ["Keep the split the Admin uploaded (no calculation)", "الإبقاء على التوزيع الذي رفعه المسؤول (بدون حساب)"],
   cdHowCalc: ["Distribute it by average sales (choose the months)", "التوزيع حسب متوسط المبيعات (اختر الأشهر)"],
   cdByCategoryHelp: ["Open a category to see its sub categories. Type a new number in any Head or channel cell: only that cell changes (the other Heads stay as they are) and the Remaining column shows what is left to give. When the row's Remaining is 0, the packs are balanced so each pack keeps its target in the table by pack (no variance).", "افتح الفئة لرؤية فئاتها الفرعية. اكتب رقماً جديداً في أي خلية لرئيس قسم أو قناة: تتغير هذه الخلية فقط (يبقى باقي الرؤساء كما هم) ويعرض عمود المتبقي ما بقي للتوزيع. عندما يكون المتبقي في الصف 0 تتم موازنة العبوات بحيث تحافظ كل عبوة على هدفها في الجدول حسب العبوة (بدون فرق)."],
+  howItWorks: ['How it works', 'كيف يعمل'],
   cdDistHow: ["Distribute", "التوزيع"],
   cdDistCat: ["By category first, then by pack", "حسب الفئة أولاً ثم حسب العبوة"],
   cdDistPack: ["Directly by pack", "مباشرة حسب العبوة"],

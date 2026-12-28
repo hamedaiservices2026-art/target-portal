@@ -734,3 +734,12 @@ td :is(.toolbar, .field) :is(input, select) { min-block-size: 32px; padding: 4px
 .cy-section-head:has(.cd-step-bar) .cy-mp-drop > .cy-monthpick { inset-inline-start: 0; }
 .cycle:has(> .cd-box + .cy-section) > .cd-box { margin-block-end: -12px; }
 .cd-step-bar .toolbar { margin: 0; align-items: center; }
+/* Target by department: its settings joined to the box above; the explanation opens from one line. */
+.cd-dept-box .cy-mp-drop > .cy-monthpick { inset-inline-start: 0; inset-inline-end: auto; }
+.cd-dept-box .cd-upload-split { margin: 0; }
+.cd-box:has(+ .cd-dept-box) { margin-block-end: -12px; border-block-end: 0; border-end-start-radius: 0; border-end-end-radius: 0; }
+.cd-box + .cd-dept-box { margin-block-start: 0; border-start-start-radius: 0; border-start-end-radius: 0; }
+.cd-dept-bench-bar .cd-undo-bar { margin: 0; }
+.cd-how-note > summary { cursor: pointer; }
+.cd-how-note > summary > b { color: var(--brand); text-decoration: underline; }
+.cd-how-note > p { margin-block: 6px 0; }
