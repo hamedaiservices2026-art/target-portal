@@ -37,7 +37,7 @@ import { CdCatStep, MonthColsToggle, SalesHistory, UndoBar, UndoCtx, useMonthCol
 import { CdTargetVariance } from './TargetVariance';
 import { approvalLines } from '../../cycle/approval';
 import { hasLayout, orderPacks } from '../../../shared/calc/packOrder';
-import { defaultPeriod, rowColour, fmtGap, gapClass, MonthDrop, MonthPicker, monthsLabel, NumCell, Section, Tabs, useMyWorkspaces, writeWorkbook, WsPeriod } from '../../cycle/ui';
+import { defaultPeriod, rowColour, fmtGap, gapClass, MonthDrop, monthsLabel, NumCell, Section, Tabs, useMyWorkspaces, writeWorkbook, WsPeriod } from '../../cycle/ui';
 import { TableWrap } from '../../components/TableWrap';
 
 type TabId = 'cat' | 'gm' | 'dept';
@@ -485,17 +485,19 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
           </section>
         ))}
       </div>
-      <Section title={tc('gmTitle', { period: l.cycle.period })} right={edit && (
-        work.ntOk
-          ? <div class="toolbar">{resetBtn}<button type="button" class="btn" onClick={() => setWork({ ...work, ntOk: false })}>{tc('reopenNt')}</button></div>
-          : <div class="toolbar">{resetBtn}<button type="button" class="btn primary" data-testid="approve-nt" disabled={over.size > 0} onClick={approve}>{tc('approveNt')}</button></div>
-      )}>
-        <p class="muted small">{work.ntOk ? tc('ntApproved') : tc('ntHelp')}{cap !== null && <> {tc('capRule', { n: cap })}</>}</p>
-        {top}
-        <div class="toolbar">
+      <Section title={tc('gmTitle', { period: l.cycle.period })} right={(
+        <div class="toolbar cd-step-bar" data-testid="gm-bar">
+          {top}
           <MonthColsToggle on={byMo} set={flipMo} testid="gm-month-cols" />
-          <label class="small"><input type="checkbox" data-testid="gm-hide-zero" checked={hideZero} onChange={(e) => setHideZero(e.currentTarget.checked)} /> {tc('hideZero')}</label>
+          <label class="small" title={tc('hideZero')}><input type="checkbox" data-testid="gm-hide-zero" checked={hideZero} onChange={(e) => setHideZero(e.currentTarget.checked)} /> {tc('hideZero')}</label>
+          <UndoBar />
+          {edit && resetBtn}
+          {edit && (work.ntOk
+            ? <button type="button" class="btn" onClick={() => setWork({ ...work, ntOk: false })}>{tc('reopenNt')}</button>
+            : <button type="button" class="btn primary" data-testid="approve-nt" disabled={over.size > 0} onClick={approve}>{tc('approveNt')}</button>)}
         </div>
+      )}>
+        <p class="muted small cd-step-note">{work.ntOk ? tc('ntApproved') : tc('ntHelp')}{cap !== null && <> {tc('capRule', { n: cap })}</>}</p>
         {(() => {
           // The category totals typed in step 1: the cases still to give (or over) after a change of a pack here.
           const off = CATEGORIES.flatMap((c) => {
@@ -512,7 +514,6 @@ function GmTab({ work, edit, l, setWork, onApproved, pago, top }: { work: CdWork
           rows={rows.filter((r) => !hideZero || r.kind === 'sub' || (work.nt[r.pack] ?? 0) !== 0 || refs.has(r.pack)).map((r) => (r.kind === 'sub'
             ? { key: r.label, label: r.label, list: r.packs, cls: `sub l${r.level}` } : { key: r.pack, label: <bdi>{r.pack}</bdi>, list: [r.pack], cls: '' }))} />}
         {over.size > 0 && <div class="banner bad" role="alert">{tc('overCapPacks', { n: over.size, cap: cap ?? 0, list: [...over].slice(0, 8).join(', ') })}</div>}
-        <UndoBar />
         <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="gm-table">
           <thead><tr>
             <th>{tc('pack')}</th><th class="num">{tc('newTarget')}</th><th class="num" title={tc('cdShareOfHelp')}>{tc('cdShareOf')}</th>
@@ -877,6 +878,9 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
   const fromPrev = Object.values(work.basis).some((b) => b === 'prev_target');
   const prevOk = hasPrev(work, l);
 
+  const seg = segmentHead(org);
+  // The months of the average whose sales file has no Customer Segment column.
+  const segMiss = seg ? [...new Set([...months, pm])].filter((m) => bench.sales[m] && !bench.attr[m]) : [];
   return (
     <>
       {uploadedSplit && (
@@ -891,48 +895,45 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
           {!useCalc && <p class="small muted">{tc('cdUploadedHelp')}</p>}
         </div>
       )}
-      {calcOn && (<>
-      <div class="toolbar"><MonthDrop period={cycle.period} months={months} available={bench.available} disabled={!edit} onChange={setMonths} title={tc('avgBasedOn')} /></div>
-      <div class="banner info small" data-testid="split-how">{fromUpload ? tc('splitHowUploaded') : fromPrev ? tc('splitHowPrev', { months: monthsLabel(prevTargetMonths(bench.deptChannel, months)) }) : tc('splitHowSales', { months: monthsLabel(months), pago: pm })}
-        <div class="cy-formula" data-testid="split-formula"><b>{tc('formulaWord')}</b> {fromUpload ? tc('formulaUploaded') : fromPrev
-          ? tc('formulaPrev', { months: monthsLabel(prevTargetMonths(bench.deptChannel, months)) })
-          : tc('formulaSales', { months: monthsLabel(months) })}</div>
-      </div>
-      {(() => {
-        const sh = segmentHead(org);
-        if (!sh) return null;
-        const ms = [...new Set([...months, pm])].filter((m) => bench.sales[m]);
-        const miss = ms.filter((m) => !bench.attr[m]);
-        return (
-          <div class={`banner small ${miss.length ? 'warn' : 'info'}`} data-testid="cd-seg-note">
-            {tc('cdSegNote', { ssv: sh.chan('MT SSV'), bulk: sh.chan('MT Bulk'), mt: sh.chan('MT') })}
-            {miss.length > 0 && <div data-testid="cd-seg-missing"><b>{tc('cdSegMissing', { months: monthsLabel(miss), ssv: sh.chan('MT SSV'), bulk: sh.chan('MT Bulk') })}</b></div>}
+      {/* Every setting of the split in one box; how it is worked out opens from its one-line summary. */}
+      {(calcOn || hasSplit) && (
+        <div class="card ds-box cd-dept-box" data-testid="cd-dept-box">
+          <div class="toolbar">
+            {calcOn && <MonthDrop period={cycle.period} months={months} available={bench.available} disabled={!edit} onChange={setMonths} title={tc('avgBasedOn')} />}
+            {hasSplit && (
+              <>
+                <b class="small">{tc('cdDistHow')}</b>
+                <div class="seg" role="radiogroup" aria-label={tc('cdDistHow')} data-testid="cd-dist-how">
+                  <label class={`tab${byCat ? ' on' : ''}`}><input type="radio" name="cd-dist" checked={byCat} onChange={() => setByCat(true)} data-testid="cd-dist-cat" />{tc('cdDistCat')}</label>
+                  <label class={`tab${byCat ? '' : ' on'}`}><input type="radio" name="cd-dist" checked={!byCat} onChange={() => setByCat(false)} data-testid="cd-dist-pack" />{tc('cdDistPack')}</label>
+                </div>
+                <MonthColsToggle on={byMo} set={flipMo} testid="dept-month-cols" />
+              </>
+            )}
+            {hasSplit && edit && (
+              <>
+                <label class="small" title={tc('ntOpenHelp')}><input type="checkbox" data-testid="cd-nt-open" checked={ntOpen} onChange={(e) => setNtOpen(e.currentTarget.checked)} /> {tc('ntOpen')}</label>
+                <span class="toolbar cd-upload-split" data-testid="cd-upload-split">
+                  <b class="small">{tc('cdUploadTitle')}</b>
+                  <label class="btn" title={tc('cdUploadHelp')}>{tc('cdUploadPick')}<input type="file" accept=".xlsx" class="visually-hidden" data-testid="cd-upload-file" onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (f) void uploadSplit(f); }} /></label>
+                  <button type="button" class="btn link" onClick={() => void T.newTargetByDept(org as never, cycle.period)}>{tc('downloadTemplate')}</button>
+                </span>
+              </>
+            )}
           </div>
-        );
-      })()}
-      </>)}
-      {hasSplit && edit && (
-        <label class="small cd-nt-open" title={tc('ntOpenHelp')}>
-          <input type="checkbox" data-testid="cd-nt-open" checked={ntOpen} onChange={(e) => setNtOpen(e.currentTarget.checked)} /> <b>{tc('ntOpen')}</b> <span class="muted">{tc('ntOpenHelp')}</span>
-        </label>
-      )}
-      {hasSplit && (
-        <div class="toolbar cd-dist-how" role="radiogroup" aria-label={tc('cdDistHow')} data-testid="cd-dist-how">
-          <b class="small">{tc('cdDistHow')}:</b>
-          <label class="small"><input type="radio" name="cd-dist" checked={byCat} onChange={() => setByCat(true)} data-testid="cd-dist-cat" /> {tc('cdDistCat')}</label>
-          <label class="small"><input type="radio" name="cd-dist" checked={!byCat} onChange={() => setByCat(false)} data-testid="cd-dist-pack" /> {tc('cdDistPack')}</label>
+          {hasSplit && edit && upChecks && <div class="small" data-testid="cd-upload-checks">{upChecks.map((c, i) => <div key={i} class={c.level === 'error' ? 'bad-text' : c.level === 'warning' ? 'warn-text' : 'ok-text'}>{c.text}</div>)}</div>}
+          {calcOn && segMiss.length > 0 && seg && <div class="banner warn small" data-testid="cd-seg-missing"><b>{tc('cdSegMissing', { months: monthsLabel(segMiss), ssv: seg.chan('MT SSV'), bulk: seg.chan('MT Bulk') })}</b></div>}
+          <details class="small muted cd-how-note" data-testid="split-how">
+            <summary>{calcOn && (fromUpload ? tc('splitHowUploaded') : fromPrev ? tc('splitHowPrev', { months: monthsLabel(prevTargetMonths(bench.deptChannel, months)) }) : tc('splitHowSales', { months: monthsLabel(months), pago: pm }))} <b>{tc('howItWorks')}</b></summary>
+            {calcOn && <p class="cy-formula" data-testid="split-formula"><b>{tc('formulaWord')}</b> {fromUpload ? tc('formulaUploaded') : fromPrev
+              ? tc('formulaPrev', { months: monthsLabel(prevTargetMonths(bench.deptChannel, months)) })
+              : tc('formulaSales', { months: monthsLabel(months) })}</p>}
+            {calcOn && seg && <p data-testid="cd-seg-note">{tc('cdSegNote', { ssv: seg.chan('MT SSV'), bulk: seg.chan('MT Bulk'), mt: seg.chan('MT') })}</p>}
+            {hasSplit && edit && <p><b>{tc('ntOpen')}:</b> {tc('ntOpenHelp')}</p>}
+            {hasSplit && edit && <p><b>{tc('cdUploadTitle')}</b> {tc('cdUploadHelp')}</p>}
+          </details>
         </div>
       )}
-      {hasSplit && edit && (
-        <div class="toolbar cd-upload-split" data-testid="cd-upload-split">
-          <b class="small">{tc('cdUploadTitle')}</b>
-          <label class="btn">{tc('cdUploadPick')}<input type="file" accept=".xlsx" class="visually-hidden" data-testid="cd-upload-file" onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (f) void uploadSplit(f); }} /></label>
-          <button type="button" class="btn link" onClick={() => void T.newTargetByDept(org as never, cycle.period)}>{tc('downloadTemplate')}</button>
-          <span class="muted small">{tc('cdUploadHelp')}</span>
-          {upChecks && <div class="small" data-testid="cd-upload-checks" style={{ flexBasis: '100%' }}>{upChecks.map((c, i) => <div key={i} class={c.level === 'error' ? 'bad-text' : c.level === 'warning' ? 'warn-text' : 'ok-text'}>{c.text}</div>)}</div>}
-        </div>
-      )}
-      {hasSplit && <MonthColsToggle on={byMo} set={flipMo} testid="dept-month-cols" />}
       {hasSplit && byMo && <SalesHistory period={cycle.period} sales={bench.sales} available={bench.available} testid="dept-hist" depts={histDepts(l, work)} target={(list) => list.reduce((a, p) => a + (work.nt[p] ?? 0), 0)}
         rows={rows.map((r) => (r.kind === 'sub' ? { key: r.label, label: r.label, list: r.packs, cls: `sub l${r.level}` } : { key: r.pack, label: <bdi>{r.pack}</bdi>, list: [r.pack], cls: '' }))} />}
       {hasSplit && byCat && <CdByCategory salesSplit={(nt) => splitFor(work, l, nt, 'sales').dm} saved={saved} uploaded={bench.uploaded} work={work} heads={cols} cats={cats} subOf={subOf} bench={headBench} company={companyBench} salesPacks={salesPacks} chanBench={chanBench} editable={edit} targetEditable={edit && ntOpen} setWork={setWork} onSaveSplit={edit && calcOn && onSave ? saveSplit : undefined} splitBar={edit && calcOn ? (
@@ -1006,16 +1007,16 @@ function DeptTab({ work, saved, edit, l, setWork, onSave, actions, pagoK = 1 }: 
         )}
         {hasSplit && (
           <div class="toolbar cd-dept-bench-bar">
+            {byCat && <><b class="small">{tc('packMonthsTitle')}</b><MonthDrop testid="pack-month-picker" period={cycle.period} months={packMonths} available={bench.available} disabled={!edit} onChange={setPackMonths} title={tc('packMonthsTitle')} /></>}
             <label class="small"><input type="checkbox" data-testid="cd-dept-bench" checked={showB} disabled={view !== 'cases'} onChange={(e) => toggleB(e.currentTarget.checked)} />{' '}{tc('showBench')}</label>
             {ntDirect && <span class="small muted" data-testid="cd-nt-direct-help">{tc('cdNtDirectHelp')}</span>}
+            <UndoBar />
             <span class="spacer" />
             {actions}
           </div>
         )}
-        {hasSplit && byCat && <MonthPicker testid="pack-month-picker" period={cycle.period} months={packMonths} available={bench.available} disabled={!edit} onChange={setPackMonths} title={tc('packMonthsTitle')} />}
         {hasSplit && (
-          <><UndoBar />
-          <TableWrap class="cy-tall"><table class={`ad-table cy-table cy-grid-table${benchCols ? ' cd-bench-cols' : ''}`} data-testid="dept-table">
+          <><TableWrap class="cy-tall"><table class={`ad-table cy-table cy-grid-table${benchCols ? ' cd-bench-cols' : ''}`} data-testid="dept-table">
             <thead>
               <tr><th rowSpan={2}>{tc('pack')}</th><th rowSpan={2} class="num cd-nt-col">{tc('newTarget')}</th>
                 {benchCols && <th colSpan={3} class="grp">{tc('cdAllSales')}</th>}
