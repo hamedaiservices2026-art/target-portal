@@ -63,6 +63,7 @@ test('the CD starts the target, types it by category and moves on to the target 
   await expect(cd.getByTestId('step-left-CSD')).toContainText('50 cases over the total');
   // Another month picked: Total CSD stays 1,000 and its packs follow the new months' sales (July sold CANS150 only).
   const before = await sub.inputValue();
+  await cd.getByTestId('month-drop').first().locator('summary').first().click();
   await cd.getByTestId('month-picker').locator('.cy-mp-row', { hasText: '2032' }).locator('label', { hasText: /Jul/ }).locator('input').check();
   await expect(cd.getByTestId('step-left-CSD')).toHaveCount(0);
   await expect(csd).toHaveValue(/1,?000/);

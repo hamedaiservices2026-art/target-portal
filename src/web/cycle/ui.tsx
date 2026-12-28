@@ -1,7 +1,7 @@
 // Small shared pieces of the cycle screens: workspace/month picker, checks
 // list, number and percent formats, editable number cell, tabs.
 import { createContext, type ComponentChildren } from 'preact';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api';
 import { errText } from '../components/AdminBits';
 import { addMonths } from '../../shared/calc/periods';
@@ -161,7 +161,7 @@ export function Checks({ checks }: { checks: Check[] }) {
   );
 }
 
-export function Tabs<T extends string>({ value, items, onChange }: { value: T; items: { id: T; label: string }[]; onChange: (v: T) => void }) {
+export function Tabs<T extends string>({ value, items, onChange }: { value: T; items: { id: T; label: ComponentChildren }[]; onChange: (v: T) => void }) {
   return (
     <div class="seg" role="tablist">
       {items.map((it) => (
@@ -312,6 +312,29 @@ export function MonthPicker({ period, months, onChange, available, title, disabl
       {shown.length === 0 && <p class="muted small" data-testid="mp-no-year">{tc('mpNoYear')}</p>}
       {!disabled && <p class="muted small">{tc('avgPickHelp')}</p>}
     </section>
+  );
+}
+
+/** The month picker behind one button that names the months picked, so it takes one line of the screen. */
+export function MonthDrop(props: Parameters<typeof MonthPicker>[0]) {
+  useLang();
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    // A click outside, or Escape, closes it.
+    const close = (e: Event) => {
+      const d = ref.current;
+      if (!d?.open) return;
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !d.contains(e.target as Node)) d.open = false;
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
+  }, []);
+  return (
+    <details class="cy-mp-drop" data-testid="month-drop" ref={ref}>
+      <summary class="btn">{tc('avgNow', { n: props.months.length, label: monthsLabel(props.months) })}</summary>
+      <MonthPicker {...props} />
+    </details>
   );
 }
 

@@ -117,7 +117,10 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(cd.getByTestId('reset-to-uploaded')).toBeDisabled();
   await cd.getByTestId('approve-nt').click();
   await expect(cd.getByTestId('dept-table')).toContainText('CSD_CANS150');
+  await cd.getByTestId('month-drop').first().locator('summary').first().click();
   await expect(cd.getByTestId('month-picker')).toBeVisible();
+  await cd.keyboard.press('Escape');
+  await expect(cd.getByTestId('month-picker')).toBeHidden();
   // No Key Account button on the CD screen.
   await expect(cd.getByRole('button', { name: 'Key Accounts' })).toHaveCount(0);
   // The CD changes a cell: only the cell changes, the pack's New Target stays and the Remaining shows the gap

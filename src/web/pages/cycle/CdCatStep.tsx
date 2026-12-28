@@ -12,7 +12,7 @@ import { fmtNum, useLang } from '../../i18n';
 import { companyMonth, type Grid } from '../../cycle/compute';
 import { tc } from '../../cycle/i18n';
 import type { RouteMonthData } from '../../cycle/parsers';
-import { fmtGap, gapClass, MonthPicker, NumCell, Section } from '../../cycle/ui';
+import { fmtGap, gapClass, MonthDrop, MonthPicker, NumCell, Section } from '../../cycle/ui';
 import { TableWrap } from '../../components/TableWrap';
 
 /** Undo / redo of the CD screen, shown above each table (the CD page provides it). */
@@ -197,23 +197,25 @@ export function CdCatStep({ work, edit, depts, period, months, available, sales,
   const body = defs.map((d) => row(d.key, d.label, d.list, d.cls));
 
   return (
-    <Section title={tc('stepCatTitle', { period })} right={edit && (
-      <div class="toolbar small" data-testid="step-start-over">
-        <select value={from} aria-label={tc('startOver')} data-testid="step-start-from" onChange={(e) => setFrom(e.currentTarget.value as 'empty' | 'aop' | 'uploaded')}>
-          <option value="empty">{tc('cdStartEmpty')}</option>
-          <option value="aop" disabled={!Object.keys(aop).length}>{tc('cdStartAop')}</option>
-          <option value="uploaded" disabled={!Object.keys(uploaded).length}>{tc('cdStartUploaded')}</option>
-        </select>
-        <button type="button" class="btn" data-testid="step-start-btn" title={tc('startOverHelp')} onClick={startOver}>{tc('startOver')}</button>
+    <Section title={tc('stepCatTitle', { period })} right={(
+      <div class="toolbar cd-step-bar">
+        <MonthDrop period={period} months={months} available={available} disabled={!editable} onChange={setMonths} title={tc('avgBasedOn')} />
+        {top}
+        <MonthColsToggle on={byMo} set={flipMo} testid="step-month-cols" />
+        {edit && <div class="toolbar small" data-testid="step-start-over">
+          <select value={from} aria-label={tc('startOver')} data-testid="step-start-from" onChange={(e) => setFrom(e.currentTarget.value as 'empty' | 'aop' | 'uploaded')}>
+            <option value="empty">{tc('cdStartEmpty')}</option>
+            <option value="aop" disabled={!Object.keys(aop).length}>{tc('cdStartAop')}</option>
+            <option value="uploaded" disabled={!Object.keys(uploaded).length}>{tc('cdStartUploaded')}</option>
+          </select>
+          <button type="button" class="btn" data-testid="step-start-btn" title={tc('startOverHelp')} onClick={startOver}>{tc('startOver')}</button>
+        </div>}
+        <UndoBar />
       </div>
     )}>
-      <p class="muted small">{work.ntOk ? tc('ntApproved') : tc('stepCatHelp')}</p>
-      <MonthPicker period={period} months={months} available={available} disabled={!editable} onChange={setMonths} title={tc('avgBasedOn')} />
-      {top}
-      <MonthColsToggle on={byMo} set={flipMo} testid="step-month-cols" />
+      <p class="muted small cd-step-note">{work.ntOk ? tc('ntApproved') : tc('stepCatHelp')}</p>
       {byMo && <SalesHistory period={period} sales={sales} available={available} rows={defs} depts={depts} testid="step-hist"
         target={(list) => { const d = defs.find((x) => x.list === list); const c = d?.key.split('/')[0] ?? ''; return d && !d.key.includes('/') && d.key !== 'all' ? catTgt(c) : sum(work.nt, list); }} />}
-      <UndoBar />
       <TableWrap><table class="ad-table cy-table" data-testid="step-cat-table">
         <thead><tr>
           <th>{tc('category')}</th><th class="num">{tc('newTarget')}</th><th class="num" title={tc('cdShareOfHelp')}>{tc('cdShareOf')}</th>

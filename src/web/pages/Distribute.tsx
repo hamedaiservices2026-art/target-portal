@@ -84,6 +84,7 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
   const bench = useBench(ws, mid, nid);
   const [loadErr, setLoadErr] = useState<TextKey | null>(null);
   const [raw, setRaw] = useState<Raw>({});
+  const [commOpen, setCommOpen] = useState(false);
   // The category totals typed per person on the category table (kept while the packs change).
   const [cats, setCatsState] = useState<CatTargets>({});
   // Distribute: by category first, then by pack (the category table), or directly by pack (no category table).
@@ -544,15 +545,8 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         </div>
       )}
 
-      <p class="legend">
-        {!ws.rules.freeTotal && <span><b>{t('dsRule1h')}</b> {t('dsRule1')}</span>}
-        {ws.rules.rule2 && <span><b>{t('dsRule2h')}</b> {t('dsRule2')}</span>}
-        {ws.rules.rule3 && <span><b>{t('dsRule3h')}</b> {t('dsRule3')}</span>}
-      </p>
-
       <TeamModeBar ws={ws} mid={mid} nid={nid} onChanged={() => void load()} />
       {ws.byHead && <div class="banner info" data-testid="by-head">{tc('teamByHead')}</div>}
-      {readOnlyKey && <div class="banner info" data-testid="read-only">{t(readOnlyKey)}</div>}
       {stale && (
         <div class="banner bad" role="alert" data-testid="stale-banner">
           <b>{t('dsStale')}</b> <span>{t('dsStaleText')}</span>
@@ -574,32 +568,56 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       {error && <div class="alert" role="alert">{error === 'errNoRoutes' ? tf(error, { node: noRoutesNode ?? '' }) : t(error)}</div>}
       {notice && <div class="banner ok" role="status" data-testid="notice">{t(notice)}</div>}
 
-      <GroupTabs value={tab} onChange={setTab} />
-      <div class="toolbar">
-        <div class="search">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" />
-          </svg>
-          <input
-            type="search" value={q} placeholder={t('dsSearch')} aria-label={t('dsSearchLabel')}
-            onInput={(e) => setQ((e.target as HTMLInputElement).value)}
-          />
-        </div>
-        <label>
-          <input type="checkbox" checked={hideZero} onChange={(e) => setHideZero((e.target as HTMLInputElement).checked)} />
-          {' '}{t('dsHideZero')}
-        </label>
-        <button type="button" class="btn link" onClick={() => { setFilters(emptyFilters(ws.children.length)); setQ(''); }}>
-          {t('dsClearFilters')}
-        </button>
-        <span class="spacer" />
-        {editable && (
-          <>
+      {ws.node.workspace !== 'ka' && ws.children.some((c) => c.key.startsWith('l:')) && <SalesmanPanel ws={ws} mid={mid} onChanged={() => void load()} />}
+      {/* Every control of the screen in one box, so the tables start high on the page. */}
+      <div class="card ds-box" data-testid="ds-box">
+        <div class="toolbar">
+          <GroupTabs value={tab} onChange={setTab} />
+          <div class="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" />
+            </svg>
+            <input
+              type="search" value={q} placeholder={t('dsSearch')} aria-label={t('dsSearchLabel')}
+              onInput={(e) => setQ((e.target as HTMLInputElement).value)}
+            />
+          </div>
+          <label>
+            <input type="checkbox" checked={hideZero} onChange={(e) => setHideZero((e.target as HTMLInputElement).checked)} />
+            {' '}{t('dsHideZero')}
+          </label>
+          <button type="button" class="btn link" onClick={() => { setFilters(emptyFilters(ws.children.length)); setQ(''); }}>
+            {t('dsClearFilters')}
+          </button>
+          <span class="spacer" />
+          <DownloadTables ws={ws} codes={codes} info={info} totals={totals} bench={bench.fn} cats={cats} />
+          {editable && (
             <button type="button" class="btn primary" disabled={!canSubmit} onClick={() => setConfirming(true)}>
               {busy === 'submit' ? t('dsSubmitting') : ws.node.level === 'head' ? tc('approveSendMgrs') : t('dsSubmit')}
             </button>
-          </>
-        )}
+          )}
+        </div>
+        <div class="toolbar">
+          {ws.children.length > 1 && (
+            <>
+              <b class="small">{tc('cdDistHow')}</b>
+              <div class="seg" role="radiogroup" aria-label={tc('cdDistHow')} data-testid="dist-how">
+                <label class={`tab${byCat ? ' on' : ''}`}><input type="radio" name="dist-how" checked={byCat} onChange={() => setByCat(true)} data-testid="dist-cat" />{tc('cdDistCat')}</label>
+                <label class={`tab${byCat ? '' : ' on'}`}><input type="radio" name="dist-how" checked={!byCat} data-testid="dist-pack"
+                  onChange={() => { setByCat(false); if (Object.keys(cats).length) setCats({}); }} />{tc('cdDistPack')}</label>
+              </div>
+            </>
+          )}
+          <BenchControls ws={ws} b={bench} />
+          <span class="spacer" />
+          <button type="button" class={`btn${commOpen ? ' primary' : ''}`} aria-pressed={commOpen} data-testid="comm-toggle" onClick={() => setCommOpen(!commOpen)}>{tc('commTitle')}</button>
+        </div>
+        <p class="legend">
+          {readOnlyKey && <span class="pill" data-testid="read-only">{t(readOnlyKey)}</span>}
+          {!ws.rules.freeTotal && <span><b>{t('dsRule1h')}</b> {t('dsRule1')}</span>}
+          {ws.rules.rule2 && <span><b>{t('dsRule2h')}</b> {t('dsRule2')}</span>}
+          {ws.rules.rule3 && <span><b>{t('dsRule3h')}</b> {t('dsRule3')}</span>}
+        </p>
       </div>
       {why.length > 0 && (
         <div class="banner warn small" role="status" data-testid="submit-why">
@@ -620,23 +638,12 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
         </div>
       )}
 
-      <div class="toolbar" style={{ justifyContent: 'flex-end' }}><DownloadTables ws={ws} codes={codes} info={info} totals={totals} bench={bench.fn} cats={cats} /></div>
-      <BenchControls ws={ws} b={bench} />
-      {ws.children.length > 1 && (
-        <div class="toolbar cd-dist-how" role="radiogroup" aria-label={tc('cdDistHow')} data-testid="dist-how">
-          <b class="small">{tc('cdDistHow')}:</b>
-          <label class="small"><input type="radio" name="dist-how" checked={byCat} onChange={() => setByCat(true)} data-testid="dist-cat" /> {tc('cdDistCat')}</label>
-          <label class="small"><input type="radio" name="dist-how" checked={!byCat} data-testid="dist-pack"
-            onChange={() => { setByCat(false); if (Object.keys(cats).length) setCats({}); }} /> {tc('cdDistPack')}</label>
-        </div>
-      )}
       {byCat && <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} cats={cats} onCats={setCats} onSplit={onSplit} method={method} onMethod={setMethod} />}
       {byCat && <ByCategory ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn}
         onApply={apply} onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} cats={cats} onCats={setCats}
         catCheck={(c) => catChecks.byCat[c]} onReset={onResetAll} method={method} />}
       {byCat && catGaps.length > 0 && <div class="banner warn small" data-testid="cat-gaps">{tc('catGapsBanner', { list: catGaps.join(' · ') })}</div>}
-      {ws.node.workspace !== 'ka' && ws.children.some((c) => c.key.startsWith('l:')) && <SalesmanPanel ws={ws} mid={mid} onChanged={() => void load()} />}
-      <h2 class="cy-step-title"><span class="n">{byCat ? 2 : 1}</span> {tc('distByPack')}</h2>
+      <CommissionView ws={ws} codes={codes} info={info} totals={totals} open={commOpen} />
       {!byCat && editable && <div class="toolbar">
         <button type="button" class="btn" data-testid="reset-saved" disabled={busy !== null} title={tc('resetSavedHelp')} onClick={() => onResetAll('saved')}>{tc('resetSaved')}</button>
         <button type="button" class="btn danger" data-testid="reset-start" disabled={busy !== null} title={tc('resetStartHelp')} onClick={() => onResetAll('start')}>{tc('resetStart')}</button>
@@ -644,12 +651,12 @@ export function Distribute({ mid = '', nid = '' }: { mid?: string; nid?: string 
       <SplitBar ws={ws} codes={codes} info={info} totals={totals} editable={editable} bench={bench.fn} onApply={apply} keep={byCat} direct={!byCat} cats={cats} onCats={setCats} onSplit={onSplit}
         onSaveSplit={canSave ? (v, c) => void onSaveSplit(v, c) : undefined} saving={busy !== null} method={method} onMethod={setMethod} />
       <ShiftBar ws={ws} codes={codes.filter((p) => (totals[p] ?? 0) > 0)} info={info} editable={editable} onApply={apply} />
-      <CommissionView ws={ws} codes={codes} info={info} totals={totals} />
       <KaSource ws={ws} />
       {ws.node.workspace === 'ka' && ws.node.level === 'head' && ws.node.status === 'in_progress' && editable && <KaUpliftOnDistribute nodeId={Number(nid)} onDone={() => void load()} />}
       {ws.node.workspace === 'ka' && !(ws.node.level === 'head' && ws.node.status === 'in_progress' && editable) && <KaTtView ws={ws} />}
 
-      <div class="toolbar" data-testid="table-bar">
+      <div class="toolbar ds-table-bar" data-testid="table-bar">
+        <h2 class="cy-step-title"><span class="n">{byCat ? 2 : 1}</span> {tc('distByPack')}</h2>
         <button type="button" class="btn link" onClick={() => setCollapsed(new Set())}>{t('dsExpandAll')}</button>
         <button type="button" class="btn link" onClick={() => setCollapsed(new Set(GROUPS))}>{t('dsCollapseAll')}</button>
         <span class="spacer" />
