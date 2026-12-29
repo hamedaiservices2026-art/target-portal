@@ -3,12 +3,13 @@ import { getSalesAttr, setSalesAttr, unmappedOpsCodes } from '../services/salesA
 import { syncPackSort, syncPackSortOnce } from '../services/packOrder';
 import { mergePacksOnce } from '../services/packMerge';
 import { Hono } from 'hono';
-import { addLoginImage, deleteLoginImage, listLoginImages, setLoginLook } from '../services/loginLook';
+import { addLoginImage, deleteLoginImage, listLoginImages, setLoginLook, setPortalName, setPortalLogo } from '../services/loginLook';
 import { requireAdmin, requireUser, type AppEnv } from '../auth';
 import { h, p } from './handler';
 import { backupIndex, backupPage, listAudit } from '../services/export';
+import { listErrors, listSignins, markErrorFixed, sendTestAlert, setAlertEmails } from '../services/monitor';
 import importRoutes from './imports';
-import { deleteUser, getPositions, listAccounts, listKaLinks, setEmployeeId, setEmployeeIds, setKaLink, setPositions, syncNextAccount, unlockUser, usernamesFromIds, usernamesFromIdsOnce } from '../services/accounts';
+import { deleteUser, deleteUsers, getPositions, listAccounts, listKaLinks, setEmployeeId, setEmployeeIds, setKaLink, setPositions, syncNextAccount, unlockUser, usernamesFromIds, usernamesFromIdsOnce } from '../services/accounts';
 import { applyHierarchySync, deleteHead, deleteHierarchy, listPeople, previewHierarchySync, removeKaFromOps } from '../services/hierarchySync';
 import monthRoutes from './months';
 import {
@@ -17,7 +18,7 @@ import {
 } from '../services/hierarchy';
 import {
   createDepartment, createPack, createUser, getCapPct, listDepartments,
-  deletePack, listAddedPacks, listPacks, listUsers, renamePack, parseId, setCapPct, setUserPassword, updateDepartment, updatePack, updateUser,
+  deletePack, listAddedPacks, listPacks, listUsers, renamePack, parseId, setCapPct, setUserPassword, setAllPasswords, updateDepartment, updatePack, updateUser,
 } from '../services/masters';
 
 const admin = new Hono<AppEnv>();
@@ -28,10 +29,13 @@ admin.post('/api/admin/users', h(async (c, db, me, body) =>
   c.json({ user: await createUser(db, me, await body()) }, 201)));
 admin.patch('/api/admin/users/:id', h(async (c, db, me, body) =>
   c.json({ user: await updateUser(db, me, parseId(p(c, 'id')), await body()) })));
+admin.post('/api/admin/users/password-all', h(async (c, db, me, body) => c.json(await setAllPasswords(db, me, await body()))));
 admin.post('/api/admin/users/:id/password', h(async (c, db, me, body) => {
   const r = await setUserPassword(db, me, parseId(p(c, 'id')), await body());
   return c.json({ ok: true, ...r });
 }));
+admin.put('/api/admin/portal-logo', h(async (c, db, me, body) => c.json(await setPortalLogo(db, me, await body()))));
+admin.put('/api/admin/portal-name', h(async (c, db, me, body) => c.json(await setPortalName(db, me, await body()))));
 admin.put('/api/admin/login-look', h(async (c, db, me, body) => c.json(await setLoginLook(db, me, await body()))));
 admin.get('/api/admin/login-images', h(async (c, db) => c.json({ images: await listLoginImages(db) })));
 admin.post('/api/admin/login-images', h(async (c, db, me, body) => c.json({ image: await addLoginImage(db, me, await body()) }, 201)));
@@ -39,6 +43,7 @@ admin.delete('/api/admin/login-images/:id', h(async (c, db, me) => c.json(await 
 admin.get('/api/admin/accounts', h(async (c, db, me) => { await usernamesFromIdsOnce(db, me); return c.json(await listAccounts(db)); }));
 admin.post('/api/admin/users/:id/unlock', h(async (c, db, me) => c.json(await unlockUser(db, me, parseId(p(c, 'id'))))));
 admin.post('/api/admin/accounts/sync', h(async (c, db, me) => c.json(await syncNextAccount(db, me))));
+admin.post('/api/admin/users/delete-many', h(async (c, db, me, body) => c.json(await deleteUsers(db, me, await body()))));
 admin.delete('/api/admin/users/:id', h(async (c, db, me) => c.json(await deleteUser(db, me, parseId(p(c, 'id'))))));
 admin.get('/api/admin/positions', h(async (c, db) => c.json({ positions: await getPositions(db) })));
 admin.put('/api/admin/positions', h(async (c, db, me, body) => c.json(await setPositions(db, me, await body()))));
@@ -102,6 +107,12 @@ admin.delete('/api/admin/leaves/:id', h(async (c, db, me) => {
 
 admin.get('/api/admin/audit', h(async (c, db) =>
   c.json(await listAudit(db, { month: c.req.query('month'), limit: c.req.query('limit'), before: c.req.query('before') }))));
+admin.get('/api/admin/signins', h(async (c, db) =>
+  c.json(await listSignins(db, { failed: c.req.query('failed'), user: c.req.query('user'), before: c.req.query('before'), limit: c.req.query('limit') }))));
+admin.get('/api/admin/errors', h(async (c) => c.json(await listErrors(c.env))));
+admin.post('/api/admin/errors/:id/fixed', h(async (c, db, me) => c.json(await markErrorFixed(db, me, parseId(p(c, 'id'))))));
+admin.put('/api/admin/error-alerts', h(async (c, db, me, body) => c.json(await setAlertEmails(db, me, await body()))));
+admin.post('/api/admin/error-alerts/test', h(async (c) => c.json(await sendTestAlert(c.env))));
 // Paged: no `table` -> the table list; `table` (+ after, limit) -> one bounded page.
 admin.get('/api/admin/backup', h(async (c, db, me) => {
   const table = c.req.query('table');

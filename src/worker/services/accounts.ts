@@ -160,6 +160,21 @@ export async function deleteUser(db: D1Database, actorId: number, id: number): P
   return { ok: true };
 }
 
+/** Deletes the chosen accounts (Admin > Users, select all). Admin accounts and the admin's own account are kept. */
+export async function deleteUsers(db: D1Database, actorId: number, body: Obj): Promise<{ deleted: number; kept: number }> {
+  const ids = body.ids;
+  if (!Array.isArray(ids) || ids.length > 5000 || !ids.every((x) => Number.isInteger(x) && (x as number) > 0)) throw bad('ids must be a list of account ids');
+  const live = await all<{ id: number; role: string }>(db,
+    `SELECT id, role FROM users WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids));
+  let deleted = 0;
+  for (const u of live) {
+    if (u.id === actorId || u.role === 'admin') continue;
+    await deleteUser(db, actorId, u.id);
+    deleted++;
+  }
+  return { deleted, kept: ids.length - deleted };
+}
+
 const POSITIONS_KEY = 'positions_json';
 
 /** Positions the admin added (besides Supervisor, Manager, Head of Department, KAM, KAE, CD, Admin). */

@@ -6,26 +6,28 @@
 import { useState } from 'preact/hooks';
 import type { DepartmentDto } from '../../../worker/services/masters';
 import type { LeafDto, NodeDto } from '../../../worker/services/hierarchy';
-import type { SyncPlan } from '../../../worker/services/hierarchySync';
+import type { SyncMode, SyncPlan } from '../../../worker/services/hierarchySync';
 import { api } from '../../api';
 import { ConfirmButton, errText, TreeChangeBanner, type TreeChange } from '../../components/AdminBits';
 import { readSheet, writeXlsx } from '../../excel';
+import { fmtPeriod } from '../../format';
 import { fmtNum, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
 import { HIERARCHY_COLUMNS, KA_HIERARCHY_COLUMNS, parseHierarchySheet, type HierarchyRow as Row } from '../../cycle/hierarchyFile';
+import { TableWrap } from '../../components/TableWrap';
 
 type State =
   | { kind: 'idle' }
   | { kind: 'busy' }
   | { kind: 'error'; message: string }
-  | { kind: 'preview'; file: string; rows: Row[]; plan: SyncPlan; depts: Record<string, number | 'new'>; ka: boolean }
+  // The file is read: the admin says what to do with it.
+  | { kind: 'ask'; file: string; rows: Row[]; ka: boolean }
+  | { kind: 'preview'; file: string; rows: Row[]; plan: SyncPlan; depts: Record<string, number | 'new'>; ka: boolean; mode: SyncMode }
   | { kind: 'done'; file: string; plan: SyncPlan; change: TreeChange | null };
 
 export function HierarchyUpload({ depts, ws, onApplied }: { depts: DepartmentDto[]; ws: 'ops' | 'ka'; onApplied: () => void }) {
-  useLang();
+  const [lang] = useLang();
   const [st, setSt] = useState<State>({ kind: 'idle' });
-  // Replace (default): the file is the whole hierarchy; old names not in it are taken out.
-  const [replace, setReplace] = useState(true);
   const [delMsg, setDelMsg] = useState<string | null>(null);
   async function deleteAll() {
     setDelMsg(null);
@@ -63,18 +65,18 @@ export function HierarchyUpload({ depts, ws, onApplied }: { depts: DepartmentDto
       ['string', 'string', 'string', 'string', 'string']);
   }
 
-  async function preview(rows: Row[], file: string, chosen: Record<string, number | 'new'>, ka = false, rep = replace) {
+  async function preview(rows: Row[], file: string, chosen: Record<string, number | 'new'>, ka: boolean, mode: SyncMode) {
     setSt({ kind: 'busy' });
     try {
-      let plan = await api<SyncPlan>('POST', '/api/admin/hierarchy/sync/preview', { rows, depts: chosen, workspace: ws, replace: rep });
+      let plan = await api<SyncPlan>('POST', '/api/admin/hierarchy/sync/preview', { rows, depts: chosen, workspace: ws, mode });
       const picked = { ...chosen };
       for (const h of plan.heads) if (h.deptId !== null && picked[h.head] === undefined) picked[h.head] = h.deptId;
       // Key Account file: an MDM with no department yet becomes a new Key Account department.
       if (ka && plan.heads.some((h) => h.deptId === null && picked[h.head] === undefined)) {
         for (const h of plan.heads) if (h.deptId === null && picked[h.head] === undefined) picked[h.head] = 'new';
-        plan = await api<SyncPlan>('POST', '/api/admin/hierarchy/sync/preview', { rows, depts: picked, workspace: ws, replace: rep });
+        plan = await api<SyncPlan>('POST', '/api/admin/hierarchy/sync/preview', { rows, depts: picked, workspace: ws, mode });
       }
-      setSt({ kind: 'preview', file, rows, plan, depts: picked, ka });
+      setSt({ kind: 'preview', file, rows, plan, depts: picked, ka, mode });
     } catch (x) {
       setSt({ kind: 'error', message: errText(x) });
     }
@@ -96,14 +98,14 @@ export function HierarchyUpload({ depts, ws, onApplied }: { depts: DepartmentDto
     if (parsed.error) return setSt({ kind: 'error', message: parsed.error === 'no_header' ? tc('hsNoHeader') : tc('hsEmpty') });
         // A Key Account file on the Operation tab (or the other way round) goes to the right tab.
     if (parsed.ka !== (ws === 'ka')) return setSt({ kind: 'error', message: ws === 'ka' ? tc('hsNotKaFile') : tc('hsKaOnOps') });
-    await preview(parsed.rows, f.name, {}, ws === 'ka');
+    setSt({ kind: 'ask', file: f.name, rows: parsed.rows, ka: ws === 'ka' });
   }
 
   async function apply() {
     if (st.kind !== 'preview') return;
     setSt({ kind: 'busy' });
     try {
-      const out = await api<SyncPlan & { treeChange: TreeChange | null }>('POST', '/api/admin/hierarchy/sync/apply', { rows: st.rows, depts: st.depts, workspace: ws, replace });
+      const out = await api<SyncPlan & { treeChange: TreeChange | null }>('POST', '/api/admin/hierarchy/sync/apply', { rows: st.rows, depts: st.depts, workspace: ws, mode: st.mode, ...(st.mode === 'replace' ? { confirmLoss: true } : {}) });
       setSt({ kind: 'done', file: st.file, plan: out, change: out.treeChange });
       onApplied();
     } catch (x) {
@@ -112,6 +114,7 @@ export function HierarchyUpload({ depts, ws, onApplied }: { depts: DepartmentDto
   }
 
   const plan = st.kind === 'preview' || st.kind === 'done' ? st.plan : null;
+  const lost = (plan?.removed ?? []).filter((r) => r.sent.length > 0);
   const sum = (k: 'newNodes' | 'movedNodes' | 'newRoutes' | 'movedRoutes') => (plan ? plan.heads.reduce((s, h) => s + h[k], 0) : 0);
 
   return (
@@ -130,11 +133,6 @@ export function HierarchyUpload({ depts, ws, onApplied }: { depts: DepartmentDto
         </span>
         <ConfirmButton label={tc('hsDeleteAll')} question={tc(ws === 'ka' ? 'hsDeleteAllQKa' : 'hsDeleteAllQ')} yesLabel={tc('hsDeleteAll')} testId="hier-delete-all" onConfirm={deleteAll} />
       </div>
-      <label class="small" style={{ display: 'block', marginTop: '6px' }}>
-        <input type="checkbox" data-testid="hier-replace" checked={replace}
-          onChange={(e) => { const v = e.currentTarget.checked; setReplace(v); if (st.kind === 'preview') void preview(st.rows, st.file, st.depts, st.ka, v); }} />
-        {' '}<b>{tc('hsReplace')}</b> <span class="muted">{tc('hsReplaceHelp')}</span>
-      </label>
       {delMsg && <div class="banner ok" role="status">{delMsg}</div>}
       {st.kind === 'busy' && <p class="muted" role="status">{tc('loading')}</p>}
       {st.kind === 'error' && <div class="alert" role="alert" data-testid="hier-error">{st.message}</div>}
@@ -146,6 +144,22 @@ export function HierarchyUpload({ depts, ws, onApplied }: { depts: DepartmentDto
           <TreeChangeBanner change={st.change} />
         </>
       )}
+      {(st.kind === 'ask' || st.kind === 'preview') && (
+        <fieldset class="hier-modes" data-testid="hier-modes">
+          <legend><b>{tc('hsAsk', { file: st.file })}</b></legend>
+          {(['add', 'update', 'replace'] as const).map((m) => {
+            const on = st.kind === 'preview' && st.mode === m;
+            return (
+              <label key={m} class={`cd-opt${on ? ' on' : ''}`}>
+                <input type="radio" name={`hier-mode-${ws}`} data-testid={`hier-mode-${m}`} checked={on}
+                  onChange={() => void preview(st.rows, st.file, st.kind === 'preview' ? st.depts : {}, st.ka, m)} />
+                <span>{tc(`hsMode_${m}`)}<br /><span class="muted small">{tc(`hsModeHelp_${m}`)}</span></span>
+              </label>
+            );
+          })}
+          {st.kind === 'ask' && <div class="actions"><button type="button" class="btn" onClick={() => setSt({ kind: 'idle' })}>{tc('cancel')}</button></div>}
+        </fieldset>
+      )}
       {plan && (
         <>
           {st.kind === 'preview' && <p class="small"><b>{st.file}</b>: {tc('hsRead', { n: fmtNum(plan.rows), heads: plan.heads.length })}</p>}
@@ -156,7 +170,12 @@ export function HierarchyUpload({ depts, ws, onApplied }: { depts: DepartmentDto
               {(plan.removed?.length ?? 0) > 0 && <> {tc('hsRemovedHeads', { list: plan.removed!.map((r) => r.name).join(', ') })}</>}
             </p>
           )}
-          <div class="tablewrap"><table class="ad-table cy-table" data-testid="hier-plan">
+          {st.kind === 'preview' && lost.length > 0 && <p class="alert" role="alert" data-testid="hier-lost">{tc('hsLost', { list: lost.map((r) => `${r.name} (${r.sent.map((p) => fmtPeriod(p, lang)).join(', ')})`).join(', ') })}</p>}
+          {st.kind === 'preview' && !!plan.stay && <p class="banner info small" data-testid="hier-stay">{tc('hsStay', { n: fmtNum(plan.stay) })}</p>}
+          {plan.sent.length > 0 && sum('newRoutes') > 0 && st.kind === 'preview' && (
+            <p class="banner info small" data-testid="hier-sent">{tc('hsSent', { list: plan.sent.map((x) => `${x.name} (${fmtPeriod(x.period, lang)})`).join(', ') })}</p>
+          )}
+          <TableWrap><table class="ad-table cy-table" data-testid="hier-plan">
             <thead><tr>
               <th>{tc('lvHead')}</th><th>{tc('hsDepartment')}</th>
               <th class="num">{tc('hsManagers')}</th><th class="num">{tc('hsSupervisors')}</th><th class="num">{tc('hsRoutes')}</th>
@@ -169,7 +188,7 @@ export function HierarchyUpload({ depts, ws, onApplied }: { depts: DepartmentDto
                 <td>
                   {st.kind === 'preview' ? (
                     <select aria-label={`${tc('hsDepartment')} ${h.head}`} value={st.depts[h.head] ?? ''}
-                      onChange={(e) => { const v = e.currentTarget.value; const next = { ...st.depts }; if (v === 'new') next[h.head] = 'new'; else if (v) next[h.head] = Number(v); else delete next[h.head]; void preview(st.rows, st.file, next, st.ka); }}>
+                      onChange={(e) => { const v = e.currentTarget.value; const next = { ...st.depts }; if (v === 'new') next[h.head] = 'new'; else if (v) next[h.head] = Number(v); else delete next[h.head]; void preview(st.rows, st.file, next, st.ka, st.mode); }}>
                       <option value="">{tc('hsPickDept')}</option>
                       <option value="new">{tc('hsNewDept', { name: h.head })}</option>
                       {depts.map((d) => <option key={d.id} value={d.id}>{`${d.code} — ${d.name}`}</option>)}
@@ -190,7 +209,7 @@ export function HierarchyUpload({ depts, ws, onApplied }: { depts: DepartmentDto
               <td class="num">{fmtNum(sum('newRoutes'))}</td><td class="num">{fmtNum(sum('movedRoutes'))}</td>
               <td class="num">{fmtNum(plan.heads.reduce((s, h) => s + h.notInFile, 0))}</td>
             </tr></tfoot>
-          </table></div>
+          </table></TableWrap>
           {plan.heads.some((h) => h.notInFile > 0) && <p class="small muted">{tc('hsNotInFileHelp')}</p>}
           {plan.problems.length > 0 && (
             <div class="alert" role="alert" data-testid="hier-problems">
@@ -200,7 +219,10 @@ export function HierarchyUpload({ depts, ws, onApplied }: { depts: DepartmentDto
           )}
           {st.kind === 'preview' && (
             <div class="actions">
-              <button type="button" class="btn primary" data-testid="hier-apply" disabled={plan.problems.length > 0} onClick={() => void apply()}>{tc('hsApply')}</button>
+              {st.mode === 'replace'
+                ? <ConfirmButton label={tc('hsApply')} question={tc('hsReplaceQ', { nodes: fmtNum(plan.replacing?.nodes ?? 0), routes: fmtNum(plan.replacing?.routes ?? 0), heads: plan.removed?.length ?? 0 })}
+                  yesLabel={tc('hsReplaceYes')} testId="hier-apply" disabled={plan.problems.length > 0} onConfirm={() => void apply()} />
+                : <button type="button" class="btn primary" data-testid="hier-apply" disabled={plan.problems.length > 0} onClick={() => void apply()}>{tc('hsApply')}</button>}
               <button type="button" class="btn" onClick={() => setSt({ kind: 'idle' })}>{tc('cancel')}</button>
             </div>
           )}

@@ -1,10 +1,13 @@
 import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import type { AppEnv } from './auth';
 import adminRoutes from './routes/admin';
 import authRoutes from './routes/auth';
 import workRoutes from './routes/work';
 import cycleRoutes from './routes/cycle';
 import { sendDeadlineReminders } from './email';
+import { savedAppUrl } from './services/mailServer';
+import { placeOf, pruneLogs, recordError } from './services/monitor';
 
 export type Env = {
   DB: D1Database;
@@ -15,6 +18,10 @@ export type Env = {
   APP_URL?: string;
   /** Secret. Brevo API key; without it emails are only written to email_log. */
   BREVO_API_KEY?: string;
+  /** Secrets. Microsoft 365: the Azure app (Mail.Send) that sends from the MAIL_FROM mailbox; used before Brevo. */
+  MS_TENANT_ID?: string;
+  MS_CLIENT_ID?: string;
+  MS_CLIENT_SECRET?: string;
   /** Var. The single verified sender address (also used as reply-to). */
   MAIL_FROM?: string;
   /** Set per request: hands background work (email) to waitUntil so the response does not wait for it. */
@@ -49,6 +56,14 @@ app.use('/api/*', async (c, next) => {
   await next();
 });
 
+// Errors outside the shared handler (sign-in, the guards). No detail in the answer: the caller may not be signed in.
+app.onError(async (e, c) => {
+  if (e instanceof HTTPException) return e.getResponse();
+  console.error(e);
+  await recordError(c.env, { source: 'server', place: `${c.req.method} ${placeOf(c.req.path)}`, error: e, userId: c.var.user?.id });
+  return c.json({ error: 'server_error' }, 500);
+});
+
 app.get('/api/health', (c) => c.json({ ok: true }));
 app.route('/', authRoutes);
 app.route('/', adminRoutes);
@@ -66,7 +81,10 @@ import { mergePacksOnce } from './services/packMerge';
 export default {
   fetch: app.fetch,
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(sendDeadlineReminders(env.DB, env, new Date()));
-    ctx.waitUntil(mergePacksOnce(env.DB).then(() => syncPackSortOnce(env.DB)));
+    const job = (name: string, work: Promise<unknown>) =>
+      ctx.waitUntil(work.catch((e) => recordError(env, { source: 'job', place: name, error: e })));
+    job('Deadline reminders', savedAppUrl(env.DB).then((url) => sendDeadlineReminders(env.DB, { ...env, APP_URL: env.APP_URL ?? url }, new Date())));
+    job('Pack updates', mergePacksOnce(env.DB).then(() => syncPackSortOnce(env.DB)));
+    job('Log clean-up', pruneLogs(env.DB, new Date()));
   },
 };

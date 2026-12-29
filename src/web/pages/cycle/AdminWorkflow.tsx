@@ -14,6 +14,7 @@ import { tc } from '../../cycle/i18n';
 import { useAsync } from '../../cycle/load';
 import { Section } from '../../cycle/ui';
 import { workflowSteps } from './Reports';
+import { TableWrap } from '../../components/TableWrap';
 
 type Loaded = { cycle: CycleDto; org: OrgDto };
 type Progress = { monthId: number | null; deadline: string | null; nodes: ProgressNode[] };
@@ -42,6 +43,17 @@ export function WorkflowTab({ ws, period, l }: { ws: Workspace; period: string; 
     } catch (x) {
       const t = errText(x);
       setMsg({ ok: false, text: /reopen_pending_below/.test(t) ? tc('wfReturnPendingBelow') : t });
+    }
+  }
+  /** Admin: a manager / supervisor still working starts again from the numbers they received. */
+  async function reset(n: ProgressNode) {
+    setMsg(null);
+    try {
+      await api('POST', `/api/admin/months/${prog.data!.monthId}/nodes/${n.nodeId}/reset`);
+      setMsg({ ok: true, text: tc('wfResetDone', { name: n.userName ?? n.name }) });
+      prog.reload();
+    } catch (x) {
+      setMsg({ ok: false, text: errText(x) });
     }
   }
   const prog = useAsync(() => api<Progress>('GET', `/api/cycle/${ws}/${period}/progress`), [ws, period, cycle.version]);
@@ -103,7 +115,7 @@ export function WorkflowTab({ ws, period, l }: { ws: Workspace; period: string; 
                   {isOpen ? '▾' : '▸'} {tc('progressText', { s: counts.submitted ?? 0, o: counts.in_progress ?? 0, w: counts.waiting ?? 0 })}
                 </button>
                 {isOpen && (
-                  <div class="tablewrap"><table class="ad-table cy-table">
+                  <TableWrap><table class="ad-table cy-table">
                     <thead><tr><th>{tc('name')}</th><th>{tc('level')}</th><th>{tc('user')}</th><th>{tc('status')}</th><th>{tc('openedAt')}</th><th>{tc('submittedAt')}</th><th /></tr></thead>
                     <tbody>{withDepth.sort((a, b) => a.d - b.d || a.n.name.localeCompare(b.n.name)).map(({ n, d }) => (
                       <tr key={n.nodeId}>
@@ -116,10 +128,13 @@ export function WorkflowTab({ ws, period, l }: { ws: Workspace; period: string; 
                         <td>{n.status === 'submitted' && prog.data?.monthId && (
                           <ConfirmButton label={tc('wfReturn')} question={tc('wfReturnQ', { name: n.userName ?? n.name })} yesLabel={tc('wfReturn')} danger={false} testId="wf-return"
                             onConfirm={() => giveBack(n)} />
+                        )}{n.status === 'in_progress' && prog.data?.monthId && (
+                          <ConfirmButton label={tc('wfReset')} question={tc('wfResetQ', { name: n.userName ?? n.name })} yesLabel={tc('wfReset')} danger={false} testId="wf-reset"
+                            onConfirm={() => reset(n)} />
                         )}</td>
                       </tr>
                     ))}</tbody>
-                  </table></div>
+                  </table></TableWrap>
                 )}
               </>
             )}

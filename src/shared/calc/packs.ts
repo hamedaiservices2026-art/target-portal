@@ -175,14 +175,28 @@ export function subsOf(cat: Category, packs: readonly string[], subOf: (p: strin
 
 /**
  * Packs merged into another pack: every upload reads the alias as the target
- * pack (cases are added up). LIT_CANS320 and the combined "LIT_CANS310+320"
- * of the department file are one pack, LIT_CANS310.
+ * pack (cases are added up). LIT_CANS310 and the combined "LIT_CANS310+320"
+ * of the department file are one pack, LIT_CANS320.
  */
 export const PACK_ALIASES: Readonly<Record<string, string>> = {
-  LIT_CANS320: 'LIT_CANS310',
-  'LIT_CANS310+320': 'LIT_CANS310',
+  LIT_CANS310: 'LIT_CANS320',
+  'LIT_CANS310+320': 'LIT_CANS320',
   // CSD_SSPET500, CSD_SSPET400 and the combined row are one pack, CSD_SSPET400.
   CSD_SSPET500: 'CSD_SSPET400',
   'CSD_SSPET500/400': 'CSD_SSPET400',
   'CSD_SSPET400/500': 'CSD_SSPET400',
+  // CSD_PET2000+ is CSD_PET2000.
+  'CSD_PET2000+': 'CSD_PET2000',
+  // STING_250_SSPET is STING_250; STING_240 is CSD_CANS240 (sales and targets added up).
+  STING_250_SSPET: 'STING_250',
+  'STING_250/STING_250_SSPET': 'STING_250',
+  STING_240: 'CSD_CANS240',
 };
+
+/** One name per sub category: "CSD_SSNR", "CSD SSNR" and "ssnr" are SSNR (the same for MSPET, PMIX, LIT…). */
+export function canonSub(sub: string): string {
+  const k = sub.replace(/[\s_\-]+/g, '').toUpperCase();
+  const x = k.startsWith('CSD') && k.length > 3 ? k.slice(3) : k;
+  const known: Record<string, string> = { SSNR: 'SSNR', MSPET: 'MSPET', MPT: 'MSPET', PMIX: 'PMIX', WATER: 'Water', LIT: 'LIT', LRBOTHER: 'LRB_Other', LRBOTHERS: 'LRB_Other' };
+  return known[x] ?? sub;
+}

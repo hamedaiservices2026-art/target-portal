@@ -17,6 +17,7 @@ import { tc } from '../../cycle/i18n';
 import { packIndex, parseRouteTarget, type Check, type RouteTargetFile } from '../../cycle/parsers';
 import { writeTargetFile, type TargetLine } from '../../cycle/targetFiles';
 import { Checks, Section } from '../../cycle/ui';
+import { TableWrap } from '../../components/TableWrap';
 
 export type Source = 'system' | 'upload';
 
@@ -144,7 +145,7 @@ export function RouteUpload({ ws, period, org, deptTarget, reload }: {
       </div>
       {p && <Checks checks={p.checks} />}
       {p && depts.length > 0 && (
-        <div class="tablewrap"><table class="ad-table cy-table" data-testid="route-upload-check">
+        <TableWrap><table class="ad-table cy-table" data-testid="route-upload-check">
           <thead><tr><th>{tc('head')}</th><th class="num">{ws === 'ka' ? 'KAE' : tc('lvRoute')}</th>
             {CATEGORIES.map((c) => <th key={c} class="num">{c}{deptTarget && <div class="small muted">{tc('calcVsTarget')}</div>}</th>)}
             <th class="num">{tc('total')}{deptTarget && <div class="small muted">{tc('calcVsTarget')}</div>}</th><th>{deptTarget ? tc('checkCol') : ''}</th></tr></thead>
@@ -162,7 +163,7 @@ export function RouteUpload({ ws, period, org, deptTarget, reload }: {
                     : <span class="status warn">{tc('underBy', { n: fmtNum(tt - tot) })}</span>}</td></tr>
             );
           })}</tbody>
-        </table></div>
+        </table></TableWrap>
       )}
       {msg && <div class="banner ok" role="status" data-testid="calc-applied">{msg}</div>}
       {err && <div class="alert" role="alert">{err}</div>}

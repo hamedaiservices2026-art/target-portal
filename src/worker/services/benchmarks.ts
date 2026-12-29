@@ -16,7 +16,7 @@ import { childKeys, preorder } from './plan';
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 /**
- * `[[childKey, pack, avg, pago, yago, prev], ...]` for the node's team members (prev = the average previous
+ * `[[childKey, pack, avg, pago, yago, prev, sum], ...]` (sum = the total sales of the ticked months) for the node's team members (prev = the average previous
  * target of the ticked months, from the uploaded previous targets by route).
  * avg = average of the ticked months, skipping months with no sales (like
  * Excel AVERAGE); PAGO / YAGO = the sales of the month before / a year before
@@ -49,12 +49,13 @@ export async function benchmarks(db: D1Database, user: SessionUser, monthId: num
                 GROUP BY m.child, dr.kind, dr.month, je.key),
           a AS (SELECT child, pack,
                   AVG(CASE WHEN kind = 'sales' AND month IN (SELECT value FROM json_each(?)) THEN v END) AS avg,
+                  SUM(CASE WHEN kind = 'sales' AND month IN (SELECT value FROM json_each(?)) THEN v END) AS sum,
                   SUM(CASE WHEN kind = 'sales' AND month = ? THEN v END) AS pago,
                   SUM(CASE WHEN kind = 'sales' AND month = ? THEN v END) AS yago,
                   AVG(CASE WHEN kind = 'prev_target' AND month IN (SELECT value FROM json_each(?)) THEN v END) AS prev
                 FROM s GROUP BY child, pack)
-     SELECT json_group_array(json_array(child, pack, avg, pago, yago, prev)) AS j FROM a`,
-    JSON.stringify(map), ws, JSON.stringify(all3), JSON.stringify(months), pago, yago, JSON.stringify(months));
+     SELECT json_group_array(json_array(child, pack, avg, pago, yago, prev, sum)) AS j FROM a`,
+    JSON.stringify(map), ws, JSON.stringify(all3), JSON.stringify(months), JSON.stringify(months), pago, yago, JSON.stringify(months));
   return row?.j ?? '[]';
 }
 

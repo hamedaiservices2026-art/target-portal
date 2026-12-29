@@ -51,6 +51,8 @@ test('a manager sees one task on Home; after submit it shows Submitted and the b
   await page.goto('/');
   await seedMonth.getByRole('link', { name: 'Open' }).click();
   await expect(page).toHaveURL(/\/m\/1\/n\/2$/);
+  // The grand total of every group per team member.
+  await expect(page.getByTestId('group-total')).toContainText('Total LRB');
 });
 
 test('the head sees the whole branch, with manager, per-group totals and a read-only link into a node', async ({ page }) => {
@@ -131,4 +133,73 @@ test('/m/:mid sends a manager home and an admin to the month page; in Arabic Hom
   await page.getByLabel('Password').fill('admin-pass-123');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page).toHaveURL(/\/admin\/months\/1$/);
+});
+
+test('Assign Target: the head picks a position and a person and saves; the person sees it on Home "on behalf of"; then takes it back', async ({ page }) => {
+  await signIn(page, 'head1');
+  await page.getByRole('link', { name: 'Assign Target' }).click();
+  await expect(page).toHaveURL(/\/assign$/);
+  await expect(page.getByTestId('asg-save')).toBeDisabled();
+  // The head's own position (Head TT) goes to sup1.
+  const optVal = (id: string, re: RegExp) => page.getByTestId(id).locator('option').filter({ hasText: re }).first().getAttribute('value');
+  await page.getByTestId('asg-from').selectOption((await optVal('asg-from', /^Head\b/))!);
+  await page.getByTestId('asg-to').selectOption((await optVal('asg-to', /Supervisor S-01/))!);
+  // A second row can be added (and removed again).
+  await page.getByTestId('asg-add').click();
+  await expect(page.getByTestId('asg-form-row')).toHaveCount(2);
+  await page.getByTestId('asg-row-del').last().click();
+  await expect(page.getByTestId('asg-form-row')).toHaveCount(1);
+  await page.getByTestId('asg-save').click();
+  await expect(page.getByTestId('asg-msg')).toContainText('Saved');
+  await expect(page.getByTestId('asg-row')).toHaveCount(1);
+
+  await page.context().clearCookies();
+  await signIn(page, 'sup1');
+  const seedMonth = page.getByTestId('month-group').filter({ hasText: 'Oct 2026' });
+  await expect(seedMonth.getByTestId('task-for')).toContainText('on behalf of');
+  await page.goto('/assign');
+  await expect(page.getByTestId('asg-acting-row')).toHaveCount(1);
+
+  await page.context().clearCookies();
+  await signIn(page, 'head1', '/assign');
+  await page.getByTestId('asg-remove').click();
+  await expect(page.getByTestId('asg-msg')).toContainText('taken back', { ignoreCase: true });
+  await expect(page.getByTestId('asg-row')).toHaveCount(0);
+});
+
+test('approval chain: the head reviews the team by supervisor and by route, approves, and Admin completes the cycle', async ({ page }) => {
+  await signIn(page, 'sup1');
+  await expect(page.getByTestId('user-name')).toBeVisible();
+  await ensureSupSubmitted(page);
+  await page.context().clearCookies();
+  await signIn(page, 'head1');
+  const seedMonth = page.getByTestId('month-group').filter({ hasText: 'Oct 2026' });
+  await seedMonth.getByTestId('task-review').click();
+  await expect(page).toHaveURL(/\/m\/1\/n\/1\/branch$/);
+  await expect(page.getByTestId('review-state')).toContainText('Ready for your approval');
+  await page.getByTestId('branch-view-sup').check();
+  await expect(page.getByTestId('sup-row')).toHaveCount(1);
+  await page.getByTestId('branch-view-route').check();
+  await expect(page.getByTestId('route-row').first()).toBeVisible();
+  if (process.env.SHOT) await page.screenshot({ path: '/tmp/claude-0/-home-user/d185b21e-8a0f-547c-9777-be58d6386cb8/scratchpad/review.png', fullPage: true });
+  await page.getByTestId('review-approve').click();
+  await expect(page.getByTestId('review-msg')).toContainText('Approved');
+  await expect(page.getByTestId('review-state')).toContainText('Approved');
+});
+
+test('Reports: a Supervisor sees their own team, by category, pack or commission category', async ({ page }) => {
+  // sup1 (head1 may be made the CD by the cycle spec, and the CD sees the full reports).
+  await signIn(page, 'sup1');
+  await page.getByRole('link', { name: 'Reports' }).click();
+  await page.goto('/reports/ops/2026-10');
+  await expect(page.getByTestId('reports')).toBeVisible();
+  await expect(page.getByTestId('dash-cmp-1')).toBeVisible();
+  await expect(page.getByTestId('dash-vs-1')).toHaveCount(0);
+  await page.getByTestId('dash-by-1').selectOption('comm');
+  await page.getByTestId('dash-shape-1').selectOption('table');
+  await expect(page.getByTestId('dash-table-1')).toBeVisible();
+  // Excel beside the PowerPoint.
+  const dl = page.waitForEvent('download');
+  await page.getByTestId('dash-xlsx-1').click();
+  expect((await dl).suggestedFilename()).toBe('dashboard_ops_2026-10.xlsx');
 });

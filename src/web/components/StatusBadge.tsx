@@ -13,9 +13,10 @@ export function statusText(c: Pick<PackCheck, 'status' | 'diff'>): string {
   }
 }
 
-export function StatusBadge({ check, testId }: { check: Pick<PackCheck, 'status' | 'diff'>; testId?: string }) {
+export function StatusBadge({ check, testId }: { check: Pick<PackCheck, 'status' | 'diff'> & { ok?: boolean }; testId?: string }) {
+  // Over / short that still passes (Key Account Head): shown, not an error.
   return (
-    <span class={`status ${check.status === 'ok' ? 'ok' : 'bad'}`} data-testid={testId}>
+    <span class={`status ${check.status === 'ok' ? 'ok' : check.ok ? 'warn' : 'bad'}`} data-testid={testId}>
       {statusText(check)}
     </span>
   );

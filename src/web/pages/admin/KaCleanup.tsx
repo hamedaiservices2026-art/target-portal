@@ -8,6 +8,7 @@ import { readSheet } from '../../excel';
 import { fmtNum, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
 import { parseHierarchySheet, type HierarchyRow } from '../../cycle/hierarchyFile';
+import { TableWrap } from '../../components/TableWrap';
 
 export function KaCleanup({ onDone }: { onDone: () => void }) {
   useLang();
@@ -75,13 +76,13 @@ export function KaCleanup({ onDone }: { onDone: () => void }) {
         <>
           <p data-testid="kc-found">{found ? tc('kcFound', { nodes: fmtNum(plan.nodes.length), routes: fmtNum(plan.leaves.length) }) : tc('kcNone')}</p>
           {found > 0 && (
-            <div class="tablewrap" style={{ maxHeight: '260px' }}><table class="ad-table">
+            <TableWrap style={{ maxHeight: '260px' }}><table class="ad-table">
               <thead><tr><th>{tc('ppName')}</th><th>{tc('ppHead')}</th></tr></thead>
               <tbody>
                 {plan.nodes.map((n) => <tr key={`n${n.id}`}><td>{n.name}</td><td>{n.dept}</td></tr>)}
                 {plan.leaves.map((l) => <tr key={`l${l.id}`}><td>{l.route} · {l.node}</td><td>{l.dept}</td></tr>)}
               </tbody>
-            </table></div>
+            </table></TableWrap>
           )}
           {plan.kept.length > 0 && <p class="small muted">{tc('kcKept', { list: plan.kept.join(', ') })}</p>}
           {found > 0 && <div class="actions"><button type="button" class="btn danger" data-testid="kc-remove" disabled={busy} onClick={() => void remove()}>{tc('kcRemove')}</button></div>}

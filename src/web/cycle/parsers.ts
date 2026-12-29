@@ -13,7 +13,7 @@ export type PackIndex = Map<string, string>;
 /** Maps packKey(name) -> the pack master code (CSD_CANS150 = CSD CANS150 = csd_cans150). */
 export function packIndex(codes: string[]): PackIndex {
   const idx = new Map(codes.map((c) => [packKey(c), c]));
-  // Merged packs (e.g. LIT_CANS320 -> LIT_CANS310) count as the pack they were merged into.
+  // Merged packs (e.g. LIT_CANS310 -> LIT_CANS320) count as the pack they were merged into.
   for (const [alias, to] of Object.entries(PACK_ALIASES)) {
     const target = idx.get(packKey(to));
     if (target) idx.set(packKey(alias), target);
@@ -249,6 +249,103 @@ export function parseChannelGrid(rows: unknown[][], channels: string[], idx: Pac
   return { byChannel, abc, checks };
 }
 
+// ---------- New Target by pack and Dep (the hierarchy file's Deps: LARGE FORMAT, SMALL FORMAT…) ----------
+
+export type DepGrid = { byDep: Record<string, Record<string, number>>; bySub: Record<string, Record<string, Record<string, number>>>; total: Record<string, number>; checks: Check[] };
+
+/**
+ * Packages | the month on the first row; the Deps on the next row (a Dep over several columns is written once,
+ * often merged); the channel row under them (MT, SSV, TOTAL…). A Dep's value is its TOTAL column, else the sum of
+ * its columns. A column under a name that is no Dep (FRANCHISE TOTAL) is the grand total, used only to check.
+ * Rows with no known pack (the LRB total at the bottom, Total …) are skipped.
+ */
+export function parseDepGrid(rows: unknown[][], deps: string[], idx: PackIndex): DepGrid {
+  const key = (s: unknown) => squash(s).replace(/[^a-z0-9]/g, '');
+  // WHOLESALER in the file and WHOLESALE in the hierarchy are one Dep.
+  const depOf = (s: unknown): string | null => {
+    const k = key(s);
+    if (!k) return null;
+    return deps.find((d) => key(d) === k) ?? deps.find((d) => k.startsWith(key(d)) || key(d).startsWith(k)) ?? null;
+  };
+  let dRow = -1;
+  for (let i = 0; i < Math.min(rows.length, 15); i++) {
+    const r = rows[i];
+    if (Array.isArray(r) && r.some((c) => depOf(c))) { dRow = i; break; }
+  }
+  if (dRow < 0) return { byDep: {}, bySub: {}, total: {}, checks: [{ level: 'error', text: `No row with the Dep names (${deps.join(', ')}) was found.` }] };
+  const depRow = rows[dRow]!;
+  const subRow = (Array.isArray(rows[dRow + 1]) ? rows[dRow + 1] : []) as unknown[];
+  const width = Math.max(depRow.length, subRow.length);
+  // The pack column: the first column with known packs under the header.
+  let packCol = 0;
+  for (let c = 0; c < width; c++) if (rows.slice(dRow + 2, dRow + 12).some((r) => Array.isArray(r) && idx.get(packKey(cellText(r[c]))))) { packCol = c; break; }
+  // Each column's owner: the last name written on the Dep row at or before it.
+  const cols = new Map<string, { tot: number | null; parts: number[] }>();
+  const grand: number[] = [];
+  const strange: string[] = [];
+  let owner: string | null = null;
+  let other = false;
+  for (let c = 0; c < width; c++) {
+    if (c === packCol) continue;
+    const head = cellText(depRow[c]);
+    if (head) { owner = depOf(head); other = !owner; if (other) strange.push(head); }
+    const sub = cellText(subRow[c]);
+    if (!sub && !head) continue;
+    if (other || !owner) { if (/total/i.test(sub) || /total/i.test(head)) grand.push(c); continue; }
+    const e = cols.get(owner) ?? { tot: null, parts: [] };
+    if (/total/i.test(sub)) e.tot ??= c; else e.parts.push(c);
+    cols.set(owner, e);
+  }
+  const byDep: Record<string, Record<string, number>> = {};
+  const bySub: Record<string, Record<string, Record<string, number>>> = {};
+  const total: Record<string, number> = {};
+  const unknown = new Map<string, number>();
+  let off = 0;
+  for (const r of rows.slice(dRow + 2)) {
+    if (!Array.isArray(r)) continue;
+    const name = cellText(r[packCol]);
+    if (!name || isSubtotal(name)) continue;
+    const code = idx.get(packKey(name));
+    const vals: [string, number][] = [];
+    for (const [dep, e] of cols) {
+      const n = e.tot !== null ? cellNumber(r[e.tot]) ?? 0 : e.parts.reduce((a, c) => a + (cellNumber(r[c]) ?? 0), 0);
+      vals.push([dep, n]);
+    }
+    if (!code) {
+      // The category total rows (LRB, CSD…) are not packs: left out quietly.
+      if (!/^(lrb|csd|water|lrb.?others|all)$/i.test(name.trim())) unknown.set(name, (unknown.get(name) ?? 0) + vals.reduce((a, [, n]) => a + n, 0));
+      continue;
+    }
+    // The channel columns of a Dep (LARGE FORMAT: MT, SSV), kept apart: a Head whose channel has that name takes it.
+    for (const [dep, e] of cols) for (const c of e.parts) {
+      const n = cellNumber(r[c]);
+      const sub = cellText(subRow[c]);
+      if (!n || !sub) continue;
+      const g = ((bySub[dep] ??= {})[sub] ??= {});
+      g[code] = (g[code] ?? 0) + n;
+    }
+    let sum = 0;
+    for (const [dep, n] of vals) {
+      if (!n) continue;
+      (byDep[dep] ??= {})[code] = (byDep[dep]![code] ?? 0) + n;
+      sum += n;
+    }
+    const g = grand.length ? cellNumber(r[grand[grand.length - 1]!]) : null;
+    if (g !== null) { total[code] = (total[code] ?? 0) + g; if (Math.abs(g - sum) > 2) off++; }
+  }
+  // Whole cases, each Dep keeping its total.
+  for (const d of Object.keys(byDep)) byDep[d] = roundKeepTotal(byDep[d]!);
+  for (const subs of Object.values(bySub)) for (const k of Object.keys(subs)) subs[k] = roundKeepTotal(subs[k]!);
+  const checks: Check[] = [...unknownTargetPacks(unknown)];
+  const missing = deps.filter((d) => !cols.has(d));
+  if (missing.length) checks.push({ level: 'warning', text: `Dep column(s) not in the file: ${missing.join(', ')} (taken as 0).` });
+  // The last name that is no Dep is the grand total (FRANCHISE); any other is a Dep the portal does not have.
+  if (strange.length > 1) checks.push({ level: 'warning', text: `Column(s) not matched to a Dep of the hierarchy and not read: ${strange.slice(0, -1).join(', ')}. Deps: ${deps.join(', ')}.` });
+  if (off) checks.push({ level: 'warning', text: `${off} pack(s): the Deps do not add up to the total column. The Dep numbers are used.` });
+  if (!Object.keys(byDep).length) checks.push({ level: 'error', text: 'No pack target was read.' });
+  return { byDep, bySub, total, checks };
+}
+
 // ---------- step 2C (Key Accounts): New Target by pack, KAM and KAE ----------
 
 export type NewTargetByLeaf = {
@@ -328,6 +425,38 @@ export function parsePackMapping(rows: unknown[][], idx: PackIndex): { map: Reco
   if (!Object.keys(map).length) checks.push({ level: 'error', text: 'No pack of the pack master was found in the file.' });
   else checks.push({ level: 'info', text: `${Object.keys(map).length} pack(s) mapped.` });
   return { map, checks };
+}
+
+/**
+ * The pack mapping file, every sheet: the sub category ("Pacage" / "Package" on a sheet without a
+ * "Package Size" column, there Package is the pack type: PET, CAN…) and the commission category
+ * ("OIC Target Based Category"). Either can be missing.
+ */
+export function parsePackMappingSheets(sheets: { sheet: string; data: unknown[][] }[], idx: PackIndex): { map: Record<string, string>; comm: Record<string, string>; checks: Check[] } {
+  const map: Record<string, string> = {};
+  const comm: Record<string, string> = {};
+  const unknown = new Set<string>();
+  for (const s of sheets) {
+    const h = findHeader(s.data, { pack: ['Sales Target Category', 'Pack', 'Pack Code'], sub: ['Pacage', 'Package', 'Sub Category', 'Subcategory', 'Sub'], size: ['Package Size'], comm: ['OIC Target Based Category', 'Target Based Category', 'Commission Category', 'OIC Category'] }, ['pack']);
+    if (!h) continue;
+    const useSub = h.col.sub !== undefined && h.col.size === undefined;
+    for (const r of s.data.slice(h.row + 1)) {
+      if (!Array.isArray(r)) continue;
+      const name = cellText(r[h.col.pack!]);
+      if (!name) continue;
+      const code = idx.get(packKey(name));
+      if (!code) { unknown.add(name); continue; }
+      const sub = useSub ? cellText(r[h.col.sub!]) : '';
+      if (sub) map[code] = sub.slice(0, 40);
+      const c = h.col.comm !== undefined ? cellText(r[h.col.comm]) : '';
+      if (c) comm[code] = c.slice(0, 60);
+    }
+  }
+  const checks: Check[] = [];
+  if (unknown.size) checks.push({ level: 'info', text: `${unknown.size} pack(s) are not in the pack master and were left out: ${[...unknown].slice(0, 15).join(', ')}` });
+  if (!Object.keys(map).length && !Object.keys(comm).length) checks.push({ level: 'error', text: 'Columns "Sales Target Category" with "Pacage" (sub category) or "OIC Target Based Category" were not found.' });
+  else checks.push({ level: 'info', text: `${Object.keys(map).length} pack(s) with a sub category, ${Object.keys(comm).length} with a commission category.` });
+  return { map, comm, checks };
 }
 
 /** Step 7: one sheet per month; the month is in the sheet name (like "Oct-26") or in the first row. */
@@ -544,6 +673,42 @@ export function parsePrevTargets(rows: unknown[][], idx: PackIndex): PrevTargets
   if (blankSalesman) checks.push({ level: 'warning', text: `${blankSalesman} route-month(s) have no Salesman ID.` });
   checks.push({ level: 'info', text: `${Object.keys(data).length} month(s) of previous targets read.` });
   return { data, extra, checks };
+}
+
+import { kamKey, type KamTtMonth } from '../../shared/calc/kaTt';
+export type { KamTtMonth } from '../../shared/calc/kaTt';
+
+/** Year Month, KAM ID, KAM Name, Sales Target Category, Cases: the TT department's sales for each KAM. */
+export function parseKamTtSales(rows: unknown[][], idx: PackIndex): { byMonth: Record<Month, KamTtMonth>; checks: Check[] } {
+  const h = findHeader(rows, {
+    period: ['Year Month', 'Period', 'Month'], kamId: ['KAM ID', 'KAM Code'], kamName: ['KAM Name', 'KAM'],
+    pack: PACK_NAMES, cases: ['Cases', 'Total Invoiced Cases', 'Sales Cases', 'Sales', 'TT Sales'],
+  }, ['period', 'pack', 'cases']);
+  const byMonth: Record<Month, KamTtMonth> = {};
+  if (!h || (h.col.kamId === undefined && h.col.kamName === undefined)) return { byMonth, checks: [{ level: 'error', text: 'Columns Year Month, KAM ID or KAM Name, Sales Target Category and Cases were not found.' }] };
+  const unknown = new Set<string>();
+  let noKam = 0;
+  for (const r of rows.slice(h.row + 1)) {
+    if (!Array.isArray(r)) continue;
+    const m = parseMonth(r[h.col.period!]);
+    const name = cellText(r[h.col.pack!]);
+    const n = cellNumber(r[h.col.cases!]);
+    if (!m || !name || n === null) continue;
+    const id = h.col.kamId !== undefined ? cellText(r[h.col.kamId]) || null : null;
+    const kam = h.col.kamName !== undefined ? cellText(r[h.col.kamName]) : '';
+    if (!id && !kam) { noKam++; continue; }
+    const code = resolvePack(idx, name, unknown);
+    if (!code) continue;
+    const k = kamKey(id, kam);
+    const e = ((byMonth[m] ??= { byKam: {} }).byKam[k] ??= { id, name: kam, packs: {} });
+    if (!e.name && kam) e.name = kam;
+    e.packs[code] = (e.packs[code] ?? 0) + n;
+  }
+  const checks: Check[] = [...shiftedCheck(h.row), ...unknownPacksCheck(unknown)];
+  if (noKam) checks.push({ level: 'warning', text: `${noKam} row(s) have no KAM ID or name and were skipped.` });
+  const kams = new Set(Object.values(byMonth).flatMap((x) => Object.keys(x.byKam)));
+  checks.push({ level: 'info', text: `${Object.keys(byMonth).length} month(s), ${kams.size} KAM(s) of TT sales read.` });
+  return { byMonth, checks };
 }
 
 // ---------- templates ("Download template") ----------
@@ -788,4 +953,33 @@ export function parseRouteTarget(rows: unknown[][], target: Month, idx: PackInde
   if (bad) out.checks.push({ level: 'warning', text: `${bad} row(s) have Cases that are not a number of 0 or more and were skipped.` });
   if (Object.keys(out.byLeaf).length === 0) out.checks.push({ level: 'error', text: `No target found for ${target}.` });
   return out;
+}
+
+/**
+ * The 8oz rates file (Cycle setup › 8oz rates): a pack column (Sales Target Category / Pack), the cases and the
+ * 8oz cases. Each pack's rate = its 8oz ÷ its cases (rows of one pack, e.g. several years, are added first).
+ */
+export function parseOz8(rows: unknown[][], idx: PackIndex): { rates: Record<string, number>; unknown: string[]; error: string | null } {
+  const hi = rows.findIndex((r) => r.some((c) => /8\s*oz/i.test(cellText(c))) && r.some((c) => /case/i.test(cellText(c)) && !/8\s*oz/i.test(cellText(c))));
+  if (hi < 0) return { rates: {}, unknown: [], error: 'No header row with a cases column and an 8oz column.' };
+  const h = rows[hi]!.map(cellText);
+  const oz = h.findIndex((c) => /8\s*oz/i.test(c));
+  const cs = h.findIndex((c) => /case/i.test(c) && !/8\s*oz/i.test(c));
+  let pk = h.findIndex((c) => /sales\s*target\s*category|^pack/i.test(c));
+  if (pk < 0) pk = h.findIndex((c) => /category|pack/i.test(c));
+  if (pk < 0) return { rates: {}, unknown: [], error: 'No pack column (Sales Target Category or Pack).' };
+  const sum = new Map<string, [number, number]>();
+  const unknown = new Set<string>();
+  for (const r of rows.slice(hi + 1)) {
+    const name = cellText(r[pk]);
+    const c = Number(r[cs]); const o = Number(r[oz]);
+    if (!name || !Number.isFinite(c) || !Number.isFinite(o)) continue;
+    const code = idx.get(packKey(name));
+    if (!code) { unknown.add(name); continue; }
+    const t = sum.get(code) ?? [0, 0];
+    sum.set(code, [t[0] + c, t[1] + o]);
+  }
+  const rates: Record<string, number> = {};
+  for (const [p, [c, o]] of sum) if (c > 0 && o > 0) rates[p] = o / c;
+  return { rates, unknown: [...unknown], error: Object.keys(rates).length ? null : 'No pack with cases and 8oz found.' };
 }

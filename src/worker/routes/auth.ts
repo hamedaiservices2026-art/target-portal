@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import {
+  ACT_AS_MS,
   hashPassword,
   newSessionToken,
   PBKDF2_ITERATIONS,
@@ -18,7 +19,8 @@ import {
 } from '../auth';
 import { batch, one, run } from '../db';
 import { auditStatement } from '../services/audit';
-import { getLoginLook, loginImageFile } from '../services/loginLook';
+import { recordSignin } from '../services/monitor';
+import { getLoginLook, getPortalName, portalLogoFile, loginImageFile } from '../services/loginLook';
 
 const MAX_USERNAME = 100;
 const MAX_PASSWORD = 1024;
@@ -67,7 +69,11 @@ auth.post('/api/auth/login', async (c) => {
       .bind(key, windowStart),
   ]);
   const attempts = (counted?.results[0] as { n: number } | undefined)?.n ?? 0;
-  if (attempts > MAX_FAILURES) return c.json({ error: 'too_many_attempts' }, 429);
+  if (attempts > MAX_FAILURES) {
+    // Once per lock, not per blocked try: a script hammering a locked account must not fill the log.
+    if (attempts === MAX_FAILURES + 1) await recordSignin(c, key, 'locked');
+    return c.json({ error: 'too_many_attempts' }, 429);
+  }
 
   const user = await one<UserRow>(
     db,
@@ -78,9 +84,10 @@ auth.post('/api/auth/login', async (c) => {
   );
 
   let sessionUser: SessionUser | null = null;
+  let passwordOk = false;
   if (user) {
-    const ok = await verifyPassword(password, user.pw_hash, user.pw_salt);
-    if (ok && user.active) {
+    passwordOk = await verifyPassword(password, user.pw_hash, user.pw_salt);
+    if (passwordOk && user.active) {
       const cd = (user.cd ?? '').split(',').filter((w): w is Workspace => w === 'ops' || w === 'ka');
       sessionUser = { id: user.id, role: user.role, lang: user.lang, name: user.name, cd, mustChangePw: user.must_change_pw === 1 };
     }
@@ -93,7 +100,10 @@ auth.post('/api/auth/login', async (c) => {
   }
 
   // The failed attempt is already recorded (see the throttle above).
-  if (!sessionUser) return c.json({ error: 'invalid_credentials' }, 401);
+  if (!sessionUser) {
+    await recordSignin(c, key, !user ? 'unknown_user' : passwordOk ? 'disabled' : 'wrong_password');
+    return c.json({ error: 'invalid_credentials' }, 401);
+  }
 
   const sid = newSessionToken();
   const expires = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000).toISOString();
@@ -104,6 +114,7 @@ auth.post('/api/auth/login', async (c) => {
     db.prepare(`INSERT INTO sessions(token, user_id, expires_at) VALUES (?, ?, ?)`)
       .bind(await sha256Hex(sid), sessionUser.id, expires),
   ]);
+  await recordSignin(c, key, 'ok');
   setCookie(c, SESSION_COOKIE, sid, cookieOpts);
   return c.json({ user: sessionUser });
 });
@@ -143,6 +154,14 @@ auth.post('/api/auth/logout', async (c) => {
 
 // Public: the sign-in page shows the background the admin picked, before anyone is signed in.
 auth.get('/api/login-look', async (c) => c.json(await getLoginLook(c.env.DB)));
+// Public: the portal's name the admin set (shown before sign-in too).
+auth.get('/api/portal-name', async (c) => c.json(await getPortalName(c.env.DB)));
+// Public: the logo next to the portal's name. Ids are new for every upload, so it can be cached long.
+auth.get('/api/portal-logo/:id', async (c) => {
+  const f = await portalLogoFile(c.env.DB, c.req.param('id'));
+  if (!f) return c.json({ error: 'not_found' }, 404);
+  return new Response(f.bytes, { headers: { 'content-type': f.type, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } });
+});
 // Public too: an uploaded background image. Ids are new for every upload, so it can be cached long.
 auth.get('/api/login-image/:id', async (c) => {
   const f = await loginImageFile(c.env.DB, c.req.param('id'));
@@ -151,6 +170,36 @@ auth.get('/api/login-image/:id', async (c) => {
 });
 
 auth.get('/api/me', requireUser, (c) => c.json({ user: c.var.user }));
+
+/** Admin "Act as": this administrator's session works as another (non-admin, active) user for up to an hour. */
+auth.post('/api/admin/act-as/:id', requireUser, async (c) => {
+  const me = c.var.user;
+  if (me.role !== 'admin' || me.actingBy) return c.json({ error: 'forbidden' }, 403);
+  const id = Number(c.req.param('id'));
+  const u = Number.isInteger(id) ? await one<{ id: number; name: string; role: string; active: number }>(c.env.DB, `SELECT id, name, role, active FROM users WHERE id = ?`, id) : null;
+  if (!u) return c.json({ error: 'not_found', detail: 'no such user' }, 404);
+  if (u.role === 'admin') return c.json({ error: 'invalid_request', detail: 'an administrator cannot be acted as' }, 400);
+  if (!u.active) return c.json({ error: 'invalid_request', detail: 'this user is disabled' }, 400);
+  const sid = getCookie(c, SESSION_COOKIE)!;
+  const until = new Date(Date.now() + ACT_AS_MS).toISOString();
+  await batch(c.env.DB, [
+    c.env.DB.prepare(`UPDATE sessions SET as_user_id = ?, as_until = ? WHERE token = ?`).bind(u.id, until, await sha256Hex(sid)),
+    auditStatement(c.env.DB, me.id, 'user.act_as', {}, { as: u.name, asId: u.id, until }),
+  ]);
+  return c.json({ ok: true, as: u.name, until });
+});
+
+/** Back to the administrator's own account. */
+auth.post('/api/act-as/stop', requireUser, async (c) => {
+  const me = c.var.user;
+  if (!me.actingBy) return c.json({ ok: true });
+  const sid = getCookie(c, SESSION_COOKIE)!;
+  await batch(c.env.DB, [
+    c.env.DB.prepare(`UPDATE sessions SET as_user_id = NULL, as_until = NULL WHERE token = ?`).bind(await sha256Hex(sid)),
+    auditStatement(c.env.DB, me.actingBy.id, 'user.act_as_end', {}, { as: me.name, asId: me.id }),
+  ]);
+  return c.json({ ok: true });
+});
 
 /**
  * First login: set a new password (handover section 2). Only while the

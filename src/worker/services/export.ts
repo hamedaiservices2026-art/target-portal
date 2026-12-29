@@ -109,7 +109,7 @@ export async function listAudit(
 
 type BackupTable = { select: string; key: string[] };
 
-/** Every table except sessions, login_failures and import_passwords (transient staged hashes); users get explicit columns (no pw_hash / pw_salt). */
+/** Every table except sessions, login_failures, import_passwords (transient staged hashes) and mail_server (a mailbox password); users get explicit columns (no pw_hash / pw_salt). */
 export const BACKUP_TABLES: Record<string, BackupTable> = {
   users: { select: 'SELECT id, username, name, email, role, lang, active FROM users', key: ['id'] },
   departments: { select: 'SELECT * FROM departments', key: ['id'] },
@@ -131,6 +131,9 @@ export const BACKUP_TABLES: Record<string, BackupTable> = {
   cycles: { select: 'SELECT * FROM cycles', key: ['ws', 'period'] },
   head_approvals: { select: 'SELECT * FROM head_approvals', key: ['period', 'dept_id'] },
   notifications: { select: 'SELECT * FROM notifications', key: ['id'] },
+  signin_log: { select: 'SELECT * FROM signin_log', key: ['id'] },
+  error_log: { select: 'SELECT * FROM error_log', key: ['id'] },
+  delegations: { select: 'SELECT * FROM delegations', key: ['from_user_id', 'to_user_id'] },
 };
 
 export const BACKUP_DEFAULT_LIMIT = 200;

@@ -1,7 +1,7 @@
 // Small shared pieces of the cycle screens: workspace/month picker, checks
 // list, number and percent formats, editable number cell, tabs.
 import { createContext, type ComponentChildren } from 'preact';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api';
 import { errText } from '../components/AdminBits';
 import { addMonths } from '../../shared/calc/periods';
@@ -71,11 +71,13 @@ export function WsPeriod({ ws, period, onChange, allowed }: {
   const go = (y: number, m: number) => onChange(ws, `${y}-${String(m).padStart(2, '0')}`);
   return (
     <div class="toolbar cy-picker">
-      {list.map((w) => (
-        <button type="button" key={w} class={`tab${w === ws ? ' on' : ''}`} aria-pressed={w === ws} onClick={() => onChange(w, period)}>
-          {WS_LABEL(w)}
-        </button>
-      ))}
+      <span class="seg">
+        {list.map((w) => (
+          <button type="button" key={w} class={`tab${w === ws ? ' on' : ''}`} aria-pressed={w === ws} onClick={() => onChange(w, period)}>
+            {WS_LABEL(w)}
+          </button>
+        ))}
+      </span>
       <span class="cy-month" role="group" aria-label={tc('targetMonth')}>
         <span>{tc('targetMonth')}</span>
         <button type="button" class="btn small" aria-label={tc('prevMonth')} onClick={() => onChange(ws, addMonths(period, -1))}>‹</button>
@@ -159,9 +161,9 @@ export function Checks({ checks }: { checks: Check[] }) {
   );
 }
 
-export function Tabs<T extends string>({ value, items, onChange }: { value: T; items: { id: T; label: string }[]; onChange: (v: T) => void }) {
+export function Tabs<T extends string>({ value, items, onChange }: { value: T; items: { id: T; label: ComponentChildren }[]; onChange: (v: T) => void }) {
   return (
-    <div class="toolbar" role="tablist">
+    <div class="seg" role="tablist">
       {items.map((it) => (
         <button type="button" role="tab" key={it.id} class={`tab${value === it.id ? ' on' : ''}`} aria-selected={value === it.id} onClick={() => onChange(it.id)}>
           {it.label}
@@ -172,19 +174,24 @@ export function Tabs<T extends string>({ value, items, onChange }: { value: T; i
 }
 
 /** A whole-case input that keeps the text while typing and reports a number (or null) on change. */
-export function NumCell({ value, onChange, disabled, label, invalid }: {
+export function NumCell({ value, onChange, disabled, label, invalid, sameFires }: {
   value: number; onChange: (n: number) => void; disabled?: boolean; label: string; invalid?: boolean;
+  /** Typing the same number again still counts (the CD's category Target: spread again by sales). */
+  sameFires?: boolean;
 }) {
   const [text, setText] = useState(fmtNum(value));
+  const [typed, setTyped] = useState(false);
   useEffect(() => setText(fmtNum(value)), [value]);
   const bad = parseCaseInput(text) === null;
   return (
     <input
       class={`cy-num${bad || invalid ? ' bad' : ''}`} inputMode="numeric" value={text} disabled={disabled} aria-label={label}
-      onInput={(e) => setText(e.currentTarget.value)}
+      onInput={(e) => { setText(e.currentTarget.value); setTyped(true); }}
       onBlur={() => {
         const n = parseCaseInput(text);
-        if (n === null || n === value) setText(fmtNum(value));
+        const again = sameFires && typed && n === value;
+        setTyped(false);
+        if (n === null || (n === value && !again)) setText(fmtNum(value));
         else onChange(n);
       }}
       onKeyDown={(e) => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); }}
@@ -249,25 +256,44 @@ export function monthsLabel(months: string[]): string {
 }
 
 /**
- * Month checkboxes for the average sales: the target year and the year
- * before, 12 months each. Months with no sales uploaded are greyed; PAGO and
+ * Month checkboxes for the average sales: every year with sales loaded (at least the
+ * target year and the year before), 12 months each, with a year filter. Months with no sales uploaded are greyed; PAGO and
  * YAGO are marked (they always show their own month).
  */
-export function MonthPicker({ period, months, onChange, available, title, disabled }: {
-  period: string; months: string[]; onChange: (m: string[]) => void; available: Set<string> | null; title?: string; disabled?: boolean;
+export function MonthPicker({ period, months, onChange, available, title, disabled, testid }: {
+  period: string; months: string[]; onChange: (m: string[]) => void; available: Set<string> | null; title?: string; disabled?: boolean; testid?: string;
 }) {
   useLang();
   const year = Number(period.slice(0, 4));
   const pm = addMonths(period, -1);
   const ym = addMonths(period, -12);
   const toggle = (m: string) => onChange(months.includes(m) ? months.filter((x) => x !== m) : [...months, m].sort());
+  // Every year with sales loaded (and the target year and the year before), newest first.
+  const years = [...new Set([year, year - 1, ...[...(available ?? [])].map((m) => Number(m.slice(0, 4))), ...months.map((m) => Number(m.slice(0, 4)))])]
+    .filter((y) => Number.isFinite(y) && y > 1900).sort((a, b) => b - a);
+  // The years ticked in the Year boxes (all by default): any mix of them can be shown.
+  const [hidden, setHidden] = useState<Set<number>>(new Set());
+  const shown = years.filter((y) => !hidden.has(y));
+  const flip = (y: number) => setHidden((h) => { const n = new Set(h); if (n.has(y)) n.delete(y); else n.add(y); return n; });
   return (
-    <section class="card cy-section cy-monthpick" data-testid="month-picker">
+    <section class="card cy-section cy-monthpick" data-testid={testid ?? 'month-picker'}>
       <div class="cy-section-head">
         <h2>{title ?? tc('avgBasedOn')}</h2>
         <span class="muted small">{tc('avgNow', { n: months.length, label: monthsLabel(months) })}</span>
+        {years.length > 1 && (
+          <details class="small cy-mp-years" data-testid="mp-year">
+            <summary>{tc('mpYear')}: <b>{shown.length === years.length ? tc('mpAllYears') : shown.length ? shown.join(', ') : '—'}</b></summary>
+            <div class="cy-mp-years-list" role="group" aria-label={tc('mpYear')}>
+              {years.map((y) => (
+                <label key={y}>
+                  <input type="checkbox" checked={!hidden.has(y)} data-testid={`mp-year-${y}`} onChange={() => flip(y)} /> {y}
+                </label>
+              ))}
+            </div>
+          </details>
+        )}
       </div>
-      {[year, year - 1].map((y) => (
+      {shown.map((y) => (
         <div class="cy-mp-row" key={y}>
           <b>{y}</b>
           {MONTH_SHORT.map((name, i) => {
@@ -283,8 +309,32 @@ export function MonthPicker({ period, months, onChange, available, title, disabl
           })}
         </div>
       ))}
-      <p class="muted small">{tc('avgPickHelp')}</p>
+      {shown.length === 0 && <p class="muted small" data-testid="mp-no-year">{tc('mpNoYear')}</p>}
+      {!disabled && <p class="muted small">{tc('avgPickHelp')}</p>}
     </section>
+  );
+}
+
+/** The month picker behind one button that names the months picked, so it takes one line of the screen. */
+export function MonthDrop(props: Parameters<typeof MonthPicker>[0]) {
+  useLang();
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    // A click outside, or Escape, closes it.
+    const close = (e: Event) => {
+      const d = ref.current;
+      if (!d?.open) return;
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !d.contains(e.target as Node)) d.open = false;
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
+  }, []);
+  return (
+    <details class="cy-mp-drop" data-testid="month-drop" ref={ref}>
+      <summary class="btn">{tc('avgNow', { n: props.months.length, label: monthsLabel(props.months) })}</summary>
+      <MonthPicker {...props} />
+    </details>
   );
 }
 

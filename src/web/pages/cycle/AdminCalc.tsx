@@ -4,10 +4,11 @@
 // manager, supervisor and route by pack (each level's share of the level
 // above), may change any of them without going over what the CD gave, checks
 // the totals, exports, and applies it as the new target.
+import { MethodSelect, methodNote, type SplitMethod } from './DistributeExtras';
 import { useMemo, useState } from 'preact/hooks';
 import { CATEGORIES, type Category } from '../../../shared/calc/packs';
 import { addMonths, pago as pagoOf } from '../../../shared/calc/periods';
-import type { CascadeNode } from '../../../shared/calc/cascade';
+import type { CascadeNode, CascadeResult } from '../../../shared/calc/cascade';
 import type { Workspace } from '../../../worker/auth';
 import type { CycleDto } from '../../../worker/services/cycle';
 import type { OrgDto } from '../../../worker/services/cycleData';
@@ -16,12 +17,13 @@ import { useSession } from '../../session';
 import { errText } from '../../components/AdminBits';
 import { fmtDateTime } from '../../format';
 import { fmtNum, useLang } from '../../i18n';
-import { calculate, catMap, inPackOrder, deptTree, routeAverages, subMap, sumCat, total, type Grid } from '../../cycle/compute';
+import { calculate, channelFixed, catMap, inPackOrder, deptTree, routeAverages, subMap, sumCat, total, type DeptCalc, type Grid } from '../../cycle/compute';
 import { tc } from '../../cycle/i18n';
 import { loadMonthData, loadRouteData, useAsync } from '../../cycle/load';
 import { Checks, fmtPct, MonthPicker, monthsLabel, NumCell, Section, Tabs, writeWorkbook } from '../../cycle/ui';
 import { writeTargetFile, type TargetLine } from '../../cycle/targetFiles';
 import { RouteUpload, SourcePicker, type Source } from './RouteUpload';
+import { TableWrap } from '../../components/TableWrap';
 
 type Loaded = { cycle: CycleDto; org: OrgDto; links?: { kaDeptId: number; opsDeptId: number | null }[] };
 type Basis = 'sales' | 'uploaded';
@@ -61,19 +63,25 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const pm = pagoOf(period);
+  // The contribution formula, as on the team screens ("Split by Sales Contribution %").
+  const notes = (cycle.calcNotes ?? null) as { at?: string; edits?: Record<string, Grid>; method?: SplitMethod } | null;
+  const [method, setMethodState] = useState<SplitMethod>(() => { if (notes?.method && ['mix', 'avg', 'sum'].includes(notes.method)) return notes.method; try { return (['avg', 'sum'] as const).find((x) => x === localStorage.getItem('split-method')) ?? 'mix'; } catch { return 'mix'; } });
+  const setMethod = (m: SplitMethod) => { setMethodState(m); try { localStorage.setItem('split-method', m); } catch { /* ignore */ } };
   const dept = cycle.dept;
   const deptT: Record<string, Grid> = dept ?? {};
 
+  // The targets applied (sent to the Heads): shown when the screen opens, until the Admin calculates again.
+  const saved = useAsync(cycle.calcDepts.length ? () => api<Record<string, Record<string, Grid>>>('GET', `/api/cycle/${ws}/${period}/calc`) : null, [ws, period, cycle.version]);
   const avail = useAsync(() => api<{ months: string[] }>('GET', `/api/data/${ws}/sales-months`), [ws]);
   const data = useAsync(dept ? async () => {
     const [sales, prev, nt] = await Promise.all([
-      loadRouteData(ws, 'sales', months),
+      loadRouteData(ws, 'sales', months.includes(pm) ? months : [...months, pm]),
       loadRouteData(ws, 'prev_target', [period, pm]),
-      loadMonthData<{ mode: string; byPack: Grid; byLeaf?: Record<string, Grid> }>(ws, 'new_target'),
+      loadMonthData<{ mode: string; byPack: Grid; byLeaf?: Record<string, Grid>; byChannel?: Record<string, Grid> }>(ws, 'new_target'),
     ]);
     const salesmen: Record<string, string> = {};
     for (const m of [pm, period]) for (const [r, x] of Object.entries(prev.extra[m] ?? {})) if (x?.salesmanId) salesmen[r] = String(x.salesmanId);
-    return { sales: sales.data, routeTargets: prev.data[period] ?? prev.data[pm] ?? {}, upload: nt[period] ?? null, salesmen };
+    return { sales: sales.data, extra: sales.extra as Record<string, Record<string, unknown>>, routeTargets: prev.data[period] ?? prev.data[pm] ?? {}, upload: nt[period] ?? null, salesmen };
   } : null, [ws, period, months.join(',')]);
 
   async function setMonths(m: string[]) {
@@ -91,12 +99,52 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   const useUploaded = basis === 'uploaded' && !!uploadedLeaf;
 
   const routeAvg = useMemo(() => (data.data ? routeAverages(data.data.sales, months, org.leaves.map((x) => x.routeCode)) : new Map<string, Grid>()), [data.data, org]);
+  // The channel targets (the CD's split by department & channel, else the file by channel): each member under
+  // the Head first gets the target of their channel(s) (MT + MT SSV, MT Bulk…), not a share of the total by sales.
+  const chanFixed = useMemo(() => {
+    if (!dept || !data.data) return {};
+    let ct: Record<string, Record<string, Grid>> | null = cycle.cd?.dm && Object.keys(cycle.cd.dm).length ? cycle.cd.dm : null;
+    if (!ct && data.data.upload?.mode === 'dept' && data.data.upload.byChannel) {
+      ct = {};
+      for (const [c, g] of Object.entries(data.data.upload.byChannel)) {
+        const d = org.depts.find((x) => x.channels.some((y) => y.channel === c));
+        if (d) (ct[String(d.id)] ??= {})[c] = g;
+      }
+    }
+    return ct ? channelFixed({ org, dept, channelTarget: ct, sales: data.data.sales, extra: data.data.extra, months }) : {};
+  }, [dept, data.data, cycle.cd, org, months.join(',')]);
+  const withChan = (f: Record<string, Grid>) => {
+    const out: Record<string, Grid> = Object.fromEntries(Object.entries(chanFixed).map(([k, g]) => [k, { ...g }]));
+    for (const [k, g] of Object.entries(f)) out[k] = { ...(out[k] ?? {}), ...g };
+    return out;
+  };
   const base = useMemo(() => (dept && data.data && ran && months.length
-    ? calculate({ org, dept, sales: data.data.sales, avgMonths: months, routeTargets: data.data.routeTargets, uploadedLeaf: useUploaded ? uploadedLeaf : null })
-    : null), [dept, data.data, ran, useUploaded, org]);
+    ? calculate({ org, dept, sales: data.data.sales, avgMonths: months, routeTargets: data.data.routeTargets, uploadedLeaf: useUploaded ? uploadedLeaf : null, fixed: Object.keys(chanFixed).length ? chanFixed : undefined, period, method })
+    : null), [dept, data.data, ran, useUploaded, org, method, chanFixed]);
   const live = useMemo(() => (dept && data.data && ran && months.length && Object.keys(fixed).length
-    ? calculate({ org, dept, sales: data.data.sales, avgMonths: months, routeTargets: data.data.routeTargets, uploadedLeaf: useUploaded ? uploadedLeaf : null, fixed })
+    ? calculate({ org, dept, sales: data.data.sales, avgMonths: months, routeTargets: data.data.routeTargets, uploadedLeaf: useUploaded ? uploadedLeaf : null, fixed: withChan(fixed), period, method })
     : base), [base, fixed]);
+
+  const savedCalc = useMemo((): { depts: DeptCalc[]; problems: string[] } | null => {
+    const sv = saved.data;
+    if (!sv || !Object.keys(sv).length) return null;
+    const depts: DeptCalc[] = [];
+    for (const [d, routes] of Object.entries(sv)) {
+      const root = deptTree(org, Number(d));
+      const result: CascadeResult = { routes: {}, nodes: {}, basisCount: {} as CascadeResult['basisCount'], fallbackPacks: {} as CascadeResult['fallbackPacks'], issues: [] };
+      for (const [r, g] of Object.entries(routes)) result.routes[`r:${r}`] = g;
+      const sum = (n: CascadeNode): Grid => {
+        if (n.id.startsWith('r:')) return result.routes[n.id] ?? {};
+        const g: Grid = {};
+        for (const c of n.children) for (const [p, v] of Object.entries(sum(c))) g[p] = (g[p] ?? 0) + v;
+        result.nodes[n.id] = g;
+        return g;
+      };
+      if (root) sum(root);
+      depts.push({ deptId: Number(d), result, routes });
+    }
+    return { depts, problems: [] };
+  }, [saved.data, org]);
 
   if (!dept) return <p class="card muted">{cycle.settings.cdStep ? tc('calcWaitCd') : tc('calcWaitDept')}</p>;
 
@@ -108,7 +156,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   // ---------- 1. what the CD returned ----------
   const returned = (
     <Section title={tc('returnedTitle')} right={<span class="muted small">{cycle.cdStatus === 'submitted' ? tc('cd_submitted') : ''}</span>}>
-      <div class="tablewrap"><table class="ad-table cy-table">
+      <TableWrap><table class="ad-table cy-table">
         <thead><tr><th>{tc('head')}</th>{CATEGORIES.map((c) => <th key={c} class="num">{c}</th>)}<th class="num">{tc('total')}</th></tr></thead>
         <tbody>
           {deptIds.map((d) => (
@@ -119,7 +167,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
           <tr class="sub l1"><td>{tc('newTotalTarget')}</td>{CATEGORIES.map((c) => <td key={c} class="num">{fmtNum(deptIds.reduce((s, d) => s + byCat(dept[d], c), 0))}</td>)}
             <td class="num">{fmtNum(deptIds.reduce((s, d) => s + total(dept[d]), 0))}</td></tr>
         </tfoot>
-      </table></div>
+      </table></TableWrap>
     </Section>
   );
 
@@ -127,7 +175,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   const routesOf = (d: string) => org.leaves.filter((x) => String(x.deptId) === d).map((x) => x.routeCode);
   const avgTable = (
     <Section title={tc('avgByHead')} right={<span class="muted small">{tc('avgOver', { months: monthsLabel(months) })}</span>}>
-      <div class="tablewrap"><table class="ad-table cy-table">
+      <TableWrap><table class="ad-table cy-table">
         <thead><tr><th>{tc('head')}</th><th class="num">{ws === 'ka' ? tc('kaesWithSales') : tc('routesWithSales')}</th>{CATEGORIES.map((c) => <th key={c} class="num">{tc('avgOf', { c })}</th>)}<th class="num">{tc('avgTotal')}</th></tr></thead>
         <tbody>{deptIds.map((d) => {
           const rs = routesOf(d);
@@ -143,7 +191,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
               {CATEGORIES.map((c) => <td key={c} class="num">{fmtNum(Math.round(byCat(g, c)))}</td>)}<td class="num tot">{fmtNum(Math.round(total(g)))}</td></tr>
           );
         })}</tbody>
-      </table></div>
+      </table></TableWrap>
       {uploadedLeaf && (
         <div class="toolbar" role="radiogroup" aria-label={tc('splitBasis')}>
           <span class="small">{tc('splitBasis')}:</span>
@@ -152,8 +200,8 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
         </div>
       )}
       <div class="actions">
-        <button type="button" class="btn primary" disabled={!data.data || !months.length} onClick={() => { setRan(true); setFixed({}); setMsg(null); }}>
-          {tc('calcByPack')}
+        <button type="button" class="btn primary" disabled={!data.data || !months.length} data-testid="calc-run" onClick={() => { if (!ran && savedCalc) setFixed(notes?.edits ?? {}); else setFixed({}); setRan(true); setMsg(null); }}>
+          {savedCalc && !ran ? tc('calcRecalc') : tc('calcByPack')}
         </button>
         {!months.length && <span class="small bad-text">{tc('pickMonths')}</span>}
       </div>
@@ -167,33 +215,49 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
       {returned}
       {picker}
       <MonthPicker period={period} months={months} onChange={(m) => void setMonths(m)} available={avail.data ? new Set(avail.data.months) : null} title={tc('monthsForAvg')} />
+      {(
+        <div class="toolbar" data-testid="calc-method">
+          <b class="small">{tc('calcMethodTitle')}</b>
+          <MethodSelect value={method} onChange={setMethod} id="calc" />
+          <span class="muted small" data-testid="split-note">{tc(methodNote(method))}</span>
+          <span class="muted small">{tc('calcMethodHelp')}</span>
+        </div>
+      )}
       {data.error && <div class="alert" role="alert">{data.error}</div>}
       {avgTable}
     </>
   );
-  if (!live || !base) return <>{head}{cycle.calcDepts.length > 0 && <p class="small muted">{tc('calcStored', { n: cycle.calcDepts.length })} {cycle.updatedAt && fmtDateTime(cycle.updatedAt, lang)}</p>}</>;
+  const cur = ran ? live : savedCalc;
+  const curBase = ran ? base : savedCalc;
+  if (!cur || !curBase) return <>{head}{cycle.calcDepts.length > 0 && <p class="small muted">{tc('calcStored', { n: cycle.calcDepts.length })} {cycle.updatedAt && fmtDateTime(cycle.updatedAt, lang)}</p>}</>;
 
   // ---------- 3. contribution, cascaded ----------
   const names = new Map<string, string>();
   for (const n of org.nodes) names.set(`n:${n.id}`, n.name);
   for (const x of org.leaves) names.set(`r:${x.routeCode}`, `${ws === 'ka' ? 'KAE' : tc('route')} ${x.routeCode}`);
-  const calcOf = (d: string) => live.depts.find((x) => String(x.deptId) === d) ?? null;
-  const baseOf = (d: string) => base.depts.find((x) => String(x.deptId) === d) ?? null;
-  const tree = deptSel ? deptTree(org, Number(deptSel)) : null;
-  const rows = tree ? flatten(tree, names) : [];
+  const calcOf = (d: string) => cur.depts.find((x) => String(x.deptId) === d) ?? null;
+  const baseOf = (d: string) => curBase.depts.find((x) => String(x.deptId) === d) ?? null;
+  // "All departments": every Head's tree one after the other (one Excel download with every route).
+  const rowDept = new Map<string, string>();
+  const rows = (deptSel === 'all' ? deptIds : deptSel ? [deptSel] : []).flatMap((d) => {
+    const tree = deptTree(org, Number(d));
+    const rs = tree ? flatten(tree, names) : [];
+    for (const r of rs) rowDept.set(r.id, d);
+    return deptSel === 'all' ? rs.map((r) => (r.level === 0 ? { ...r, name: `${deptName(d)} · ${r.name}` } : r)) : rs;
+  });
+  const dOf = (id: string) => rowDept.get(id) ?? deptSel;
   const levelName = (r: TreeRow) => (r.level === 0 ? tc('lvHead') : r.leaf ? (ws === 'ka' ? 'KAE' : tc('lvRoute')) : r.level === 1 ? (ws === 'ka' ? 'KAM' : tc('lvManager')) : tc('lvSupervisor'));
-  const dc = calcOf(deptSel);
-  const targetOf = (id: string, p: string, c = dc): number => {
+  const targetOf = (id: string, p: string, c = calcOf(dOf(id))): number => {
     if (!c) return 0;
     return id.startsWith('r:') ? c.result.routes[id]?.[p] ?? 0 : c.result.nodes[id]?.[p] ?? 0;
   };
   const avgOfRow = (r: TreeRow, packs: string[]) => r.routes.reduce((s, x) => s + sumPacks(routeAvg.get(x), packs), 0);
-  const deptPacks = Object.keys(dept[deptSel] ?? {});
+  const deptPacks = deptSel === 'all' ? [...new Set(deptIds.flatMap((d) => Object.keys(dept[d] ?? {})))] : Object.keys(dept[deptSel] ?? {});
   const catPacks = (c: Category) => deptPacks.filter((p) => (cats.get(p) ?? 'LRB-Others') === c);
   const rowById = new Map(rows.map((r) => [r.id, r]));
 
   const byCategory = (
-    <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="contribution-cat">
+    <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="contribution-cat">
       <thead>
         <tr><th rowSpan={2}>{tc('name')}</th><th rowSpan={2}>{tc('level')}</th>{CATEGORIES.map((c) => <th key={c} colSpan={3} class="grp">{c}</th>)}<th rowSpan={2} class="num">{tc('newTargetAll')}</th></tr>
         <tr>{CATEGORIES.flatMap((c) => [<th key={`${c}a`} class="num">{tc('avgSales')}</th>, <th key={`${c}s`} class="num">{tc('share')}</th>, <th key={`${c}t`} class="num">{tc('newTarget')}</th>])}</tr>
@@ -221,12 +285,12 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
           </tr>
         );
       })}</tbody>
-    </table></div>
+    </table></TableWrap>
   );
 
   const shown = rowById.get(showSel) ?? rows[0] ?? null;
   const shownParent = shown?.parent ? rowById.get(shown.parent) ?? null : null;
-  const bc = baseOf(deptSel);
+  const bc = shown ? baseOf(dOf(shown.id)) : null;
   function edit(id: string, p: string, n: number) {
     setFixed((f) => ({ ...f, [id]: { ...(f[id] ?? {}), [p]: n } }));
     setMsg(null);
@@ -249,7 +313,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
           </select>
         </label>
       </div>
-      <div class="tablewrap cy-tall"><table class="ad-table cy-table" data-testid="contribution-pack">
+      <TableWrap class="cy-tall"><table class="ad-table cy-table" data-testid="contribution-pack">
         <thead><tr>
           <th>{tc('pack')}</th><th class="num">{tc('avgSales')}</th>
           <th class="num">{shown.level === 0 ? tc('shareOfDeptCat') : tc('shareOfParent', { name: shownParent?.name ?? '' })}</th>
@@ -262,7 +326,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
           if (!packs.length) return [];
           const catAvg = avgOfRow(shown, packs);
           const catT = packs.reduce((s, p) => s + targetOf(shown.id, p), 0);
-          const catRef = packs.reduce((s, p) => s + (shown.level === 0 ? dept[deptSel]?.[p] ?? 0 : targetOf(shown.id, p, bc)), 0);
+          const catRef = packs.reduce((s, p) => s + (shown.level === 0 ? dept[dOf(shown.id)]?.[p] ?? 0 : targetOf(shown.id, p, bc)), 0);
           return [
             <tr key={c} class="sub l2"><td>{c}</td><td class="num">{fmtNum(Math.round(catAvg))}</td><td class="num">{shown.level === 0 ? '100.00%' : fmtPct(shownParent && avgOfRow(shownParent, packs) > 0 ? catAvg / avgOfRow(shownParent, packs) : null, 2)}</td>
               <td class="num">{fmtNum(catT)}</td><td class="num">{fmtNum(catRef)}</td><td class="num">{catT - catRef === 0 ? '±0' : fmtNum(catT - catRef)}</td><td /></tr>,
@@ -270,12 +334,12 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
               const a = avgOfRow(shown, [p]);
               const share = shown.level === 0 ? (catAvg > 0 ? a / catAvg : null) : (shownParent && avgOfRow(shownParent, [p]) > 0 ? a / avgOfRow(shownParent, [p]) : null);
               const t = targetOf(shown.id, p);
-              const ref = shown.level === 0 ? dept[deptSel]?.[p] ?? 0 : targetOf(shown.id, p, bc);
+              const ref = shown.level === 0 ? dept[dOf(shown.id)]?.[p] ?? 0 : targetOf(shown.id, p, bc);
               const isFixed = fixed[shown.id]?.[p] !== undefined;
               return (
                 <tr key={p} class={isFixed ? 'edited' : ''}>
                   <td><bdi>{p}</bdi></td><td class="num">{fmtNum(Math.round(a))}</td><td class="num">{fmtPct(share, 2)}</td>
-                  <td class="num">{shown.level === 0 ? <b>{fmtNum(t)}</b> : <NumCell value={t} label={`${tc('newTarget')} ${shown.name} ${p}`} onChange={(n) => edit(shown.id, p, n)} />}</td>
+                  <td class="num">{shown.level === 0 || !ran ? <b>{fmtNum(t)}</b> : <NumCell value={t} label={`${tc('newTarget')} ${shown.name} ${p}`} onChange={(n) => edit(shown.id, p, n)} />}</td>
                   <td class="num">{fmtNum(ref)}</td>
                   <td class="num">{t - ref === 0 ? '±0' : fmtNum(t - ref)}</td>
                   <td>{isFixed && <button type="button" class="btn link small" onClick={() => unedit(shown.id, p)}>{tc('undo')}</button>}</td>
@@ -284,13 +348,13 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
             }),
           ];
         })}</tbody>
-      </table></div>
+      </table></TableWrap>
       <p class="small muted">{shown.level === 0 ? tc('packHeadHelp') : tc('packEditHelp')}</p>
     </>
   );
 
   // ---------- 4. checks ----------
-  const issues = live.depts.flatMap((d) => d.result.issues.map((i) => ({ ...i, dept: String(d.deptId) })));
+  const issues = cur.depts.flatMap((d) => d.result.issues.map((i) => ({ ...i, dept: String(d.deptId) })));
   const over = issues.filter((i) => i.kind === 'over');
   const short = issues.filter((i) => i.kind === 'short');
   const issueChecks = [
@@ -316,7 +380,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
     <Section title={tc('checkTitle')} right={<span class={`status ${anyOver || overAbc ? 'bad' : 'ok'}`}>{anyOver || overAbc ? tc('overSomeTotal') : tc('notOverAny')}</span>}>
       <p class="muted small">{tc('checkHelp')}</p>
       <Checks checks={issueChecks} />
-      <div class="tablewrap"><table class="ad-table cy-table" data-testid="calc-check">
+      <TableWrap><table class="ad-table cy-table" data-testid="calc-check">
         <thead><tr><th>{tc('head')}</th>{CATEGORIES.map((c) => <th key={c} class="num">{c}<div class="small muted">{tc('calcVsTarget')}</div></th>)}<th class="num">{tc('total')}<div class="small muted">{tc('calcVsTarget')}</div></th><th>{tc('checkCol')}</th></tr></thead>
         <tbody>
           {lines.map((x) => {
@@ -334,7 +398,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
           {abc && <tr class="sub l1"><td>{tc('companyTotal')}</td>{abc.map((v, i) => <td key={i} class="num">{fmtNum(allCalc[i]!)}<div class="small muted">{tc('targetN', { n: fmtNum(v) })}</div></td>)}
             <td>{cellCheck(allCalc[3]!, abc[3]!)}</td></tr>}
         </tfoot>
-      </table></div>
+      </table></TableWrap>
     </Section>
   );
 
@@ -393,7 +457,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
     try {
       const calc = Object.fromEntries(live!.depts.map((d) => [String(d.deptId), d.routes]));
       const notes = {
-        at: new Date().toISOString(), months, basis: useUploaded ? 'uploaded' : 'sales', edits: fixed, problems: live!.problems,
+        at: new Date().toISOString(), method, months, basis: useUploaded ? 'uploaded' : 'sales', edits: fixed, problems: live!.problems,
         depts: live!.depts.map((d) => ({ deptId: d.deptId, basis: d.result.basisCount, fallback: d.result.fallbackPacks })),
       };
       const out = await api<{ applied: string[]; kept: string[] }>('PUT', `/api/admin/cycle/${ws}/${period}/calc`, { calc, notes });
@@ -410,12 +474,18 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
   return (
     <>
       {head}
-      {live.problems.length > 0 && <Checks checks={live.problems.map((text) => ({ level: 'warning', text }))} />}
+      {!ran && (
+        <div class="banner info" data-testid="calc-saved">
+          {tc('calcSavedView', { at: notes?.at ? fmtDateTime(notes.at, lang) : fmtDateTime(cycle.updatedAt, lang) })}
+        </div>
+      )}
+      {cur.problems.length > 0 && <Checks checks={cur.problems.map((text) => ({ level: 'warning', text }))} />}
       <Section title={tc('contribTitle')} right={<Tabs<'cat' | 'pack'> value={view} onChange={setView} items={[{ id: 'cat', label: tc('byCategory') }, { id: 'pack', label: tc('byPack') }]} />}>
         <div class="toolbar">
           <label class="small">{tc('head')}{' '}
-            <select value={deptSel} onChange={(e) => { setDeptSel(e.currentTarget.value); setShowSel(''); }}>
+            <select data-testid="calc-dept" value={deptSel} onChange={(e) => { setDeptSel(e.currentTarget.value); setShowSel(''); }}>
               {deptIds.map((d) => <option key={d} value={d}>{deptName(d)}</option>)}
+              <option value="all">{tc('allDeptsOpt')}</option>
             </select>
           </label>
           {nEdits > 0 && <span class="pill warn">{tc('nEdits', { n: nEdits })}</span>}
@@ -434,7 +504,7 @@ export function CalcTab({ ws, period, l, reload, onNext }: { ws: Workspace; peri
       <div class="actions cy-end">
         <button type="button" class="btn" onClick={exportCalc}>{tc('exportCalc')}</button>
         <button type="button" class="btn" onClick={exportRoutes}>{tc('exportMtfl')}</button>
-        <button type="button" class="btn primary" disabled={busy || anyOver || overAbc} data-testid="apply-calc" onClick={() => void apply()}>{tc('applyN', { n: live.depts.length })}</button>
+        {ran && <button type="button" class="btn primary" disabled={busy || anyOver || overAbc} data-testid="apply-calc" onClick={() => void apply()}>{tc('applyN', { n: cur.depts.length })}</button>}
       </div>
       <p class="small muted">{tc('periodsNote', { pago: pm, yago: addMonths(period, -12), from: addMonths(period, -3) })}</p>
     </>

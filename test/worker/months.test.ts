@@ -188,8 +188,8 @@ describe('create / update / list', () => {
     expect(months).toHaveLength(1);
     expect(months[0]).toMatchObject({ id, period: '2026-10' });
     expect(months[0].depts).toEqual([
-      { deptId: mt, code: 'MT', name: 'MT', state: 'loading', files: 0, leaves: 0 },
-      { deptId: tt, code: 'TT', name: 'TT', state: 'loading', files: 1, leaves: 1 },
+      { deptId: mt, code: 'MT', name: 'MT', state: 'loading', files: 0, leaves: 0, approvedAt: null, closedAt: null, rootId: null },
+      { deptId: tt, code: 'TT', name: 'TT', state: 'loading', files: 1, leaves: 1, approvedAt: null, closedAt: null, rootId: expect.anything() },
     ]);
   });
 });

@@ -5,6 +5,7 @@ import { api } from '../../api';
 import { errText, Field, LoadError, PageHead, useResource } from '../../components/AdminBits';
 import { fmtDeadline, fmtPeriod } from '../../format';
 import { t, useLang, type TextKey } from '../../i18n';
+import { TableWrap } from '../../components/TableWrap';
 
 export type DeptState = 'loading' | 'running' | 'complete';
 export const DEPT_STATE_LABEL: Record<DeptState, TextKey> = {
@@ -71,7 +72,7 @@ export function Months() {
       {res.error && <LoadError message={res.error} onRetry={res.reload} />}
       {!res.data && !res.error && <p class="muted">{t('loading')}</p>}
       {res.data && (
-        <div class="tablewrap">
+        <TableWrap>
           <table class="ad-table">
             <thead>
               <tr>
@@ -97,7 +98,7 @@ export function Months() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
     </section>
   );

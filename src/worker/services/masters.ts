@@ -230,6 +230,27 @@ export async function setUserPassword(db: D1Database, actorId: number, id: numbe
   return made ? { password: pw } : {};
 }
 
+/**
+ * The admin sets one temporary password for every active non-admin account: each must change it at the
+ * next sign-in (the password shows in the logins download until then); they are signed out everywhere.
+ * The admin accounts keep theirs.
+ */
+export async function setAllPasswords(db: D1Database, actorId: number, body: Obj): Promise<{ count: number }> {
+  const pw = password(body.password);
+  const users = await all<{ id: number; username: string }>(db,
+    `SELECT id, username FROM users WHERE deleted_at IS NULL AND active = 1 AND role <> 'admin' AND id <> ?`, actorId);
+  if (!users.length) return { count: 0 };
+  const { hash, salt } = await hashPassword(pw); // one PBKDF2: a temporary password, changed at the first sign-in
+  const ids = JSON.stringify(users.map((u) => u.id));
+  await writeBatch(db, [
+    db.prepare(`UPDATE users SET pw_hash = ?, pw_salt = ?, must_change_pw = 1, first_pw = ? WHERE id IN (SELECT value FROM json_each(?))`).bind(hash, salt, pw, ids),
+    db.prepare(`DELETE FROM sessions WHERE user_id IN (SELECT value FROM json_each(?))`).bind(ids),
+    db.prepare(`DELETE FROM login_failures WHERE username IN (SELECT u.username FROM users u WHERE u.id IN (SELECT value FROM json_each(?)))`).bind(ids),
+    auditStatement(db, actorId, 'user.password_all', {}, { count: users.length }),
+  ], 'conflict');
+  return { count: users.length };
+}
+
 // ---------- departments ----------
 
 export type DepartmentDto = { id: number; code: string; name: string; workspace?: 'ops' | 'ka'; sort?: number };

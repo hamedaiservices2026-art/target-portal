@@ -1,9 +1,9 @@
 import { useLocation } from 'preact-iso';
 import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError } from '../api';
-import { asLook, BACKGROUND_TAGLINE, LookArt, LOGO_SRC, type LookBg } from '../components/LoginBackdrop';
+import { asLook, BACKGROUND_TAGLINE, LookArt, type LookBg } from '../components/LoginBackdrop';
 import { LangToggle } from '../components/LangToggle';
-import { t, useLang, type TextKey } from '../i18n';
+import { portalLogo, t, useLang, type TextKey } from '../i18n';
 import { login } from '../session';
 
 /** Only same-site paths are followed after login. */
@@ -54,7 +54,7 @@ export function Login() {
     <div class="login-page">
       {bg && <LookArt bg={bg} />}
       <div class="login-brand">
-        <span class="login-badge"><img src={LOGO_SRC} alt="" /></span>
+        {portalLogo() && <span class="login-badge"><img src={portalLogo()!} alt="" /></span>}
         <span class="login-name">{t('appName')}</span>
       </div>
       {typeof bg === 'number' && <p class={`login-tag login-tag-${bg}`}>{t(BACKGROUND_TAGLINE[bg])}</p>}

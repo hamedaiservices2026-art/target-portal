@@ -4,6 +4,11 @@ on:
   push:
     branches: [main, build/portal-v1]
   workflow_dispatch:
+    inputs:
+      copies:
+        description: 'Portal copies (JSON list of {worker, db, name}); kept for later deploys'
+        required: false
+        default: ''
 
 concurrency:
   group: deploy
@@ -33,3 +38,9 @@ jobs:
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           MAIL_FROM: ${{ secrets.MAIL_FROM }}
           APP_URL: ${{ secrets.APP_URL }}
+          MS_TENANT_ID: ${{ secrets.MS_TENANT_ID }}
+          MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
+          MS_CLIENT_SECRET: ${{ secrets.MS_CLIENT_SECRET }}
+          CF2_API_TOKEN: ${{ secrets.CF2_API_TOKEN }}
+          CF2_ACCOUNT_ID: ${{ secrets.CF2_ACCOUNT_ID }}
+          PORTAL_COPIES: ${{ inputs.copies || secrets.PORTAL_COPIES }}

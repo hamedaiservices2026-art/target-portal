@@ -53,6 +53,10 @@ Without email the portal still works fully. Managers just do not get notificatio
 
 The free plan allows 300 emails per day, which is enough for this portal.
 
+### Your own mailbox (SMTP)
+
+Instead of Brevo, an admin can type a mailbox in the portal: **Cycle setup > Target emails > Mail server (SMTP)**. Enter the outgoing server name, the port (465 or 587), the email address and its password, press **Save**, then **Send test email**. No GitHub secret and no new deploy are needed. Each portal has its own mail server setting. The password is stored encrypted with `BOOTSTRAP_ADMIN_PASSWORD`: if that secret changes, type the mailbox password again.
+
 ## 5. First login and users
 
 1. Open the live address and sign in with username `admin` and the password you saved as `BOOTSTRAP_ADMIN_PASSWORD`.

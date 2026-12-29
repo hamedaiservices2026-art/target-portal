@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cdReconcile, cdSubmitProblems, type CdWork } from '../../src/shared/calc/cd';
+import { cdFollowDept, cdReconcile, cdSubmitProblems, type CdWork } from '../../src/shared/calc/cd';
 import { deptColumns, fileHeads, matchHeads, orderedDeptCols } from '../../src/web/cycle/deptOrder';
 
 const ROWS = [[null, 'Amir Elnagar', 'Mohamed Agwa', null, 'Mohamed shehata', null, null, null, 'Samer Elsalah', 'Samir Nigm', null],
@@ -74,7 +74,23 @@ describe('department template and tables follow the department file', () => {
   it('table rows', () => {
     const cats = new Map(packs.map((p) => [p.code, 'CSD' as const]));
     const labels = cdRows(packs.map((p) => p.code), cats).map((r) => (r.kind === 'sub' ? r.label : r.pack));
-    expect(labels.slice(0, 4)).toEqual(['CSD_CANS150', 'STING_240', 'CSD_CANS240', 'Total CANS']);
+    expect(labels.slice(0, 4)).toEqual(['CSD_CANS150', 'CSD_CANS240', 'STING_240', 'Total CANS']);
     expect(labels).toContain('Total MSPET');
+  });
+});
+
+describe('cases the Admin adds after the split', () => {
+  it('the CD work follows the department target: channels by their cases, New Target = the sum', () => {
+    const work: CdWork = {
+      nt: { CSD_CANS150: 140 }, ntOk: true, splitNt: { CSD_CANS150: 140 }, basis: {}, gm: {}, colJ: {},
+      dm: { 1: { 'TT DMM': { CSD_CANS150: 60 }, 'TT Outer': { CSD_CANS150: 20 } }, 2: { MT: { CSD_CANS150: 60 } } },
+    };
+    const r = cdFollowDept(work, { 1: { CSD_CANS150: 158, AquafinA_330: 4 }, 2: { CSD_CANS150: 60 } });
+    expect(r.dm[1]).toEqual({ 'TT DMM': { CSD_CANS150: 119, AquafinA_330: 3 }, 'TT Outer': { CSD_CANS150: 39, AquafinA_330: 1 } });
+    expect(r.nt).toEqual({ CSD_CANS150: 218, AquafinA_330: 4 });
+    expect(r.splitNt).toEqual(r.nt);
+    // Taken away: never below zero; nothing to do returns the same work.
+    expect(cdFollowDept(work, { 1: { CSD_CANS150: 70 }, 2: { CSD_CANS150: 60 } }).nt.CSD_CANS150).toBe(130);
+    expect(cdFollowDept(work, { 1: { CSD_CANS150: 80 }, 2: { CSD_CANS150: 60 } })).toBe(work);
   });
 });

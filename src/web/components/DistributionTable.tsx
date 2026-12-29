@@ -3,13 +3,15 @@
 // a component that only re-renders when its own props change, so typing in
 // one cell does not redraw the other 41 packs.
 import { Component, type ComponentChild } from 'preact';
+import { useContext } from 'preact/hooks';
 import type { PackCheck } from '../../shared/rules';
 import type { PackGroup } from '../../shared/types';
 import { fmtNum, t, tf, type Lang, type TextKey } from '../i18n';
 import { FilterRow, type FilterLabels, type FilterState } from './Filters';
 import { StatusBadge } from './StatusBadge';
-import { BenchCells, BenchHead, sumBench, type BenchFn } from '../pages/cycle/DistributeExtras';
+import { BenchCells, BenchHead, BenchTt, sumBench, type BenchFn } from '../pages/cycle/DistributeExtras';
 import { tc } from '../cycle/i18n';
+import { TableWrap } from './TableWrap';
 
 /** A pack's live state, derived from its raw cell texts (cached per raw array). */
 export interface PackInfo {
@@ -39,6 +41,8 @@ interface RowProps {
   pack: string;
   /** Position of the pack in the month (used for element ids: codes may hold spaces). */
   idx: number;
+  /** Key Account: show the target before the TT under each number. */
+  ttOn?: boolean;
   total: number;
   starts: number[];
   raw: string[];
@@ -73,6 +77,12 @@ function hintFor(info: PackInfo, start: number, i: number): { text: ComponentChi
   return { text: tparts('dsHintFrom', { d: signed(d), n: ltr(fmtNum(start)) }), cls: d > 0 ? 'd up' : 'd down' };
 }
 
+/** Key Account: the target before the TT sales were added (the number minus its TT avg). */
+function beforeTt(v: number, b: { tt?: number } | undefined) {
+  if (!b || b.tt === undefined) return null;
+  return <span class="gsub op" data-testid="before-tt">{tc('beforeTt')} {fmtNum(Math.round(v - b.tt))}</span>;
+}
+
 class PackRow extends Component<RowProps> {
   shouldComponentUpdate(next: RowProps): boolean {
     const cur = this.props as unknown as Record<string, unknown>;
@@ -87,7 +97,7 @@ class PackRow extends Component<RowProps> {
     return (
       <tr data-pack={pack} class={check.ok && !info.anyInvalid ? undefined : 'bad'}>
         <td class="s pack">{pack}</td>
-        <td class="tgt">{fmtNum(total)}</td>
+        <td class="tgt">{fmtNum(total)}{this.props.ttOn && bench ? beforeTt(total, sumBench(vis.map((i) => bench(pack, i)))) : null}</td>
         {bench && <BenchCells v={total} b={sumBench(vis.map((i) => bench(pack, i)))} team />}
         {vis.map((i) => {
           const start = starts[i] ?? 0;
@@ -107,6 +117,7 @@ class PackRow extends Component<RowProps> {
                   onBlur={() => onCommit(pack, i)}
                 />
                 <span id={hintId} class={hint.cls} data-testid={`hint-${pack}-${i}`}>{hint.text}</span>
+                {this.props.ttOn && bench ? beforeTt(Number.isFinite(info.nums[i]) ? info.nums[i]! : 0, bench(pack, i)) : null}
               </div>
             </td>,
             bench ? <BenchCells key={`b${i}`} v={Number.isFinite(info.nums[i]) ? info.nums[i]! : 0} b={sumBench([bench(pack, i)])} /> : null,
@@ -114,7 +125,7 @@ class PackRow extends Component<RowProps> {
         })}
         {(() => { const rem = total - info.nums.reduce((a, n) => a + (Number.isFinite(n) ? n : 0), 0); return <td class={`cd-rem${rem ? ' bad' : ''}`} data-testid={`rem-${pack}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>; })()}
         <td>
-          <span class={`moved${check.moved > check.cap ? ' bad' : ''}`} data-testid={`moved-${pack}`}>
+          <span class={`moved${check.moved > check.cap && !check.ok ? ' bad' : ''}`} data-testid={`moved-${pack}`}>
             {ltr(`${fmtNum(check.moved)} / ${fmtNum(check.cap)}`)}
           </span>
         </td>
@@ -161,7 +172,8 @@ export function DistributionTable(props: {
   bench?: BenchFn;
 }) {
   const { groups, members, vis, totals, starts, raw, info, collapsed, editable, lang } = props;
-  const nb = props.bench ? 3 : 0;
+  const benchTt = useContext(BenchTt);
+  const nb = props.bench ? (benchTt ? 4 : 3) : 0;
   const cols = vis.length * (1 + nb) + nb + 6;
   const rows = [];
   for (const g of groups) {
@@ -179,7 +191,7 @@ export function DistributionTable(props: {
           </button>
           <span class="gsub">{tparts('dsShown', { n: ltr(`${g.shown.length} / ${g.all.length}`) })}</span>
         </td>
-        <td>{fmtNum(target)}</td>
+        <td>{fmtNum(target)}{benchTt && props.bench ? beforeTt(target, sumBench(g.all.flatMap((p) => vis.map((i) => props.bench!(p, i))))) : null}</td>
         {props.bench && <BenchCells v={target} b={sumBench(g.all.flatMap((p) => vis.map((i) => props.bench!(p, i))))} team />}
         {vis.map((i) => {
           let now = 0;
@@ -196,6 +208,7 @@ export function DistributionTable(props: {
               <span class={`gsub${d > 0 ? ' up' : d < 0 ? ' down' : ''}`}>
                 {d === 0 ? tparts('dsHintStart', { n: ltr(fmtNum(st)) }) : signed(d)}
               </span>
+              {benchTt && props.bench ? beforeTt(now, sumBench(g.all.map((p) => props.bench!(p, i)))) : null}
             </td>,
             props.bench ? <BenchCells key={`b${i}`} v={now} b={sumBench(g.all.map((p) => props.bench!(p, i)))} /> : null,
           ];
@@ -214,14 +227,50 @@ export function DistributionTable(props: {
         <PackRow
           key={p} pack={p} idx={props.packIdx[p] ?? 0} total={totals[p] ?? 0} starts={starts[p] ?? []} raw={raw[p] ?? []}
           info={info(p)} vis={vis} members={members} editable={editable} lang={lang}
-          onCell={props.onCell} onCommit={props.onCommit} onReset={props.onReset} bench={props.bench}
+          onCell={props.onCell} onCommit={props.onCommit} onReset={props.onReset} bench={props.bench} ttOn={benchTt}
         />,
       );
     }
   }
 
+  // Total LRB: every pack of every group, per team member (the grand total row).
+  const allPacks = groups.flatMap((g) => g.all);
+  if (rows.length && groups.filter((g) => g.shown.length).length > 1) {
+    const target = allPacks.reduce((a, p) => a + (totals[p] ?? 0), 0);
+    const rem = allPacks.reduce((a, p) => a + (totals[p] ?? 0) - info(p).nums.reduce((b, n) => b + (Number.isFinite(n) ? n : 0), 0), 0);
+    rows.push(
+      <tr class="grp grand" key="g-total" data-testid="group-total">
+        <td class="s"><b>{tc('totalLrb')}</b></td>
+        <td><b>{fmtNum(target)}</b>{benchTt && props.bench ? beforeTt(target, sumBench(allPacks.flatMap((p) => vis.map((i) => props.bench!(p, i))))) : null}</td>
+        {props.bench && <BenchCells v={target} b={sumBench(allPacks.flatMap((p) => vis.map((i) => props.bench!(p, i))))} team />}
+        {vis.map((i) => {
+          let now = 0;
+          let st = 0;
+          for (const p of allPacks) {
+            const n = info(p).nums[i];
+            now += n !== undefined && Number.isFinite(n) ? n : 0;
+            st += starts[p]?.[i] ?? 0;
+          }
+          const d = now - st;
+          return [
+            <td key={i}>
+              <b>{fmtNum(now)}</b>
+              <span class={`gsub${d > 0 ? ' up' : d < 0 ? ' down' : ''}`}>
+                {d === 0 ? tparts('dsHintStart', { n: ltr(fmtNum(st)) }) : signed(d)}
+              </span>
+              {benchTt && props.bench ? beforeTt(now, sumBench(allPacks.map((p) => props.bench!(p, i)))) : null}
+            </td>,
+            props.bench ? <BenchCells key={`b${i}`} v={now} b={sumBench(allPacks.map((p) => props.bench!(p, i)))} /> : null,
+          ];
+        })}
+        <td class={`cd-rem${rem ? ' bad' : ''}`}><b>{rem > 0 ? '+' : ''}{fmtNum(rem)}</b></td>
+        <td /><td /><td />
+      </tr>,
+    );
+  }
+
   return (
-    <div class="tablewrap">
+    <TableWrap>
       <table data-testid="distribution-table">
         <thead>
           <tr class="h1">
@@ -248,6 +297,6 @@ export function DistributionTable(props: {
           )}
         </tbody>
       </table>
-    </div>
+    </TableWrap>
   );
 }

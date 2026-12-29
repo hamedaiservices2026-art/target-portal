@@ -263,6 +263,28 @@ describe('users', () => {
   });
 });
 
+describe('one password for all users', () => {
+  it('sets it for every active non-admin account (must change, signed out); admins keep theirs', async () => {
+    await addUser('mgr', 'mgr-password');
+    await addUser('mgr2', 'mgr2-password');
+    await addUser('boss2', 'boss2-password', 'admin');
+    const mgrSid = await sidFor('mgr', 'mgr-password');
+    expect((await call('POST', '/users/password-all', { password: 'short' })).status).toBe(400);
+    expect((await call('POST', '/users/password-all', { password: 'temp-pass-99' }, mgrSid)).status).toBe(403);
+    const res = await call('POST', '/users/password-all', { password: 'temp-pass-99' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ count: 2 });
+    for (const u of ['mgr', 'mgr2']) {
+      const row = (await one<{ pw_hash: string; pw_salt: string; must_change_pw: number }>(env.DB, `SELECT pw_hash, pw_salt, must_change_pw FROM users WHERE username = ?`, u))!;
+      expect(await verifyPassword('temp-pass-99', row.pw_hash, row.pw_salt)).toBe(true);
+      expect(row.must_change_pw).toBe(1);
+    }
+    expect((await one<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.username = 'mgr'`))!.n).toBe(0);
+    const b = (await one<{ pw_hash: string; pw_salt: string }>(env.DB, `SELECT pw_hash, pw_salt FROM users WHERE username = 'boss2'`))!;
+    expect(await verifyPassword('boss2-password', b.pw_hash, b.pw_salt)).toBe(true);
+  });
+});
+
 describe('departments', () => {
   it('create, list, patch round-trip with upper-cased trimmed code', async () => {
     const created = await call('POST', '/departments', { code: ' cd ', name: 'Consumer Division' });
