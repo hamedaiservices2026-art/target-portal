@@ -3,17 +3,20 @@
 import { all, batch, one } from '../db';
 import { mailReady } from '../email';
 import type { Env } from '../index';
+import { mailServerDto, type MailServerDto } from './mailServer';
 import { auditStatement } from './audit';
 import { bad, type Obj } from './masters';
 
-export type MailStatus = { on: boolean; configured: boolean; appUrl: boolean; withEmail: number; accounts: number };
+export type MailStatus = { on: boolean; configured: boolean; appUrl: boolean; withEmail: number; accounts: number; server: MailServerDto };
 
 export async function mailStatus(db: D1Database, env: Env): Promise<MailStatus> {
-  const [r, n] = await Promise.all([
+  const [r, n, configured, server] = await Promise.all([
     one<{ value: string }>(db, `SELECT value FROM settings WHERE key = 'mail_on'`),
     one<{ a: number; e: number }>(db, `SELECT COUNT(*) AS a, SUM(CASE WHEN email IS NOT NULL AND email <> '' THEN 1 ELSE 0 END) AS e FROM users WHERE deleted_at IS NULL AND active = 1`),
+    mailReady(env),
+    mailServerDto(db),
   ]);
-  return { on: r?.value !== '0', configured: mailReady(env), appUrl: !!env.APP_URL, withEmail: n?.e ?? 0, accounts: n?.a ?? 0 };
+  return { on: r?.value !== '0', configured, server, appUrl: !!env.APP_URL, withEmail: n?.e ?? 0, accounts: n?.a ?? 0 };
 }
 
 export async function setMailOn(db: D1Database, actorId: number, body: Obj): Promise<{ on: boolean }> {

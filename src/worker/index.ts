@@ -6,6 +6,7 @@ import authRoutes from './routes/auth';
 import workRoutes from './routes/work';
 import cycleRoutes from './routes/cycle';
 import { sendDeadlineReminders } from './email';
+import { savedAppUrl } from './services/mailServer';
 import { placeOf, pruneLogs, recordError } from './services/monitor';
 
 export type Env = {
@@ -82,7 +83,7 @@ export default {
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const job = (name: string, work: Promise<unknown>) =>
       ctx.waitUntil(work.catch((e) => recordError(env, { source: 'job', place: name, error: e })));
-    job('Deadline reminders', sendDeadlineReminders(env.DB, env, new Date()));
+    job('Deadline reminders', savedAppUrl(env.DB).then((url) => sendDeadlineReminders(env.DB, { ...env, APP_URL: env.APP_URL ?? url }, new Date())));
     job('Pack updates', mergePacksOnce(env.DB).then(() => syncPackSortOnce(env.DB)));
     job('Log clean-up', pruneLogs(env.DB, new Date()));
   },

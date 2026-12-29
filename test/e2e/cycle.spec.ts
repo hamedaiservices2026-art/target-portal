@@ -42,6 +42,18 @@ test('admin opens a cycle, saves the rules, and reads the reports', async ({ pag
   await expect(mail.getByTestId('mail-on')).not.toBeChecked();
   await mail.getByTestId('mail-on').click();
   await expect(mail.getByTestId('mail-on')).toBeChecked();
+  // The mail server: saved without showing the password again, then removed.
+  await mail.getByTestId('smtp-host').fill('mail.example.com');
+  await mail.getByTestId('smtp-address').fill('targets@example.com');
+  await expect(mail.getByTestId('smtp-save')).toBeDisabled();
+  await mail.getByTestId('smtp-password').fill('mailbox-pw');
+  await mail.getByTestId('smtp-save').click();
+  await expect(mail.getByRole('status')).toContainText('Mail server saved');
+  await expect(mail.getByTestId('smtp-password')).toHaveValue('');
+  await expect(mail).toContainText('The mail service is set up.');
+  await mail.getByTestId('smtp-remove').click();
+  await mail.locator('.confirm').getByRole('button').first().click();
+  await expect(mail).toContainText('The mail service is not set up yet');
   // The company name and logo of the approval template.
   const brand = page.getByTestId('brand-form');
   await brand.getByTestId('brand-company').fill('Test Company');

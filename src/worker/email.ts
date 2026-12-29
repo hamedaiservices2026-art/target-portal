@@ -1,6 +1,8 @@
 import type { Env } from './index';
 import { all, insertJson } from './db';
+import { loadMailServer } from './services/mailServer';
 import { recordError } from './services/monitor';
+import { sendSmtp, type SmtpOutcome, type SmtpServer } from './smtp';
 import { departmentComplete, deadlineReminder, turnOpened, type Lang } from './emailTemplates';
 
 export type MailMsg = { to: string; subject: string; text: string; html: string };
@@ -25,8 +27,44 @@ async function logAll(env: Env, ds: Delivery[]): Promise<void> {
 
 /** Microsoft 365 (Graph) is set up: the app's tenant, client and secret, and the mailbox it sends from. */
 export const graphReady = (env: Env) => !!(env.MS_TENANT_ID && env.MS_CLIENT_ID && env.MS_CLIENT_SECRET && env.MAIL_FROM);
-/** Any mail service is set up (Microsoft 365 first, else Brevo). */
-export const mailReady = (env: Env) => graphReady(env) || !!(env.BREVO_API_KEY && env.MAIL_FROM);
+/** Any mail service is set up (the mailbox typed by an admin first, then Microsoft 365, then Brevo). */
+export async function mailReady(env: Env): Promise<boolean> {
+  return graphReady(env) || !!(env.BREVO_API_KEY && env.MAIL_FROM) || (await mailServer(env)) !== null;
+}
+async function mailServer(env: Env): Promise<SmtpServer | null> {
+  try { return await loadMailServer(env); } catch { return null; }
+}
+
+export type SmtpSend = (server: SmtpServer, msgs: MailMsg[]) => Promise<SmtpOutcome[]>;
+/** Connections at a time when there are many messages. */
+const SMTP_LANES = 3;
+
+/** Sends from the mailbox typed in Cycle setup, over a few connections side by side. */
+async function deliverSmtp(server: SmtpServer, msgs: MailMsg[], send: SmtpSend): Promise<Delivery[]> {
+  const lanes = Math.min(SMTP_LANES, Math.ceil(msgs.length / 4));
+  const outcomes: SmtpOutcome[] = msgs.map(() => 'password');
+  if (server.password) {
+    await Promise.all(Array.from({ length: lanes }, async (_x, lane) => {
+      const mine = msgs.map((_m, i) => i).filter((i) => i % lanes === lane);
+      const res = await send(server, mine.map((i) => msgs[i]!));
+      mine.forEach((i, k) => { outcomes[i] = res[k] === undefined ? 'connect' : res[k]; });
+    }));
+  }
+  return msgs.map((m, i) => {
+    const why = outcomes[i] ?? null;
+    return why === null
+      ? { to: m.to, subject: m.subject, result: 'sent', logged: 'sent' }
+      : { to: m.to, subject: m.subject, result: 'failed', logged: `failed:smtp:${why}` };
+  });
+}
+
+async function deliverAll(env: Env, msgs: MailMsg[], send: SmtpSend): Promise<Delivery[]> {
+  if (!msgs.length) return [];
+  const server = await mailServer(env);
+  if (server) return deliverSmtp(server, msgs, send);
+  const settled = await Promise.allSettled(msgs.map((m) => deliver(env, m)));
+  return settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+}
 
 // The Graph access token, kept while it is valid (about an hour) so each email does not sign in again.
 let graphToken: { key: string; token: string; until: number } | null = null;
@@ -98,11 +136,11 @@ async function deliver(env: Env, msg: MailMsg): Promise<Delivery> {
   }
 }
 
-/** Sends through Microsoft 365 or Brevo when set up, else only logs. Always writes email_log; never throws. */
-export async function sendMail(env: Env, msg: MailMsg): Promise<MailResult> {
-  const d = await deliver(env, msg);
-  await logAll(env, [d]);
-  return d.result;
+/** Sends through the mail service that is set up, else only logs. Always writes email_log; never throws. */
+export async function sendMail(env: Env, msg: MailMsg, send: SmtpSend = sendSmtp): Promise<MailResult> {
+  const ds = await deliverAll(env, [msg], send);
+  await logAll(env, ds);
+  return ds[0]?.result ?? 'failed';
 }
 
 /** Awaits sendMail; never throws. */
@@ -111,10 +149,9 @@ export async function queueMail(env: Env, msg: MailMsg): Promise<void> {
 }
 
 /** Sends all messages concurrently, then writes one multi-row email_log INSERT. Never throws. */
-export async function sendMailBatch(env: Env, msgs: MailMsg[]): Promise<void> {
+export async function sendMailBatch(env: Env, msgs: MailMsg[], send: SmtpSend = sendSmtp): Promise<void> {
   try {
-    const settled = await Promise.allSettled(msgs.map((m) => deliver(env, m)));
-    await logAll(env, settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : [])));
+    await logAll(env, await deliverAll(env, msgs, send));
   } catch { /* never fail the caller */ }
 }
 
