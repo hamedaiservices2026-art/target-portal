@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { all, one, run } from '../../src/worker/db';
-import { mailReady, sendMail, sendMailBatch } from '../../src/worker/email';
+import { mailReady, sendDeadlineReminders, sendMail, sendMailBatch, sendTargetMails, targetMailList } from '../../src/worker/email';
 import type { Env } from '../../src/worker/index';
 import { loadMailServer, mailServerDto, removeMailServer, setMailServer, testMailServer } from '../../src/worker/services/mailServer';
 import { headerText, mimeMessage, sendSmtp, type SmtpConnect, type SmtpServer } from '../../src/worker/smtp';
@@ -184,5 +184,55 @@ describe('the saved mail server', () => {
     expect(await testMailServer({ ...e, BOOTSTRAP_ADMIN_PASSWORD: 'other' }, { to: 'me@example.com' })).toEqual({ sent: false, reason: 'password' });
     await removeMailServer(env.DB, 1);
     expect(await sendMail(e, msg())).toBe('logged');
+  });
+});
+
+describe('the targets to everyone', () => {
+  const e: Env = { ...env, BOOTSTRAP_ADMIN_PASSWORD: 'secret-1', APP_URL: 'https://app.test' };
+  beforeEach(async () => {
+    for (const t of ['mail_server', 'email_log', 'audit', 'month_nodes', 'month_depts', 'months', 'nodes', 'departments', 'users', 'packs']) await run(env.DB, `DELETE FROM ${t}`);
+    await run(env.DB, `INSERT INTO departments(id, code, name) VALUES (1, 'D', 'Dept')`);
+    await run(env.DB, `INSERT INTO packs(code, grp, sort) VALUES ('CAN', 'CSD', 1), ('AQ', 'Water', 2)`);
+    await run(env.DB, `INSERT INTO months(id, period, deadline, packs_json, created_at) VALUES (1, '2027-01', '2027-01-10', '[]', 'x')`);
+    const base = JSON.stringify({ 'n:1': { CAN: 60, AQ: 15 }, 'n:2': { CAN: 40 } });
+    // Open, submitted, waiting, open without an email, open but not active.
+    for (const [id, status, email, active, b] of [[11, 'in_progress', 'a@e.com', 1, base], [12, 'submitted', 'b@e.com', 1, base], [13, 'waiting', 'c@e.com', 1, null], [14, 'in_progress', null, 1, base], [15, 'in_progress', 'd@e.com', 0, base]] as const) {
+      await run(env.DB, `INSERT INTO users(id, username, name, email, pw_hash, pw_salt, role, lang, active) VALUES (?, ?, ?, ?, 'h', 's', 'manager', 'en', ?)`, id, `m${id}`, `Mgr${id}`, email, active);
+      await run(env.DB, `INSERT INTO month_nodes(month_id, node_id, dept_id, name, manager_user_id, status, baseline_json) VALUES (1, ?, 1, ?, ?, ?, ?)`, id, `Node${id}`, id, status, b);
+    }
+  });
+
+  it('lists who has a target; each email has only that target, with the month in the subject', async () => {
+    for (const [id, name] of [[1, 'Sup A'], [2, 'Sup B']] as const) await run(env.DB, `INSERT INTO month_nodes(month_id, node_id, dept_id, parent_id, name, status) VALUES (1, ?, 1, 11, ?, 'waiting')`, id, name);
+    await run(env.DB, `UPDATE month_nodes SET draft_json = ? WHERE node_id = 12`, JSON.stringify({ 'n:1': { CAN: 50, AQ: 15 }, 'n:2': { CAN: 50 } }));
+    const list = await targetMailList(e, null);
+    expect(list.monthId).toBe(1);
+    expect(list.rows.map((r) => [r.nodeId, r.email, r.total, r.sentAt])).toEqual([[11, 'a@e.com', 115, null], [12, 'b@e.com', 115, null], [14, null, 115, null]]);
+    await run(env.DB, `INSERT INTO users(id, username, name, pw_hash, pw_salt, role) VALUES (1, 'adm', 'Admin', 'h', 's', 'admin')`);
+    await setMailServer(env.DB, e, 1, { host: 'mail.example.com', port: 465, address: 't@example.com', password: 'x' });
+    const got: { to: string; subject: string; text: string }[] = [];
+    const res = await sendTargetMails(e, 1, [11, 12, 13, 14, 15], async (_s, ms) => { got.push(...ms); return ms.map((m) => (m.to === 'b@e.com' ? '550' : null)); });
+    expect(res).toEqual([{ nodeId: 11, sent: true, reason: null }, { nodeId: 12, sent: false, reason: '550' }]);
+    expect(got[0]!.subject).toBe('January 2027 target: Node11');
+    // By pack and by the people right below, with their names.
+    expect(got[0]!.text).toContain('by pack and by person');
+    expect(got[0]!.text).toContain('CAN: 100 cases (Sup A: 60, Sup B: 40)');
+    expect(got[0]!.text).toContain('Total: 115 cases (Sup A: 75, Sup B: 40)');
+    // Submitted: the split that was submitted, not the starting one.
+    expect(got[1]!.text).toContain('CAN: 100 cases (Sup A: 50, Sup B: 50)');
+    expect(got[1]!.text).toContain('You already submitted it.');
+    // Only the one that was sent counts as emailed.
+    expect((await targetMailList(e, 1)).rows.map((r) => !!r.sentAt)).toEqual([true, false, false]);
+  });
+
+  it('reminders go to everyone in progress, also when there are more than 30', async () => {
+    await run(env.DB, `INSERT INTO users(id, username, name, pw_hash, pw_salt, role) VALUES (1, 'adm', 'Admin', 'h', 's', 'admin')`);
+    await setMailServer(env.DB, e, 1, { host: 'mail.example.com', port: 465, address: 't@example.com', password: 'x' });
+    await run(env.DB, `WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 139)
+      INSERT INTO users(id, username, name, email, pw_hash, pw_salt, role) SELECT i, 'u' || i, 'U' || i, 'u' || i || '@e.com', 'h', 's', 'manager' FROM n`);
+    await run(env.DB, `INSERT INTO month_nodes(month_id, node_id, dept_id, name, manager_user_id, status) SELECT 1, id, 1, 'N' || id, id, 'in_progress' FROM users WHERE id >= 100`);
+    // An unreadable password: every message is logged as failed without a connection, which is enough to count them.
+    expect(await sendDeadlineReminders(env.DB, { ...e, BOOTSTRAP_ADMIN_PASSWORD: 'other' }, new Date('2027-01-09T05:00:00Z'))).toBe(41);
+    expect((await one<{ n: number }>(env.DB, `SELECT COUNT(DISTINCT to_addr) AS n FROM email_log`))!.n).toBe(41);
   });
 });

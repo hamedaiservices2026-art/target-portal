@@ -1,7 +1,7 @@
 // Admin › Cycle setup › Emails: turn the target emails on or off, see whether
 // the mail service is set up, and load each person's email address.
 import { all, batch, one } from '../db';
-import { mailReady } from '../email';
+import { mailReady, sendTargetMails, TARGET_MAIL_GROUP } from '../email';
 import type { Env } from '../index';
 import { mailServerDto, type MailServerDto } from './mailServer';
 import { auditStatement } from './audit';
@@ -26,6 +26,19 @@ export async function setMailOn(db: D1Database, actorId: number, body: Obj): Pro
     auditStatement(db, actorId, 'mail.on', {}, { on: body.on }),
   ]);
   return { on: body.on };
+}
+
+/** body: {monthId, nodeIds}: emails their target to these people now. */
+export async function mailTargets(db: D1Database, env: Env, actorId: number, body: Obj) {
+  const monthId = body.monthId;
+  const ids = Array.isArray(body.nodeIds) ? body.nodeIds : [];
+  if (typeof monthId !== 'number' || !Number.isInteger(monthId)) throw bad('monthId must be a number');
+  if (!ids.length || ids.length > TARGET_MAIL_GROUP || !ids.every((x) => typeof x === 'number' && Number.isInteger(x))) throw bad(`nodeIds: 1 to ${TARGET_MAIL_GROUP} numbers`);
+  if (!(await mailReady(env))) throw bad('mail_none');
+  const results = await sendTargetMails(env, monthId, ids as number[]);
+  const sent = results.filter((r) => r.sent).length;
+  await auditStatement(db, actorId, 'mail.targets', { monthId }, { sent, failed: results.length - sent }).run();
+  return { results };
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

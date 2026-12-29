@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, run } from '../../src/worker/db';
-import { notifyDeptComplete, notifyTurnOpened, queueMail, sendDeadlineReminders, sendMail } from '../../src/worker/email';
+import { notifyDeptComplete, notifyTurnOpened, queueMail, sendDeadlineReminders, sendMail, targetTable } from '../../src/worker/email';
 import { departmentComplete, turnOpened } from '../../src/worker/emailTemplates';
 import type { Env } from '../../src/worker/index';
 
@@ -88,15 +88,14 @@ describe('sendMail', () => {
 });
 
 describe('templates', () => {
-  it('puts the recipient language first and escapes values', () => {
-    const m = turnOpened({ name: '<b>x</b>', period: '2026-11', nodeName: 'N&M', deadline: '2026-11-20', link: 'https://a/m/1/n/2', lang: 'ar' });
-    expect(m.html.indexOf('dir="rtl"')).toBeLessThan(m.html.indexOf('lang="en"'));
+  it('is in English only and escapes values', () => {
+    const m = turnOpened({ name: '<b>x</b>', period: '2026-11', nodeName: 'N&M', deadline: '2026-11-20', link: 'https://a/m/1/n/2' });
+    expect(m.subject).toBe('November 2026 target: N&M');
     expect(m.html).toContain('&lt;b&gt;x&lt;/b&gt;');
     expect(m.html).toContain('N&amp;M');
     expect(m.text).toContain('https://a/m/1/n/2');
-    const en = turnOpened({ name: 'x', period: 'p', nodeName: 'n', deadline: null, link: null, lang: 'en' });
-    expect(en.html.indexOf('lang="en"')).toBeLessThan(en.html.indexOf('dir="rtl"'));
-    expect(en.text).not.toContain('http');
+    expect(m.subject + m.text + m.html).not.toMatch(/[\u0600-\u06ff]/);
+    expect(turnOpened({ name: 'x', period: 'p', nodeName: 'n', deadline: null, link: null }).text).not.toContain('http');
     expect(departmentComplete({ period: 'p', deptName: 'd', link: null }).subject).toContain('d');
   });
 });
@@ -185,14 +184,23 @@ describe('sendDeadlineReminders', () => {
   });
 });
 
-describe('target summary in the turn email', () => {
-  it('sums the starting split by category and puts a button link', async () => {
-    const { targetSummary } = await import('../../src/worker/email');
-    const s = targetSummary(JSON.stringify({ 'l:1': { A: 10, W: 5 }, 'l:2': { A: 2.4, L: 1 } }), new Map([['A', 'CSD'], ['W', 'Water'], ['L', 'LRB-Others']]));
-    expect(s).toEqual([{ label: 'CSD', cases: 12 }, { label: 'Water', cases: 5 }, { label: 'LRB-Others', cases: 1 }, { label: 'Total', cases: 18 }]);
-    const m = turnOpened({ name: 'N', period: '2026-12', nodeName: 'Sup A', deadline: '2026-12-05', link: 'https://x/m/1/n/2', summary: s });
-    expect(m.text).toContain('CSD: 12 cases');
+describe('target table in the turn email', () => {
+  it('has a row per pack under its category and a column per route, with totals', () => {
+    const ctx = {
+      packs: [{ code: 'A', grp: 'CSD' }, { code: 'B', grp: 'CSD' }, { code: 'W', grp: 'Water' }, { code: 'Z', grp: 'Water' }],
+      child: new Map([['1|l:1', { label: 'R10', sub: '5001' }], ['1|l:2', { label: 'R2', sub: '' }]]),
+    };
+    const t = targetTable(JSON.stringify({ 'l:1': { A: 10, W: 5 }, 'l:2': { A: 2, B: 1, NEW: 4 } }), ctx, 1)!;
+    expect(t.by).toBe('route');
+    expect(t.cols.map((c) => c.label)).toEqual(['R2', 'R10']);
+    expect(t.rows.map((r) => [r.label, r.total, ...r.cells])).toEqual([
+      ['CSD total', 13, 3, 10], ['A', 12, 2, 10], ['B', 1, 1, 0], ['Water total', 5, 0, 5], ['W', 5, 0, 5], ['LRB-Others total', 4, 4, 0], ['NEW', 4, 4, 0], ['Total', 22, 7, 15],
+    ]);
+    const m = turnOpened({ name: 'N', period: '2026-12', nodeName: 'Sup A', deadline: '2026-12-05', link: 'https://x/m/1/n/2', table: t });
+    expect(m.text).toContain('Total: 22 cases (R2: 7, R10: 15)');
+    expect(m.text).toContain('by pack and by route');
     expect(m.text).toContain('Deadline to finalize: 2026-12-05');
     expect(m.html).toContain('href="https://x/m/1/n/2"');
+    expect(targetTable(null, ctx, 1)).toBeNull();
   });
 });

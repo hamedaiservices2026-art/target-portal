@@ -5,7 +5,7 @@ import type { Context } from 'hono';
 import type { AppEnv } from '../auth';
 import { all, batch, one, run } from '../db';
 import { dispatch, mailReady, sendMailBatch } from '../email';
-import { errorAlert, type Lang } from '../emailTemplates';
+import { errorAlert } from '../emailTemplates';
 import type { Env } from '../index';
 import { auditStatement } from './audit';
 import { bad, notFound, type Obj } from './masters';
@@ -122,12 +122,9 @@ async function alertAdmins(env: Env, source: ErrorSource | 'test', place: string
   if (!to.length || !(await mailReady(env))) return;
   const base = env.APP_URL?.replace(/\/+$/, '');
   const portal = base ? new URL(base).host : 'Target Management';
-  const langs = await all<{ email: string; lang: Lang }>(env.DB,
-    `SELECT lower(email) AS email, lang FROM users WHERE active = 1 AND lower(email) IN (SELECT value FROM json_each(?))`, JSON.stringify(to));
-  const langOf = new Map(langs.map((r) => [r.email, r.lang]));
   await dispatch(env, sendMailBatch(env, to.map((addr) => ({
     to: addr,
-    ...errorAlert({ portal, place, message, at, test: source === 'test', lang: langOf.get(addr) ?? 'en', link: base ? `${base}${PAGE_LINK}` : null }),
+    ...errorAlert({ portal, place, message, at, test: source === 'test', link: base ? `${base}${PAGE_LINK}` : null }),
   }))));
 }
 

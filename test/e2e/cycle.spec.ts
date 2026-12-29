@@ -54,6 +54,12 @@ test('admin opens a cycle, saves the rules, and reads the reports', async ({ pag
   await mail.getByTestId('smtp-remove').click();
   await mail.locator('.confirm').getByRole('button').first().click();
   await expect(mail).toContainText('The mail service is not set up yet');
+  // The targets to everyone: the list first, with who has no email address; sending needs a mail service.
+  await page.getByTestId('tm-open').click();
+  const everyone = page.getByTestId('tm-form');
+  await expect(everyone.getByTestId('tm-table').locator('tbody tr').first()).toBeVisible();
+  await expect(everyone.getByTestId('tm-no-mail')).toBeVisible();
+  await expect(everyone.getByTestId('tm-send')).toBeDisabled();
   // The company name and logo of the approval template.
   const brand = page.getByTestId('brand-form');
   await brand.getByTestId('brand-company').fill('Test Company');
