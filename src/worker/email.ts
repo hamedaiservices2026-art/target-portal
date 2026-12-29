@@ -3,7 +3,7 @@ import { all, insertJson } from './db';
 import { loadMailServer } from './services/mailServer';
 import { recordError } from './services/monitor';
 import { sendSmtp, type SmtpOutcome, type SmtpServer } from './smtp';
-import { departmentComplete, deadlineReminder, turnOpened, type Lang } from './emailTemplates';
+import { departmentComplete, deadlineReminder, turnOpened, type TargetTable } from './emailTemplates';
 
 export type MailMsg = { to: string; subject: string; text: string; html: string };
 export type MailResult = 'sent' | 'logged' | 'failed';
@@ -180,29 +180,49 @@ function link(env: Env, monthId: number, nodeId: number): string | null {
   return base ? `${base}/m/${monthId}/n/${nodeId}` : null;
 }
 
-type NodeRow = { name: string; email: string; lang: Lang; period: string; deadline: string | null; node_id: number; month_id: number; node_name: string; baseline: string | null };
+type NodeRow = { name: string; email: string; status: string; period: string; deadline: string | null; node_id: number; month_id: number; node_name: string; baseline: string | null };
 
-const NODE_SELECT = `SELECT u.name, u.email, u.lang, m.period, m.deadline, mn.node_id, mn.month_id, mn.name AS node_name, mn.baseline_json AS baseline
+/** The starting split; once submitted, the split the person submitted. */
+const SPLIT_NOW = `CASE WHEN mn.status = 'submitted' THEN COALESCE(mn.draft_json, mn.baseline_json) ELSE mn.baseline_json END`;
+
+const NODE_SELECT = `SELECT u.name, u.email, mn.status, m.period, m.deadline, mn.node_id, mn.month_id, mn.name AS node_name, ${SPLIT_NOW} AS baseline
   FROM month_nodes mn JOIN months m ON m.id = mn.month_id JOIN users u ON u.id = mn.manager_user_id
   WHERE u.active = 1 AND u.email IS NOT NULL AND u.email <> ''`;
 
-/** The node's target by category (CSD, Water, LRB-Others) and in total, from its starting split. */
-export function targetSummary(baseline: string | null, grpOf: Map<string, string>): { label: string; cases: number }[] {
-  if (!baseline) return [];
-  let grids: Record<string, Record<string, number>>;
-  try { grids = JSON.parse(baseline) as Record<string, Record<string, number>>; } catch { return []; }
-  const by = new Map<string, number>();
-  let total = 0;
-  for (const g of Object.values(grids ?? {})) {
-    for (const [p, n] of Object.entries(g ?? {})) {
-      if (typeof n !== 'number' || !Number.isFinite(n)) continue;
-      const c = grpOf.get(p) ?? 'LRB-Others';
-      by.set(c, (by.get(c) ?? 0) + n);
-      total += n;
-    }
-  }
-  if (!total) return [];
-  return [...['CSD', 'Water', 'LRB-Others'].filter((c) => by.has(c)).map((c) => ({ label: c, cases: Math.round(by.get(c)!) })), { label: 'Total', cases: Math.round(total) }];
+type Grids = Record<string, Record<string, number>>;
+function gridsOf(baseline: string | null): Grids {
+  try { return (baseline ? JSON.parse(baseline) as Grids | null : null) ?? {}; } catch { return {}; }
+}
+const num = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? n : 0);
+const totalOf = (baseline: string | null) => Math.round(Object.values(gridsOf(baseline)).reduce((a, g) => a + Object.values(g ?? {}).reduce((x, n) => x + num(n), 0), 0));
+
+const CATS = ['CSD', 'Water', 'LRB-Others'];
+type Child = { label: string; sub: string };
+/** What the tables need: the packs in their order, and the name of every person and route below the nodes. */
+export type MailCtx = { packs: { code: string; grp: string }[]; child: Map<string, Child> };
+
+/** The node's target: one row per pack under its category, one column per route (Supervisor) or person right below. */
+export function targetTable(baseline: string | null, ctx: MailCtx, monthId: number): TargetTable | null {
+  const grids = gridsOf(baseline);
+  const cols = Object.keys(grids).map((key) => ({ key, ...(ctx.child.get(`${monthId}|${key}`) ?? { label: key.slice(2), sub: '' }) }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'en', { numeric: true }));
+  if (!cols.length) return null;
+  const known = new Set(ctx.packs.map((p) => p.code));
+  const extra = [...new Set(cols.flatMap((c) => Object.keys(grids[c.key] ?? {})))].filter((c) => !known.has(c)).map((code) => ({ code, grp: 'LRB-Others' }));
+  const row = (label: string, group: boolean, codes: string[]) => {
+    const cells = cols.map((c) => Math.round(codes.reduce((a, p) => a + num(grids[c.key]?.[p]), 0)));
+    return { label, group, total: Math.round(cols.reduce((a, c) => a + codes.reduce((x, p) => x + num(grids[c.key]?.[p]), 0), 0)), cells };
+  };
+  const packList = [...ctx.packs, ...extra];
+  const rows = CATS.flatMap((cat) => {
+    const codes = packList.filter((p) => p.grp === cat).map((p) => p.code);
+    const packs = codes.map((p) => row(p, false, [p])).filter((x) => x.total || x.cells.some(Boolean));
+    return packs.length ? [row(`${cat} total`, true, codes), ...packs] : [];
+  });
+  if (!rows.length) return null;
+  rows.push(row('Total', true, packList.map((p) => p.code)));
+  const kinds = new Set(cols.map((c) => c.key[0]));
+  return { by: kinds.size > 1 ? 'person and route' : kinds.has('l') ? 'route' : 'person', cols: cols.map(({ label, sub }) => ({ label, sub })), rows };
 }
 
 /** The admin can turn the target emails off (Admin › Cycle setup). */
@@ -215,15 +235,32 @@ export async function mailOn(db: D1Database): Promise<boolean> {
   }
 }
 
-async function packGroups(db: D1Database): Promise<Map<string, string>> {
-  const rows = await all<{ code: string; grp: string }>(db, `SELECT code, grp FROM packs`);
-  return new Map(rows.map((r) => [r.code, r.grp]));
+async function mailCtx(db: D1Database, rows: NodeRow[]): Promise<MailCtx> {
+  const byMonth = new Map<number, number[]>();
+  for (const r of rows) byMonth.set(r.month_id, [...(byMonth.get(r.month_id) ?? []), r.node_id]);
+  const child = new Map<string, Child>();
+  const [packs] = await Promise.all([
+    all<{ code: string; grp: string }>(db, `SELECT code, grp FROM packs ORDER BY sort, code`),
+    ...[...byMonth].map(async ([monthId, ids]) => {
+      const js = JSON.stringify(ids);
+      // A Key Account route is an account: its name instead of the salesman ID.
+      const found = await all<{ key: string; label: string; sub: string | null }>(db,
+        `SELECT 'n:' || c.node_id AS key, c.name AS label, u.name AS sub FROM month_nodes c LEFT JOIN users u ON u.id = c.manager_user_id
+           WHERE c.month_id = ?1 AND c.parent_id IN (SELECT value FROM json_each(?2))
+         UNION ALL
+         SELECT 'l:' || l.leaf_id, l.route_code, CASE WHEN d.workspace = 'ka' THEN NULLIF(x.label, l.route_code) ELSE l.salesman_id END
+           FROM month_leaves l JOIN departments d ON d.id = l.dept_id LEFT JOIN leaves x ON x.id = l.leaf_id
+           WHERE l.month_id = ?1 AND l.node_id IN (SELECT value FROM json_each(?2))`, monthId, js);
+      for (const c of found) child.set(`${monthId}|${c.key}`, { label: c.label, sub: c.sub && c.sub !== c.label ? c.sub : '' });
+    }),
+  ]);
+  return { packs, child };
 }
 
-function nodeMail(env: Env, r: NodeRow, tpl: typeof turnOpened, grpOf: Map<string, string>) {
+function nodeMail(env: Env, r: NodeRow, tpl: typeof turnOpened, ctx: MailCtx) {
   return { to: r.email, ...tpl({
-    name: r.name, period: r.period, nodeName: r.node_name, deadline: r.deadline, lang: r.lang, link: link(env, r.month_id, r.node_id),
-    summary: targetSummary(r.baseline, grpOf),
+    name: r.name, period: r.period, nodeName: r.node_name, deadline: r.deadline, link: link(env, r.month_id, r.node_id),
+    submitted: r.status === 'submitted', table: targetTable(r.baseline, ctx, r.month_id),
   }) };
 }
 
@@ -249,8 +286,8 @@ async function turnOpenedWork(env: Env, monthId: number, nodeIds: number[]): Pro
     if (!nodeIds.length || !(await mailOn(env.DB))) return;
     const rows = await all<NodeRow>(env.DB,
       `${NODE_SELECT} AND mn.month_id = ? AND mn.node_id IN (SELECT value FROM json_each(?))`, monthId, JSON.stringify(nodeIds));
-    const grpOf = await packGroups(env.DB);
-    await sendInGroups(env, rows.map((r) => nodeMail(env, r, turnOpened, grpOf)));
+    const ctx = await mailCtx(env.DB, rows);
+    await sendInGroups(env, rows.map((r) => nodeMail(env, r, turnOpened, ctx)));
   } catch { /* email must not fail the request */ }
 }
 
@@ -273,13 +310,13 @@ async function deptCompleteWork(env: Env, monthId: number, deptId: number): Prom
     ).bind(new Date().toISOString(), monthId, deptId).run();
   } catch { /* notifications must not fail the request */ }
   try {
-    const rows = await all<{ email: string; lang: Lang; period: string; dept_name: string }>(env.DB,
-      `SELECT u.email, u.lang, m.period, d.name AS dept_name FROM users u, months m, departments d
+    const rows = await all<{ email: string; period: string; dept_name: string }>(env.DB,
+      `SELECT u.email, m.period, d.name AS dept_name FROM users u, months m, departments d
        WHERE m.id = ? AND d.id = ? AND u.role = 'admin' AND u.active = 1 AND u.email IS NOT NULL AND u.email <> ''
        LIMIT ${MAX_PER_RUN}`, monthId, deptId);
     const base = env.APP_URL?.replace(/\/+$/, '');
     await sendMailBatch(env, rows.map((r) => ({ to: r.email, ...departmentComplete({
-      period: r.period, deptName: r.dept_name, lang: r.lang, link: base ? `${base}/m/${monthId}` : null,
+      period: r.period, deptName: r.dept_name, link: base ? `${base}/m/${monthId}` : null,
     }) })));
   } catch { /* email must not fail the request */ }
 }
@@ -291,8 +328,8 @@ export async function sendDeadlineReminders(db: D1Database, env: Env, now: Date)
     const tomorrow = new Date(now.getTime() + (3 + 24) * 3600_000).toISOString().slice(0, 10);
     const rows = await all<NodeRow>(db,
       `${NODE_SELECT} AND mn.status = 'in_progress' AND m.deadline = ? LIMIT ${MAX_SMTP_PER_JOB}`, tomorrow);
-    const grpOf = await packGroups(db);
-    await sendInGroups(env, rows.map((r) => nodeMail(env, r, deadlineReminder, grpOf)));
+    const ctx = await mailCtx(db, rows);
+    await sendInGroups(env, rows.map((r) => nodeMail(env, r, deadlineReminder, ctx)));
     return rows.length;
   } catch (e) {
     await recordError(env, { source: 'job', place: 'Deadline reminders', error: e });
@@ -309,10 +346,9 @@ export const TARGET_MAIL_GROUP = 10;
 
 /** Everyone who has their target of the month: their turn opened, whether or not they submitted since. */
 const HAS_TARGET = `u.active = 1 AND u.deleted_at IS NULL AND mn.status IN ('in_progress', 'submitted') AND mn.baseline_json IS NOT NULL`;
-const TARGET_SELECT = `SELECT u.name, COALESCE(u.email, '') AS email, u.lang, m.period, m.deadline, mn.node_id, mn.month_id, mn.name AS node_name, mn.baseline_json AS baseline
+const TARGET_SELECT = `SELECT u.name, COALESCE(u.email, '') AS email, mn.status, m.period, m.deadline, mn.node_id, mn.month_id, mn.name AS node_name, ${SPLIT_NOW} AS baseline
   FROM month_nodes mn JOIN months m ON m.id = mn.month_id JOIN users u ON u.id = mn.manager_user_id
   WHERE ${HAS_TARGET} AND mn.month_id = ?`;
-const totalOf = (r: NodeRow, grpOf: Map<string, string>) => targetSummary(r.baseline, grpOf).at(-1)?.cases ?? 0;
 
 /** The list to check before sending: each person, their total and when their target was last emailed. */
 export async function targetMailList(env: Env, wanted: number | null): Promise<TargetMailList> {
@@ -321,8 +357,8 @@ export async function targetMailList(env: Env, wanted: number | null): Promise<T
      ORDER BY m.period DESC LIMIT 24`);
   const monthId = months.find((m) => m.id === wanted)?.id ?? months[0]?.id ?? null;
   if (monthId === null) return { months, monthId, rows: [] };
-  const [rows, grpOf] = await Promise.all([all<NodeRow>(env.DB, `${TARGET_SELECT} ORDER BY mn.dept_id, mn.name`, monthId), packGroups(env.DB)]);
-  const mails = rows.map((r) => ({ r, subject: nodeMail(env, r, turnOpened, grpOf).subject }));
+  const rows = await all<NodeRow>(env.DB, `${TARGET_SELECT} ORDER BY mn.dept_id, mn.name`, monthId);
+  const mails = rows.map((r) => ({ r, subject: turnOpened({ name: r.name, period: r.period, nodeName: r.node_name, deadline: null, link: null }).subject }));
   const sent = await all<{ to_addr: string; subject: string; at: string }>(env.DB,
     `SELECT to_addr, subject, MAX(at) AS at FROM email_log WHERE result = 'sent' AND subject IN (SELECT value FROM json_each(?)) GROUP BY to_addr, subject`,
     JSON.stringify([...new Set(mails.map((x) => x.subject))]));
@@ -330,19 +366,18 @@ export async function targetMailList(env: Env, wanted: number | null): Promise<T
   return {
     months, monthId,
     rows: mails.map(({ r, subject }) => ({
-      nodeId: r.node_id, name: r.name, nodeName: r.node_name, email: r.email || null, total: totalOf(r, grpOf), sentAt: when.get(`${r.email}\n${subject}`) ?? null,
+      nodeId: r.node_id, name: r.name, nodeName: r.node_name, email: r.email || null, total: totalOf(r.baseline), sentAt: when.get(`${r.email}\n${subject}`) ?? null,
     })).filter((r) => r.total > 0),
   };
 }
 
 /** Emails their target to these people now (at most TARGET_MAIL_GROUP) and says how each one went. */
 export async function sendTargetMails(env: Env, monthId: number, nodeIds: number[], send: SmtpSend = sendSmtp): Promise<{ nodeId: number; sent: boolean; reason: string | null }[]> {
-  const [rows, grpOf] = await Promise.all([
-    all<NodeRow>(env.DB, `${TARGET_SELECT} AND u.email IS NOT NULL AND u.email <> '' AND mn.node_id IN (SELECT value FROM json_each(?))`, monthId, JSON.stringify(nodeIds)),
-    packGroups(env.DB),
-  ]);
-  const ready = rows.filter((r) => totalOf(r, grpOf) > 0);
-  const ds = await deliverAll(env, ready.map((r) => nodeMail(env, r, turnOpened, grpOf)), send);
+  const rows = await all<NodeRow>(env.DB,
+    `${TARGET_SELECT} AND u.email IS NOT NULL AND u.email <> '' AND mn.node_id IN (SELECT value FROM json_each(?))`, monthId, JSON.stringify(nodeIds));
+  const ready = rows.filter((r) => totalOf(r.baseline) > 0);
+  const ctx = await mailCtx(env.DB, ready);
+  const ds = await deliverAll(env, ready.map((r) => nodeMail(env, r, turnOpened, ctx)), send);
   await logAll(env, ds);
   return ready.map((r, i) => ({ nodeId: r.node_id, sent: ds[i]?.result === 'sent', reason: ds[i]?.result === 'sent' ? null : (ds[i]?.logged ?? 'failed').replace(/^failed:(smtp:)?/, '') }));
 }

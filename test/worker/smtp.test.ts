@@ -203,6 +203,8 @@ describe('the targets to everyone', () => {
   });
 
   it('lists who has a target; each email has only that target, with the month in the subject', async () => {
+    for (const [id, name] of [[1, 'Sup A'], [2, 'Sup B']] as const) await run(env.DB, `INSERT INTO month_nodes(month_id, node_id, dept_id, parent_id, name, status) VALUES (1, ?, 1, 11, ?, 'waiting')`, id, name);
+    await run(env.DB, `UPDATE month_nodes SET draft_json = ? WHERE node_id = 12`, JSON.stringify({ 'n:1': { CAN: 50, AQ: 15 }, 'n:2': { CAN: 50 } }));
     const list = await targetMailList(e, null);
     expect(list.monthId).toBe(1);
     expect(list.rows.map((r) => [r.nodeId, r.email, r.total, r.sentAt])).toEqual([[11, 'a@e.com', 115, null], [12, 'b@e.com', 115, null], [14, null, 115, null]]);
@@ -211,10 +213,14 @@ describe('the targets to everyone', () => {
     const got: { to: string; subject: string; text: string }[] = [];
     const res = await sendTargetMails(e, 1, [11, 12, 13, 14, 15], async (_s, ms) => { got.push(...ms); return ms.map((m) => (m.to === 'b@e.com' ? '550' : null)); });
     expect(res).toEqual([{ nodeId: 11, sent: true, reason: null }, { nodeId: 12, sent: false, reason: '550' }]);
-    expect(got[0]!.subject).toBe('January 2027 target: Node11 | هدف يناير 2027: Node11');
-    expect(got[0]!.text).toContain('CSD: 100 cases');
-    expect(got[0]!.text).toContain('Water: 15 cases');
-    expect(got[0]!.text).toContain('Total: 115 cases');
+    expect(got[0]!.subject).toBe('January 2027 target: Node11');
+    // By pack and by the people right below, with their names.
+    expect(got[0]!.text).toContain('by pack and by person');
+    expect(got[0]!.text).toContain('CAN: 100 cases (Sup A: 60, Sup B: 40)');
+    expect(got[0]!.text).toContain('Total: 115 cases (Sup A: 75, Sup B: 40)');
+    // Submitted: the split that was submitted, not the starting one.
+    expect(got[1]!.text).toContain('CAN: 100 cases (Sup A: 50, Sup B: 50)');
+    expect(got[1]!.text).toContain('You already submitted it.');
     // Only the one that was sent counts as emailed.
     expect((await targetMailList(e, 1)).rows.map((r) => !!r.sentAt)).toEqual([true, false, false]);
   });
