@@ -128,8 +128,14 @@ test('login and layout never scroll sideways on a phone', async ({ page }) => {
   await signIn(page, { username: 'admin', password: 'admin-pass-123' });
   await expect(page.getByTestId('user-name')).toBeVisible();
   expect(await sideways()).toBe(false);
+  // Each choice is saved before going on: otherwise the admin's account can stay in Arabic for the next spec.
+  const saved = () => page.waitForResponse((r) => r.url().endsWith('/api/me') && r.request().method() === 'PATCH');
+  const toAr = saved();
   await page.getByTestId('lang-toggle').click();
+  await toAr;
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
   expect(await sideways()).toBe(false);
+  const back = saved();
   await page.getByTestId('lang-toggle').click();
+  await back;
 });
