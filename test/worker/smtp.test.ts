@@ -1,8 +1,9 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { all, one, run } from '../../src/worker/db';
-import { mailReady, sendDeadlineReminders, sendMail, sendMailBatch, sendTargetMails, targetMailList } from '../../src/worker/email';
+import { confirmTargetMails, mailReady, sendDeadlineReminders, sendMail, sendMailBatch, sendTargetMails, targetMailList } from '../../src/worker/email';
 import type { Env } from '../../src/worker/index';
+import { setCopyEmails } from '../../src/worker/services/mailSettings';
 import { loadMailServer, mailServerDto, removeMailServer, setMailServer, testMailServer } from '../../src/worker/services/mailServer';
 import { headerText, mimeMessage, sendSmtp, type SmtpConnect, type SmtpServer } from '../../src/worker/smtp';
 
@@ -221,6 +222,17 @@ describe('the targets to everyone', () => {
     // Submitted: the split that was submitted, not the starting one.
     expect(got[1]!.text).toContain('CAN: 100 cases (Sup A: 50, Sup B: 50)');
     expect(got[1]!.text).toContain('You already submitted it.');
+    // The confirmation: who was emailed, who failed, who has no address; to every admin address.
+    expect(await confirmTargetMails(e, 1, [11, 12], '2000-01-01T00:00:00Z')).toBe(0); // no addresses yet
+    await expect(setCopyEmails(env.DB, 1, { emails: ['not an address'] })).rejects.toThrow();
+    expect(await setCopyEmails(env.DB, 1, { emails: ['Boss@e.com', 'it@e.com', 'boss@e.com'] })).toEqual({ emails: ['boss@e.com', 'it@e.com'] });
+    const conf: { to: string; subject: string; text: string }[] = [];
+    expect(await confirmTargetMails(e, 1, [11, 12], '2000-01-01T00:00:00Z', async (_s, ms) => { conf.push(...ms); return ms.map(() => null); })).toBe(2);
+    expect(conf.map((m) => m.to)).toEqual(['boss@e.com', 'it@e.com']);
+    expect(conf[0]!.subject).toBe('January 2027 targets emailed: 1 of 3');
+    expect(conf[0]!.text).toContain('Mgr11 | Node11 | a@e.com | 115 | Sent');
+    expect(conf[0]!.text).toContain('Mgr12 | Node12 | b@e.com | 115 | NOT sent');
+    expect(conf[0]!.text).toContain('Mgr14 | Node14 |  | 115 | NOT sent: no email address');
     // Only the one that was sent counts as emailed.
     expect((await targetMailList(e, 1)).rows.map((r) => !!r.sentAt)).toEqual([true, false, false]);
   });

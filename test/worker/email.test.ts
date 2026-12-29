@@ -111,6 +111,22 @@ describe('hooks', () => {
     expect(body.textContent).toContain('https://app.test/m/1/n/10');
   });
 
+  it('the admin addresses get one confirmation when a manager submits: who was emailed, who has no email, and the numbers', async () => {
+    await seed('2026-11-20', ['submitted', 'in_progress']);
+    await run(env.DB, `INSERT INTO month_nodes(month_id, node_id, dept_id, name, manager_user_id, status) VALUES (1, 99, 1, 'NoMail', 2, 'in_progress')`);
+    await run(env.DB, `UPDATE month_nodes SET parent_id = 10, baseline_json = '{"l:1":{"A":7},"l:2":{"A":3}}' WHERE node_id IN (11, 99)`);
+    await run(env.DB, `INSERT INTO settings(key, value) VALUES ('mail_copy_json', '["x@e.com","y@e.com"]') ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
+    await notifyTurnOpened(cfg(), 1, [11, 99]);
+    await run(env.DB, `DELETE FROM settings WHERE key = 'mail_copy_json'`);
+    const rows = await logRows();
+    expect(rows.map((r) => r.to_addr)).toEqual(['m11@e.com', 'x@e.com', 'y@e.com']);
+    expect(rows[1]!.subject).toBe('November 2026 targets emailed: 1 of 2, after Node10 (Mgr10) submitted');
+    const body = JSON.parse((fetchSpy.mock.calls[1]![1] as RequestInit).body as string);
+    expect(body.textContent).toContain('Mgr11 | Node11 | m11@e.com | 10 | Sent');
+    expect(body.textContent).toContain('NoEmail | NoMail |  | 10 | NOT sent: no email address');
+    expect(body.textContent).toContain('Total: 20 cases (Node11: 10, NoMail: 10)');
+  });
+
   it('department complete goes to active admins with an email', async () => {
     await seed('2026-11-20', []);
     await notifyDeptComplete(cfg(), 1, 1);

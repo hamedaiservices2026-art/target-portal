@@ -3,7 +3,7 @@ import { all, insertJson } from './db';
 import { loadMailServer } from './services/mailServer';
 import { recordError } from './services/monitor';
 import { sendSmtp, type SmtpOutcome, type SmtpServer } from './smtp';
-import { departmentComplete, deadlineReminder, turnOpened, type TargetTable } from './emailTemplates';
+import { departmentComplete, deadlineReminder, targetsSent, turnOpened, type SentRow, type TargetTable } from './emailTemplates';
 
 export type MailMsg = { to: string; subject: string; text: string; html: string };
 export type MailResult = 'sent' | 'logged' | 'failed';
@@ -159,9 +159,15 @@ export async function sendMailBatch(env: Env, msgs: MailMsg[], send: SmtpSend = 
 }
 
 /** A long list, one group after the other. */
-async function sendInGroups(env: Env, msgs: MailMsg[]): Promise<void> {
+async function sendInGroups(env: Env, msgs: MailMsg[]): Promise<Delivery[]> {
+  const done: Delivery[] = [];
   const max = (await mailServer(env)) ? MAX_SMTP_PER_JOB : MAX_PER_RUN;
-  for (let i = 0; i < Math.min(msgs.length, max); i += MAX_PER_RUN) await sendMailBatch(env, msgs.slice(i, Math.min(i + MAX_PER_RUN, max)));
+  for (let i = 0; i < Math.min(msgs.length, max); i += MAX_PER_RUN) {
+    const ds = await deliverAll(env, msgs.slice(i, Math.min(i + MAX_PER_RUN, max)), sendSmtp);
+    await logAll(env, ds);
+    done.push(...ds);
+  }
+  return done;
 }
 
 /**
@@ -269,6 +275,64 @@ export function notifyTurnOpened(env: Env, monthId: number, nodeIds: number[]): 
   return dispatch(env, turnOpenedWork(env, monthId, nodeIds));
 }
 
+const COPY_KEY = 'mail_copy_json';
+/** The addresses that get a confirmation each time targets are emailed (Admin › Cycle setup). */
+export async function copyEmails(db: D1Database): Promise<string[]> {
+  try {
+    const r = await db.prepare(`SELECT value FROM settings WHERE key = ?`).bind(COPY_KEY).first<{ value: string }>();
+    const v = JSON.parse(r?.value ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+export const saveCopyEmails = (db: D1Database, emails: string[]) =>
+  db.prepare(`INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(COPY_KEY, JSON.stringify(emails));
+
+/** More columns than this do not fit an email: the confirmation then has the list only. */
+const MAX_TABLE_PEOPLE = 20;
+
+/** The confirmation to the admins' addresses, after the targets of `rows` were emailed. Returns how many it was sent to. */
+async function confirmToAdmins(env: Env, rows: NodeRow[], statusOf: (r: NodeRow) => SentRow['status'], from: string | null, send: SmtpSend = sendSmtp): Promise<number> {
+  if (!rows.length) return 0;
+  const to = await copyEmails(env.DB);
+  if (!to.length || !(await mailReady(env))) return 0;
+  const first = rows[0]!;
+  let table: TargetTable | null = null;
+  if (from !== null && rows.length <= MAX_TABLE_PEOPLE) {
+    // One column per person who received a target: the sum of their own split.
+    const grids: Grids = {};
+    const child = new Map<string, Child>();
+    for (const r of rows) {
+      const g: Record<string, number> = {};
+      for (const part of Object.values(gridsOf(r.baseline))) for (const [p, n] of Object.entries(part ?? {})) g[p] = (g[p] ?? 0) + num(n);
+      grids[`n:${r.node_id}`] = g;
+      child.set(`${first.month_id}|n:${r.node_id}`, { label: r.node_name, sub: r.name === r.node_name ? '' : r.name });
+    }
+    const packs = await all<{ code: string; grp: string }>(env.DB, `SELECT code, grp FROM packs ORDER BY sort, code`);
+    table = targetTable(JSON.stringify(grids), { packs, child }, first.month_id);
+  }
+  const base = env.APP_URL?.replace(/\/+$/, '');
+  const mail = targetsSent({
+    period: first.period, from, table, link: base ? `${base}/m/${first.month_id}` : null,
+    rows: rows.map((r) => ({ name: r.name, nodeName: r.node_name, email: r.email || null, total: totalOf(r.baseline), status: statusOf(r) })),
+  });
+  const ds = await deliverAll(env, to.map((addr) => ({ to: addr, ...mail })), send);
+  await logAll(env, ds);
+  return ds.filter((d) => d.result === 'sent').length;
+}
+
+/** Who opened these turns, for the confirmation: the person above who submitted, or the start of the cycle. */
+async function openedBy(db: D1Database, monthId: number, nodeId: number): Promise<string> {
+  const r = await db.prepare(
+    `SELECT p.name AS node, u.name AS person, p.status, d.name AS dept FROM month_nodes c JOIN departments d ON d.id = c.dept_id
+       LEFT JOIN month_nodes p ON p.month_id = c.month_id AND p.node_id = c.parent_id LEFT JOIN users u ON u.id = p.manager_user_id
+     WHERE c.month_id = ? AND c.node_id = ?`,
+  ).bind(monthId, nodeId).first<{ node: string | null; person: string | null; status: string | null; dept: string }>();
+  if (!r?.node) return `after ${r?.dept ?? 'the department'} started`;
+  return `after ${r.person && r.person !== r.node ? `${r.node} (${r.person})` : r.node} submitted`;
+}
+
 async function turnOpenedWork(env: Env, monthId: number, nodeIds: number[]): Promise<void> {
   try {
     // In-app notification (the reliable signal; email may be filtered).
@@ -285,9 +349,14 @@ async function turnOpenedWork(env: Env, monthId: number, nodeIds: number[]): Pro
   try {
     if (!nodeIds.length || !(await mailOn(env.DB))) return;
     const rows = await all<NodeRow>(env.DB,
-      `${NODE_SELECT} AND mn.month_id = ? AND mn.node_id IN (SELECT value FROM json_each(?))`, monthId, JSON.stringify(nodeIds));
-    const ctx = await mailCtx(env.DB, rows);
-    await sendInGroups(env, rows.map((r) => nodeMail(env, r, turnOpened, ctx)));
+      `SELECT COALESCE(u.name, 'No person assigned') AS name, COALESCE(u.email, '') AS email, mn.status, m.period, m.deadline, mn.node_id, mn.month_id, mn.name AS node_name, ${SPLIT_NOW} AS baseline
+       FROM month_nodes mn JOIN months m ON m.id = mn.month_id LEFT JOIN users u ON u.id = mn.manager_user_id AND u.active = 1
+       WHERE mn.month_id = ? AND mn.node_id IN (SELECT value FROM json_each(?)) ORDER BY mn.name`, monthId, JSON.stringify(nodeIds));
+    const withMail = rows.filter((r) => r.email);
+    const ctx = await mailCtx(env.DB, withMail);
+    const ds = await sendInGroups(env, withMail.map((r) => nodeMail(env, r, turnOpened, ctx)));
+    const sent = new Set(withMail.filter((_r, i) => ds[i]?.result === 'sent').map((r) => r.node_id));
+    if (rows.length) await confirmToAdmins(env, rows, (r) => (!r.email ? 'no_email' : sent.has(r.node_id) ? 'sent' : 'failed'), await openedBy(env.DB, monthId, rows[0]!.node_id));
   } catch { /* email must not fail the request */ }
 }
 
@@ -350,6 +419,8 @@ const TARGET_SELECT = `SELECT u.name, COALESCE(u.email, '') AS email, mn.status,
   FROM month_nodes mn JOIN months m ON m.id = mn.month_id JOIN users u ON u.id = mn.manager_user_id
   WHERE ${HAS_TARGET} AND mn.month_id = ?`;
 
+const subjectOf = (r: NodeRow) => turnOpened({ name: r.name, period: r.period, nodeName: r.node_name, deadline: null, link: null }).subject;
+
 /** The list to check before sending: each person, their total and when their target was last emailed. */
 export async function targetMailList(env: Env, wanted: number | null): Promise<TargetMailList> {
   const months = await all<{ id: number; period: string }>(env.DB,
@@ -358,7 +429,7 @@ export async function targetMailList(env: Env, wanted: number | null): Promise<T
   const monthId = months.find((m) => m.id === wanted)?.id ?? months[0]?.id ?? null;
   if (monthId === null) return { months, monthId, rows: [] };
   const rows = await all<NodeRow>(env.DB, `${TARGET_SELECT} ORDER BY mn.dept_id, mn.name`, monthId);
-  const mails = rows.map((r) => ({ r, subject: turnOpened({ name: r.name, period: r.period, nodeName: r.node_name, deadline: null, link: null }).subject }));
+  const mails = rows.map((r) => ({ r, subject: subjectOf(r) }));
   const sent = await all<{ to_addr: string; subject: string; at: string }>(env.DB,
     `SELECT to_addr, subject, MAX(at) AS at FROM email_log WHERE result = 'sent' AND subject IN (SELECT value FROM json_each(?)) GROUP BY to_addr, subject`,
     JSON.stringify([...new Set(mails.map((x) => x.subject))]));
@@ -380,4 +451,15 @@ export async function sendTargetMails(env: Env, monthId: number, nodeIds: number
   const ds = await deliverAll(env, ready.map((r) => nodeMail(env, r, turnOpened, ctx)), send);
   await logAll(env, ds);
   return ready.map((r, i) => ({ nodeId: r.node_id, sent: ds[i]?.result === 'sent', reason: ds[i]?.result === 'sent' ? null : (ds[i]?.logged ?? 'failed').replace(/^failed:(smtp:)?/, '') }));
+}
+
+/** After "Send to everyone": one confirmation for all its groups. `since`: when it started; people without an email are listed too. */
+export async function confirmTargetMails(env: Env, monthId: number, nodeIds: number[], since: string, send: SmtpSend = sendSmtp): Promise<number> {
+  if (!(await copyEmails(env.DB)).length) return 0;
+  const rows = (await all<NodeRow>(env.DB,
+    `${TARGET_SELECT} AND (u.email IS NULL OR u.email = '' OR mn.node_id IN (SELECT value FROM json_each(?))) ORDER BY mn.dept_id, mn.name`, monthId, JSON.stringify(nodeIds)))
+    .filter((r) => totalOf(r.baseline) > 0);
+  const log = await all<{ to_addr: string; subject: string }>(env.DB, `SELECT DISTINCT to_addr, subject FROM email_log WHERE result = 'sent' AND at >= ?`, since);
+  const sent = new Set(log.map((x) => `${x.to_addr}\n${x.subject}`));
+  return confirmToAdmins(env, rows, (r) => (!r.email ? 'no_email' : sent.has(`${r.email}\n${subjectOf(r)}`) ? 'sent' : 'failed'), null, send);
 }

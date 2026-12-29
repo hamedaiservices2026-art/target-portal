@@ -370,7 +370,7 @@ function TemplateForm() {
 }
 
 type MailServer = { host: string; port: number; address: string };
-type MailDto = { on: boolean; configured: boolean; appUrl: boolean; withEmail: number; accounts: number; server: MailServer | null };
+type MailDto = { copy: string[]; on: boolean; configured: boolean; appUrl: boolean; withEmail: number; accounts: number; server: MailServer | null };
 
 const MAIL_ERRORS = ['mail_host', 'mail_port', 'mail_address', 'mail_password', 'mail_secret', 'mail_to', 'mail_none'] as const;
 /** The server answers with a code: said in plain words. */
@@ -454,6 +454,34 @@ function MailServerForm({ saved, onChange }: { saved: MailServer | null; onChang
 }
 
 /** Target emails: on/off, whether the mail service is set up, and each person's email from an Excel file. */
+/** Admin addresses that get a confirmation each time targets are emailed. */
+function MailCopyForm({ saved, onChange }: { saved: string[]; onChange: () => void }) {
+  useLang();
+  const [text, setText] = useState(saved.join(', '));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const emails = text.split(/[\s,;]+/).filter(Boolean);
+  async function save() {
+    setBusy(true); setErr(null); setMsg(null);
+    try {
+      const r = await api<{ emails: string[] }>('PUT', '/api/admin/mail/copy', { emails });
+      setText(r.emails.join(', ')); setMsg(r.emails.length ? tc('mailCopySaved', { n: r.emails.length }) : tc('mailCopyOff')); onChange();
+    } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
+  }
+  return (
+    <div class="mail-server" data-testid="mail-copy">
+      <h3>{tc('mailCopyTitle')}</h3>
+      <p class="muted small">{tc('mailCopyHelp')}</p>
+      <form class="mail-server-grid" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <label class="mail-copy-in">{tc('mailCopyTo')}<input type="text" dir="ltr" value={text} placeholder="admin1@example.com, admin2@example.com" data-testid="copy-emails" onInput={(e) => setText(e.currentTarget.value)} /></label>
+        <div class="toolbar"><button type="submit" class="btn primary" data-testid="copy-save" disabled={busy || emails.join().toLowerCase() === saved.join()}>{tc('save')}</button></div>
+      </form>
+      <Saver busy={busy} err={err} msg={msg} />
+    </div>
+  );
+}
+
 function MailForm() {
   useLang();
   const res = useResource<MailDto>('/api/admin/mail');
@@ -507,6 +535,7 @@ function MailForm() {
           <label class="btn">{tc('mailRead')}<input type="file" accept=".xlsx,.xlsm" hidden data-testid="mail-file" onChange={(e) => { void readEmails(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} /></label>
           <span class="muted small"> {tc('mailReadHelp')}</span>
           <MailServerForm saved={m.server} onChange={res.reload} />
+          <MailCopyForm saved={m.copy} onChange={res.reload} />
         </div>
       )}
       <Saver busy={busy} err={err ?? res.error} msg={msg} />
@@ -539,17 +568,20 @@ function SendTargets() {
     setErr(null); setMsg(null); setDone(0);
     let sent = 0;
     const failed: string[] = [];
+    let since = '';
     try {
       for (let i = 0; i < picked.length; i += MAIL_GROUP) {
         const part = picked.slice(i, i + MAIL_GROUP);
-        const r = await api<{ results: { nodeId: number; sent: boolean; reason: string | null }[] }>('POST', '/api/admin/mail/targets', { monthId: d!.monthId, nodeIds: part.map((x) => x.nodeId) });
+        const r = await api<{ at: string; results: { nodeId: number; sent: boolean; reason: string | null }[] }>('POST', '/api/admin/mail/targets', { monthId: d!.monthId, nodeIds: part.map((x) => x.nodeId) });
+        since ||= r.at;
         const by = new Map(r.results.map((x) => [x.nodeId, x]));
         for (const x of part) { if (by.get(x.nodeId)?.sent) sent++; else failed.push(x.name); }
         setDone(i + part.length);
         // The whole group failed: the mailbox has a problem or its hourly limit is reached, so stop here.
         if (r.results.length && r.results.every((x) => !x.sent)) { setErr(tc('tmStopped', { why: testReason(r.results[0]!.reason) })); break; }
       }
-      setMsg(tc('tmDone', { n: sent }) + (failed.length ? ` ${tc('tmFailed', { list: failed.slice(0, 10).join(', ') })}` : ''));
+      const copy = await api<{ to: number }>('POST', '/api/admin/mail/targets/confirm', { monthId: d!.monthId, nodeIds: picked.map((x) => x.nodeId), since }).catch(() => ({ to: 0 }));
+      setMsg(tc('tmDone', { n: sent }) + (copy.to ? ` ${tc('tmCopied', { n: copy.to })}` : '') + (failed.length ? ` ${tc('tmFailed', { list: failed.slice(0, 10).join(', ') })}` : ''));
     } catch (x) { setErr(mailErr(x)); } finally { setDone(null); res.reload(); }
   }
   return (
