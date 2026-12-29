@@ -749,3 +749,4 @@ td :is(.toolbar, .field) :is(input, select) { min-block-size: 32px; padding: 4px
 .mail-server-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 14px; align-items: end; margin-block: 10px; }
 .mail-server-grid label { display: grid; gap: 4px; font-size: 13px; }
 .mail-server-grid input, .mail-server-grid select { inline-size: 100%; }
+.cy-table.tm-table :is(th, td):not(.num) { text-align: start; }

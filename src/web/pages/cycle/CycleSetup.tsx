@@ -8,8 +8,8 @@ import type { DepartmentDto, UserDto } from '../../../worker/services/masters';
 import type { RulesSettings } from '../../../worker/services/rulesSettings';
 import { api, ApiError } from '../../api';
 import { ConfirmButton, errText, PageHead, useResource } from '../../components/AdminBits';
-import { fmtDateTime } from '../../format';
-import { useLang } from '../../i18n';
+import { fmtDateTime, fmtPeriod } from '../../format';
+import { fmtNum, useLang } from '../../i18n';
 import { tc } from '../../cycle/i18n';
 import { useAsync } from '../../cycle/load';
 import { Section, WS_LABEL } from '../../cycle/ui';
@@ -514,6 +514,86 @@ function MailForm() {
   );
 }
 
+type TargetMails = { months: { id: number; period: string }[]; monthId: number | null; rows: { nodeId: number; name: string; nodeName: string; email: string | null; total: number; sentAt: string | null }[] };
+const MAIL_GROUP = 10;
+
+/** Email their target of a month to everyone who has it: the list is checked first, nothing is sent before "Send". */
+function SendTargets() {
+  const [lang] = useLang();
+  const [open, setOpen] = useState(false);
+  const [month, setMonth] = useState<number | null>(null);
+  const res = useResource<TargetMails>(open ? `/api/admin/mail/targets${month ? `?month=${month}` : ''}` : null);
+  const [off, setOff] = useState<Set<number>>(new Set());
+  const [done, setDone] = useState<number | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const d = res.data;
+  // Ticked at first: everyone with an address who was not emailed yet.
+  useEffect(() => { setOff(new Set((d?.rows ?? []).filter((r) => r.sentAt).map((r) => r.nodeId))); }, [d]);
+  const rows = d?.rows ?? [];
+  const picked = rows.filter((r) => r.email && !off.has(r.nodeId));
+  const noMail = rows.filter((r) => !r.email).length;
+  const running = done !== null;
+  const flip = (id: number) => setOff((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  async function sendAll() {
+    setErr(null); setMsg(null); setDone(0);
+    let sent = 0;
+    const failed: string[] = [];
+    try {
+      for (let i = 0; i < picked.length; i += MAIL_GROUP) {
+        const part = picked.slice(i, i + MAIL_GROUP);
+        const r = await api<{ results: { nodeId: number; sent: boolean; reason: string | null }[] }>('POST', '/api/admin/mail/targets', { monthId: d!.monthId, nodeIds: part.map((x) => x.nodeId) });
+        const by = new Map(r.results.map((x) => [x.nodeId, x]));
+        for (const x of part) { if (by.get(x.nodeId)?.sent) sent++; else failed.push(x.name); }
+        setDone(i + part.length);
+        // The whole group failed: the mailbox has a problem or its hourly limit is reached, so stop here.
+        if (r.results.length && r.results.every((x) => !x.sent)) { setErr(tc('tmStopped', { why: testReason(r.results[0]!.reason) })); break; }
+      }
+      setMsg(tc('tmDone', { n: sent }) + (failed.length ? ` ${tc('tmFailed', { list: failed.slice(0, 10).join(', ') })}` : ''));
+    } catch (x) { setErr(mailErr(x)); } finally { setDone(null); res.reload(); }
+  }
+  return (
+    <Section title={tc('tmTitle')}>
+      <p class="muted small">{tc('tmHelp')}</p>
+      {!open && <button type="button" class="btn" data-testid="tm-open" onClick={() => setOpen(true)}>{tc('tmOpen')}</button>}
+      {open && d && (
+        <div data-testid="tm-form">
+          {rows.length === 0 && <p class="muted">{tc('tmNone')}</p>}
+          {rows.length > 0 && (
+            <>
+              <div class="toolbar">
+                <label>{tc('targetMonth')} <select value={d.monthId ?? ''} disabled={running} data-testid="tm-month" onChange={(e) => { setMsg(null); setErr(null); setMonth(Number(e.currentTarget.value)); }}>
+                  {d.months.map((m) => <option key={m.id} value={m.id}>{fmtPeriod(m.period, lang)}</option>)}
+                </select></label>
+                <ConfirmButton label={tc('tmSend', { n: picked.length })} question={tc('tmAsk', { n: picked.length })} yesLabel={tc('tmYes')} danger={false} testId="tm-send" disabled={running || !picked.length} onConfirm={() => void sendAll()} />
+                <button type="button" class="btn link" disabled={running} onClick={() => setOff(new Set())}>{tc('tmAll')}</button>
+                <button type="button" class="btn link" disabled={running} onClick={() => setOff(new Set(rows.map((r) => r.nodeId)))}>{tc('tmNobody')}</button>
+                {running && <span role="status">{tc('tmRunning', { n: done, of: picked.length })}</span>}
+              </div>
+              {noMail > 0 && <p class="small warn-text" data-testid="tm-no-mail">{tc('tmNoMail', { n: noMail })}</p>}
+              <TableWrap class="cy-tall">
+                <table class="ad-table cy-table tm-table" data-testid="tm-table">
+                  <thead><tr><th>{tc('tmPick')}</th><th>{tc('tmName')}</th><th>{tc('tmNode')}</th><th>{tc('urEmail')}</th><th class="num">{tc('target')}</th><th>{tc('tmSent')}</th></tr></thead>
+                  <tbody>{rows.map((r) => (
+                    <tr key={r.nodeId}>
+                      <td><input type="checkbox" aria-label={r.name} checked={!!r.email && !off.has(r.nodeId)} disabled={running || !r.email} onChange={() => flip(r.nodeId)} /></td>
+                      <td>{r.name}</td><td>{r.nodeName}</td>
+                      <td>{r.email ? <bdi>{r.email}</bdi> : <span class="warn-text">{tc('tmNoAddr')}</span>}</td>
+                      <td class="num">{fmtNum(r.total)}</td>
+                      <td>{r.sentAt ? fmtDateTime(r.sentAt, lang) : <span class="muted">{tc('tmNotYet')}</span>}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </TableWrap>
+            </>
+          )}
+        </div>
+      )}
+      <Saver busy={false} err={err ?? res.error} msg={msg} />
+    </Section>
+  );
+}
+
 export function CycleSetup() {
   useLang();
   return (
@@ -525,6 +605,7 @@ export function CycleSetup() {
       <Oz8RatesForm />
       <CdRoles />
       <MailForm />
+      <SendTargets />
       <BrandForm />
       <TemplateForm />
     </section>

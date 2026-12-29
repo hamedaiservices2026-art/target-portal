@@ -8,7 +8,10 @@ import { departmentComplete, deadlineReminder, turnOpened, type Lang } from './e
 export type MailMsg = { to: string; subject: string; text: string; html: string };
 export type MailResult = 'sent' | 'logged' | 'failed';
 
+/** Messages in one go. */
 const MAX_PER_RUN = 30;
+/** Messages in one piece of work: a mailbox takes many over a few connections; the web services take one request each. */
+const MAX_SMTP_PER_JOB = 300;
 
 type Delivery = { to: string; subject: string; result: MailResult; logged: string };
 
@@ -155,6 +158,12 @@ export async function sendMailBatch(env: Env, msgs: MailMsg[], send: SmtpSend = 
   } catch { /* never fail the caller */ }
 }
 
+/** A long list, one group after the other. */
+async function sendInGroups(env: Env, msgs: MailMsg[]): Promise<void> {
+  const max = (await mailServer(env)) ? MAX_SMTP_PER_JOB : MAX_PER_RUN;
+  for (let i = 0; i < Math.min(msgs.length, max); i += MAX_PER_RUN) await sendMailBatch(env, msgs.slice(i, Math.min(i + MAX_PER_RUN, max)));
+}
+
 /**
  * Notifications are fire-and-forget after the commit: with a deferrer
  * (waitUntil) the response does not wait for email; without one (tests,
@@ -237,12 +246,11 @@ async function turnOpenedWork(env: Env, monthId: number, nodeIds: number[]): Pro
     ).bind(new Date().toISOString(), monthId, JSON.stringify(nodeIds)).run();
   } catch { /* notifications must not fail the request */ }
   try {
-    const ids = nodeIds.slice(0, MAX_PER_RUN);
-    if (!ids.length || !(await mailOn(env.DB))) return;
+    if (!nodeIds.length || !(await mailOn(env.DB))) return;
     const rows = await all<NodeRow>(env.DB,
-      `${NODE_SELECT} AND mn.month_id = ? AND mn.node_id IN (${ids.map(() => '?').join(',')})`, monthId, ...ids);
+      `${NODE_SELECT} AND mn.month_id = ? AND mn.node_id IN (SELECT value FROM json_each(?))`, monthId, JSON.stringify(nodeIds));
     const grpOf = await packGroups(env.DB);
-    await sendMailBatch(env, rows.map((r) => nodeMail(env, r, turnOpened, grpOf)));
+    await sendInGroups(env, rows.map((r) => nodeMail(env, r, turnOpened, grpOf)));
   } catch { /* email must not fail the request */ }
 }
 
@@ -282,12 +290,59 @@ export async function sendDeadlineReminders(db: D1Database, env: Env, now: Date)
     if (!(await mailOn(db))) return 0;
     const tomorrow = new Date(now.getTime() + (3 + 24) * 3600_000).toISOString().slice(0, 10);
     const rows = await all<NodeRow>(db,
-      `${NODE_SELECT} AND mn.status = 'in_progress' AND m.deadline = ? LIMIT ${MAX_PER_RUN}`, tomorrow);
+      `${NODE_SELECT} AND mn.status = 'in_progress' AND m.deadline = ? LIMIT ${MAX_SMTP_PER_JOB}`, tomorrow);
     const grpOf = await packGroups(db);
-    await sendMailBatch(env, rows.map((r) => nodeMail(env, r, deadlineReminder, grpOf)));
+    await sendInGroups(env, rows.map((r) => nodeMail(env, r, deadlineReminder, grpOf)));
     return rows.length;
   } catch (e) {
     await recordError(env, { source: 'job', place: 'Deadline reminders', error: e });
     return 0;
   }
+}
+
+// ---------- "Send the targets to everyone" (Admin › Cycle setup) ----------
+
+export type TargetMailRow = { nodeId: number; name: string; nodeName: string; email: string | null; total: number; sentAt: string | null };
+export type TargetMailList = { months: { id: number; period: string }[]; monthId: number | null; rows: TargetMailRow[] };
+/** People emailed by one request; the page sends the list in groups of this size. */
+export const TARGET_MAIL_GROUP = 10;
+
+/** Everyone who has their target of the month: their turn opened, whether or not they submitted since. */
+const HAS_TARGET = `u.active = 1 AND u.deleted_at IS NULL AND mn.status IN ('in_progress', 'submitted') AND mn.baseline_json IS NOT NULL`;
+const TARGET_SELECT = `SELECT u.name, COALESCE(u.email, '') AS email, u.lang, m.period, m.deadline, mn.node_id, mn.month_id, mn.name AS node_name, mn.baseline_json AS baseline
+  FROM month_nodes mn JOIN months m ON m.id = mn.month_id JOIN users u ON u.id = mn.manager_user_id
+  WHERE ${HAS_TARGET} AND mn.month_id = ?`;
+const totalOf = (r: NodeRow, grpOf: Map<string, string>) => targetSummary(r.baseline, grpOf).at(-1)?.cases ?? 0;
+
+/** The list to check before sending: each person, their total and when their target was last emailed. */
+export async function targetMailList(env: Env, wanted: number | null): Promise<TargetMailList> {
+  const months = await all<{ id: number; period: string }>(env.DB,
+    `SELECT m.id, m.period FROM months m WHERE EXISTS (SELECT 1 FROM month_nodes mn JOIN users u ON u.id = mn.manager_user_id WHERE mn.month_id = m.id AND ${HAS_TARGET})
+     ORDER BY m.period DESC LIMIT 24`);
+  const monthId = months.find((m) => m.id === wanted)?.id ?? months[0]?.id ?? null;
+  if (monthId === null) return { months, monthId, rows: [] };
+  const [rows, grpOf] = await Promise.all([all<NodeRow>(env.DB, `${TARGET_SELECT} ORDER BY mn.dept_id, mn.name`, monthId), packGroups(env.DB)]);
+  const mails = rows.map((r) => ({ r, subject: nodeMail(env, r, turnOpened, grpOf).subject }));
+  const sent = await all<{ to_addr: string; subject: string; at: string }>(env.DB,
+    `SELECT to_addr, subject, MAX(at) AS at FROM email_log WHERE result = 'sent' AND subject IN (SELECT value FROM json_each(?)) GROUP BY to_addr, subject`,
+    JSON.stringify([...new Set(mails.map((x) => x.subject))]));
+  const when = new Map(sent.map((x) => [`${x.to_addr}\n${x.subject}`, x.at]));
+  return {
+    months, monthId,
+    rows: mails.map(({ r, subject }) => ({
+      nodeId: r.node_id, name: r.name, nodeName: r.node_name, email: r.email || null, total: totalOf(r, grpOf), sentAt: when.get(`${r.email}\n${subject}`) ?? null,
+    })).filter((r) => r.total > 0),
+  };
+}
+
+/** Emails their target to these people now (at most TARGET_MAIL_GROUP) and says how each one went. */
+export async function sendTargetMails(env: Env, monthId: number, nodeIds: number[], send: SmtpSend = sendSmtp): Promise<{ nodeId: number; sent: boolean; reason: string | null }[]> {
+  const [rows, grpOf] = await Promise.all([
+    all<NodeRow>(env.DB, `${TARGET_SELECT} AND u.email IS NOT NULL AND u.email <> '' AND mn.node_id IN (SELECT value FROM json_each(?))`, monthId, JSON.stringify(nodeIds)),
+    packGroups(env.DB),
+  ]);
+  const ready = rows.filter((r) => totalOf(r, grpOf) > 0);
+  const ds = await deliverAll(env, ready.map((r) => nodeMail(env, r, turnOpened, grpOf)), send);
+  await logAll(env, ds);
+  return ready.map((r, i) => ({ nodeId: r.node_id, sent: ds[i]?.result === 'sent', reason: ds[i]?.result === 'sent' ? null : (ds[i]?.logged ?? 'failed').replace(/^failed:(smtp:)?/, '') }));
 }

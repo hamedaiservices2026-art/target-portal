@@ -41,35 +41,46 @@ const sum = (i: TurnInfo, title: string, ar: boolean) => (i.summary?.length
   ? { title, rows: i.summary.map((r): [string, string] => [ar ? AR_CAT[r.label] ?? r.label : r.label, `${fmt(r.cases)}${ar ? ' كرتون' : ' cases'}`]) }
   : undefined);
 
+/** "2027-01" as "January 2027" / "يناير 2027". */
+export function monthName(period: string, lang: Lang): string {
+  const d = new Date(`${period}-01T00:00:00Z`);
+  if (!/^\d{4}-\d{2}$/.test(period) || Number.isNaN(d.getTime())) return period;
+  return new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG-u-ca-gregory-nu-latn' : 'en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(d);
+}
+
 export function turnOpened(i: TurnInfo): Mail {
+  const en = monthName(i.period, 'en');
+  const ar = monthName(i.period, 'ar');
   return compose(i.lang ?? 'en',
     {
-      subject: `Your turn: ${i.nodeName} (${i.period})`,
-      lines: [`Hello ${i.name},`, `Your ${i.period} target is ready: ${i.nodeName}. Please review it, distribute it and submit it before the deadline.`, ...(i.deadline ? [`Deadline to finalize: ${i.deadline}`] : [])],
+      subject: `${en} target: ${i.nodeName}`,
+      lines: [`Hello ${i.name},`, `Your ${en} target is ready: ${i.nodeName}. Please review it, distribute it and submit it before the deadline.`, ...(i.deadline ? [`Deadline to finalize: ${i.deadline}`] : [])],
       linkLabel: 'Open my target',
-      summary: sum(i, `Your target for ${i.period}`, false),
+      summary: sum(i, `Your target for ${en}`, false),
     },
     {
-      subject: `دورك الآن: ${i.nodeName} (${i.period})`,
-      lines: [`مرحباً ${i.name}،`, `هدف ${i.period} جاهز: ${i.nodeName}. يرجى مراجعته وتوزيعه وإرساله قبل الموعد النهائي.`, ...(i.deadline ? [`الموعد النهائي للاعتماد: ${i.deadline}`] : [])],
+      subject: `هدف ${ar}: ${i.nodeName}`,
+      lines: [`مرحباً ${i.name}،`, `هدف ${ar} جاهز: ${i.nodeName}. يرجى مراجعته وتوزيعه وإرساله قبل الموعد النهائي.`, ...(i.deadline ? [`الموعد النهائي للاعتماد: ${i.deadline}`] : [])],
       linkLabel: 'فتح هدفي',
-      summary: sum(i, `هدفك لشهر ${i.period}`, true),
+      summary: sum(i, `هدفك لشهر ${ar}`, true),
     }, i.link);
 }
 
 export function deadlineReminder(i: TurnInfo): Mail {
+  const en = monthName(i.period, 'en');
+  const ar = monthName(i.period, 'ar');
   return compose(i.lang ?? 'en',
     {
-      subject: `Reminder: ${i.nodeName} due tomorrow (${i.period})`,
-      lines: [`Hello ${i.name},`, `${i.nodeName}, period ${i.period}, is still in progress.`, ...(i.deadline ? [`Deadline: ${i.deadline} (tomorrow)`] : [])],
+      subject: `Reminder: ${en} target due tomorrow: ${i.nodeName}`,
+      lines: [`Hello ${i.name},`, `The ${en} target of ${i.nodeName} is still in progress.`, ...(i.deadline ? [`Deadline: ${i.deadline} (tomorrow)`] : [])],
       linkLabel: 'Open my target',
-      summary: sum(i, `Your target for ${i.period}`, false),
+      summary: sum(i, `Your target for ${en}`, false),
     },
     {
-      subject: `تذكير: ${i.nodeName} تنتهي غداً (${i.period})`,
-      lines: [`مرحباً ${i.name}،`, `${i.nodeName}، الفترة ${i.period}، لم تكتمل بعد.`, ...(i.deadline ? [`الموعد النهائي: ${i.deadline} (غداً)`] : [])],
+      subject: `تذكير: هدف ${ar} ينتهي غداً: ${i.nodeName}`,
+      lines: [`مرحباً ${i.name}،`, `هدف ${ar} لـ ${i.nodeName} لم يكتمل بعد.`, ...(i.deadline ? [`الموعد النهائي: ${i.deadline} (غداً)`] : [])],
       linkLabel: 'فتح هدفي',
-      summary: sum(i, `هدفك لشهر ${i.period}`, true),
+      summary: sum(i, `هدفك لشهر ${ar}`, true),
     }, i.link);
 }
 
