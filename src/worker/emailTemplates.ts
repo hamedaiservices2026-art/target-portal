@@ -8,7 +8,9 @@ export function esc(v: string): string {
 
 /** A target by pack (rows) and by the people or routes right below (columns). Group rows are category totals. */
 export type TargetTable = { by: string; cols: { label: string; sub: string }[]; rows: { label: string; group: boolean; total: number; cells: number[] }[] };
-type Part = { subject: string; lines: string[]; linkLabel: string; table?: { title: string; t: TargetTable } };
+/** A plain list with a heading; `bad` rows are marked in red. */
+type List = { head: string[]; numCol: number; rows: { cells: string[]; bad: boolean }[] };
+type Part = { subject: string; lines: string[]; linkLabel: string; list?: List; table?: { title: string; t: TargetTable } };
 
 const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
 
@@ -23,13 +25,22 @@ function tableHtml(t: TargetTable): string {
   return `<div style="overflow-x:auto"><table border="1" cellspacing="0" cellpadding="5" style="border-collapse:collapse;border-color:#ccd5e3;font-size:13px;margin:0 0 14px">${head}${rows.join('')}</table></div>`;
 }
 
+function listHtml(l: List): string {
+  const al = (i: number) => (i === l.numCol ? ' align="right"' : ' align="left"');
+  const head = `<tr bgcolor="#0b4ea2" style="color:#fff">${l.head.map((h, i) => `<th${al(i)}>${esc(h)}</th>`).join('')}</tr>`;
+  const rows = l.rows.map((r) => `<tr${r.bad ? ' style="color:#c62f2f;font-weight:bold"' : ''}>${r.cells.map((c, i) => `<td${al(i)}>${esc(c)}</td>`).join('')}</tr>`);
+  return `<div style="overflow-x:auto"><table border="1" cellspacing="0" cellpadding="5" style="border-collapse:collapse;border-color:#ccd5e3;font-size:13px;margin:0 0 14px">${head}${rows.join('')}</table></div>`;
+}
+
 function compose(p: Part, link: string | null): Mail {
   const text = [
     ...p.lines,
+    ...(p.list ? p.list.rows.map((r) => `  ${r.cells.join(' | ')}`) : []),
     ...(p.table ? [p.table.title, ...tableText(p.table.t)] : []),
     ...(link ? [`${p.linkLabel}: ${link}`] : []),
   ].join('\n');
   const html = `<div lang="en" style="font-family:Arial,sans-serif;font-size:14px">${p.lines.map((x) => `<p>${esc(x)}</p>`).join('')}${
+    p.list ? listHtml(p.list) : ''}${
     p.table ? `<p><b>${esc(p.table.title)}</b></p>${tableHtml(p.table.t)}` : ''}${
     link ? `<p><a href="${esc(link)}" style="display:inline-block;padding:10px 18px;background:#0b4ea2;color:#fff;border-radius:6px;text-decoration:none;font-weight:bold">${esc(p.linkLabel)}</a></p>` : ''}</div>`;
   return { subject: p.subject, text, html };
@@ -68,6 +79,30 @@ export function deadlineReminder(i: TurnInfo): Mail {
     lines: [`Hello ${i.name},`, `The ${month} target of ${i.nodeName} is still in progress.`, ...(i.deadline ? [`Deadline: ${i.deadline} (tomorrow)`] : [])],
     linkLabel: 'Open my target',
     table: tableOf(i, month),
+  }, i.link);
+}
+
+export type SentRow = { name: string; nodeName: string; email: string | null; total: number; status: 'sent' | 'failed' | 'no_email' };
+export type SentInfo = { period: string; from: string | null; rows: SentRow[]; table: TargetTable | null; link: string | null };
+const SENT_LABEL = { sent: 'Sent', failed: 'NOT sent', no_email: 'NOT sent: no email address' } as const;
+
+/** To the admins: who was emailed their target, who was not, and the numbers. `from`: who submitted; null: "Send to everyone". */
+export function targetsSent(i: SentInfo): Mail {
+  const month = monthName(i.period);
+  const sent = i.rows.filter((r) => r.status === 'sent').length;
+  return compose({
+    subject: `${month} targets emailed: ${sent} of ${i.rows.length}${i.from ? `, ${i.from}` : ''}`,
+    lines: [
+      'Hello,',
+      i.from ? `The ${month} target moved to the next level ${i.from}.` : `The ${month} targets were sent from "Send the targets to everyone".`,
+      sent === i.rows.length ? `All ${sent} people below were emailed their target.` : `${sent} of ${i.rows.length} people were emailed their target. Please check the ones in red.`,
+    ],
+    linkLabel: 'Open the portal',
+    list: {
+      head: ['Name', 'Target of', 'Email', 'Target (cases)', 'Status'], numCol: 3,
+      rows: i.rows.map((r) => ({ cells: [r.name, r.nodeName, r.email ?? '', fmt(r.total), SENT_LABEL[r.status]], bad: r.status !== 'sent' })),
+    },
+    table: i.table ? { title: `The ${month} target they received, in cases, by pack`, t: i.table } : undefined,
   }, i.link);
 }
 

@@ -54,6 +54,15 @@ test('admin opens a cycle, saves the rules, and reads the reports', async ({ pag
   await mail.getByTestId('smtp-remove').click();
   await mail.locator('.confirm').getByRole('button').first().click();
   await expect(mail).toContainText('The mail service is not set up yet');
+  // The admins' confirmation: more than one address, a wrong one is refused.
+  const copy = page.getByTestId('mail-copy');
+  await copy.getByTestId('copy-emails').fill('one@example.com, wrong');
+  await copy.getByTestId('copy-save').click();
+  await expect(copy.getByRole('alert')).toBeVisible();
+  await copy.getByTestId('copy-emails').fill('one@example.com, two@example.com');
+  await copy.getByTestId('copy-save').click();
+  await expect(copy.getByRole('status')).toContainText('2 addresses');
+  await expect(copy.getByTestId('copy-save')).toBeDisabled();
   // The targets to everyone: the list first, with who has no email address; sending needs a mail service.
   await page.getByTestId('tm-open').click();
   const everyone = page.getByTestId('tm-form');

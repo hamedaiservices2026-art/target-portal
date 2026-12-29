@@ -1,22 +1,23 @@
 // Admin › Cycle setup › Emails: turn the target emails on or off, see whether
 // the mail service is set up, and load each person's email address.
 import { all, batch, one } from '../db';
-import { mailReady, sendTargetMails, TARGET_MAIL_GROUP } from '../email';
+import { confirmTargetMails, copyEmails, mailReady, saveCopyEmails, sendTargetMails, TARGET_MAIL_GROUP } from '../email';
 import type { Env } from '../index';
 import { mailServerDto, type MailServerDto } from './mailServer';
 import { auditStatement } from './audit';
 import { bad, type Obj } from './masters';
 
-export type MailStatus = { on: boolean; configured: boolean; appUrl: boolean; withEmail: number; accounts: number; server: MailServerDto };
+export type MailStatus = { on: boolean; configured: boolean; appUrl: boolean; withEmail: number; accounts: number; server: MailServerDto; copy: string[] };
 
 export async function mailStatus(db: D1Database, env: Env): Promise<MailStatus> {
-  const [r, n, configured, server] = await Promise.all([
+  const [r, n, configured, server, copy] = await Promise.all([
     one<{ value: string }>(db, `SELECT value FROM settings WHERE key = 'mail_on'`),
     one<{ a: number; e: number }>(db, `SELECT COUNT(*) AS a, SUM(CASE WHEN email IS NOT NULL AND email <> '' THEN 1 ELSE 0 END) AS e FROM users WHERE deleted_at IS NULL AND active = 1`),
     mailReady(env),
     mailServerDto(db),
+    copyEmails(db),
   ]);
-  return { on: r?.value !== '0', configured, server, appUrl: !!env.APP_URL, withEmail: n?.e ?? 0, accounts: n?.a ?? 0 };
+  return { on: r?.value !== '0', configured, server, copy, appUrl: !!env.APP_URL, withEmail: n?.e ?? 0, accounts: n?.a ?? 0 };
 }
 
 export async function setMailOn(db: D1Database, actorId: number, body: Obj): Promise<{ on: boolean }> {
@@ -35,10 +36,32 @@ export async function mailTargets(db: D1Database, env: Env, actorId: number, bod
   if (typeof monthId !== 'number' || !Number.isInteger(monthId)) throw bad('monthId must be a number');
   if (!ids.length || ids.length > TARGET_MAIL_GROUP || !ids.every((x) => typeof x === 'number' && Number.isInteger(x))) throw bad(`nodeIds: 1 to ${TARGET_MAIL_GROUP} numbers`);
   if (!(await mailReady(env))) throw bad('mail_none');
+  const at = new Date().toISOString();
   const results = await sendTargetMails(env, monthId, ids as number[]);
   const sent = results.filter((r) => r.sent).length;
   await auditStatement(db, actorId, 'mail.targets', { monthId }, { sent, failed: results.length - sent }).run();
-  return { results };
+  return { results, at };
+}
+
+/** body: {monthId, nodeIds, since}: the confirmation to the admins' addresses once every group was sent. */
+export async function confirmTargets(env: Env, body: Obj): Promise<{ to: number }> {
+  const { monthId, nodeIds, since } = body;
+  if (typeof monthId !== 'number' || !Number.isInteger(monthId)) throw bad('monthId must be a number');
+  if (!Array.isArray(nodeIds) || !nodeIds.length || nodeIds.length > 5000 || !nodeIds.every((x) => typeof x === 'number' && Number.isInteger(x))) throw bad('nodeIds must be a list of numbers');
+  if (typeof since !== 'string' || !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(since)) throw bad('since must be a time');
+  return { to: await confirmTargetMails(env, monthId, nodeIds as number[], since) };
+}
+
+const MAX_COPY = 10;
+/** body: {emails}: the addresses that get a confirmation each time targets are emailed; empty: none. */
+export async function setCopyEmails(db: D1Database, actorId: number, body: Obj): Promise<{ emails: string[] }> {
+  if (!Array.isArray(body.emails) || !body.emails.every((x) => typeof x === 'string')) throw bad('emails must be a list of addresses');
+  const emails = [...new Set((body.emails as string[]).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+  if (emails.length > MAX_COPY) throw bad(`at most ${MAX_COPY} addresses`);
+  const wrong = emails.find((x) => x.length > 254 || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x));
+  if (wrong) throw bad(`not an email address: ${wrong.slice(0, 100)}`);
+  await batch(db, [saveCopyEmails(db, emails), auditStatement(db, actorId, 'mail.copy', {}, { emails })]);
+  return { emails };
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

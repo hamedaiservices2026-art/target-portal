@@ -26,7 +26,7 @@ import { syncPackSort, syncPackSortOnce } from '../services/packOrder';
 import { mergePacksOnce } from '../services/packMerge';
 import { removeMailServer, setMailServer, testMailServer } from '../services/mailServer';
 import { targetMailList } from '../email';
-import { mailStatus, mailTargets, setMailOn, setUserEmails } from '../services/mailSettings';
+import { confirmTargets, mailStatus, mailTargets, setCopyEmails, setMailOn, setUserEmails } from '../services/mailSettings';
 
 const cycle = new Hono<AppEnv>();
 // Merged packs in the stored data (once): before anything is read.
@@ -55,6 +55,8 @@ cycle.put('/api/admin/mail/server', h(async (c, db, me, body) => c.json(await se
 cycle.delete('/api/admin/mail/server', h(async (c, db, me) => c.json(await removeMailServer(db, me))));
 cycle.get('/api/admin/mail/targets', h(async (c) => c.json(await targetMailList(c.env, Number(c.req.query('month')) || null))));
 cycle.post('/api/admin/mail/targets', h(async (c, db, me, body) => c.json(await mailTargets(db, c.env, me, await body()))));
+cycle.post('/api/admin/mail/targets/confirm', h(async (c, _db, _me, body) => c.json(await confirmTargets(c.env, await body()))));
+cycle.put('/api/admin/mail/copy', h(async (c, db, me, body) => c.json(await setCopyEmails(db, me, await body()))));
 cycle.post('/api/admin/mail/test', h(async (c, _db, _me, body) => c.json(await testMailServer(c.env, await body()))));
 cycle.get('/api/admin/route-groups/:ws', h(async (c, db) => c.json(await readRouteGroups(db, ws(c)))));
 cycle.put('/api/admin/route-groups/:ws', h(async (c, db, me, body) => c.json(await saveRouteGroups(db, me, ws(c), undefined, await body()))));
