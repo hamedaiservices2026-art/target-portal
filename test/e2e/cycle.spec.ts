@@ -396,6 +396,7 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   ].map((r) => r.map((value) => (value === null ? null : { value })))).toBuffer();
   await page.getByTestId('rg-file').setInputFiles({ name: 'groups.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: gx });
   await page.getByTestId('rg-save').click();
+  await expect(page.getByTestId('rg-save')).toHaveCount(0);
   await expect(page.getByTestId('rg-summary')).toContainText('G_TS');
   const [gdl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('rg-download').click()]);
   const gfile = testInfo.outputPath('groups-total.xlsx');
@@ -418,6 +419,7 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await page.getByTestId('rg-assign').click();
   await expect(page.getByTestId('rg-group-routes')).toContainText('314023');
   await page.getByTestId('rg-save').click();
+  await expect(page.getByTestId('rg-save')).toHaveCount(0);
   await expect(page.getByTestId('rg-summary')).toContainText('G_NEW');
   await expect(page.getByTestId('rg-summary')).not.toContainText('G_CITY');
   // Delete a group, then edit a route in the table view.
@@ -459,6 +461,7 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await page.getByTestId('rg-assign').click();
   await expect(page.getByTestId('rg-group-routes')).toContainText('314023');
   await page.getByTestId('rg-save').click();
+  await expect(page.getByTestId('rg-save')).toHaveCount(0);
   await expect(page.getByTestId('rg-summary')).toContainText('C_DAMMAM');
   await expect(page.getByTestId('rg-summary')).toContainText('M_LF');
   await expect(page.getByTestId('rg-no-group')).toHaveCount(0);
@@ -475,6 +478,7 @@ test('the whole cycle: CD splits and submits, Admin calculates and sends, the He
   await expect(page.getByTestId('rg-group-routes')).toContainText('314023');
   await expect(page.getByTestId('rg-new-headers')).toHaveCount(0);
   await page.getByTestId('rg-save').click();
+  await expect(page.getByTestId('rg-save')).toHaveCount(0);
   await expect(page.getByTestId('rg-summary')).toContainText('L_ONE');
   // Shift: Admin sends the split back to the CD after the send to the Heads; the CD lands on the split by department.
   await page.goto(`/admin/cycle/ops/${P}`);
