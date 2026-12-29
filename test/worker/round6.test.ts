@@ -153,8 +153,8 @@ describe('Hierarchy replace and delete', () => {
     const rows = [{ head: 'MT', manager: 'New Manager', supervisor: 'Sup', route: 'R1', ds: 'MT' }];
     const pre = await json(await api('POST', '/admin/hierarchy/sync/preview', admin, { rows, workspace: 'ops', replace: true }));
     expect(pre.problems).toEqual([]);
-    expect(pre.removed).toEqual([{ deptId: dup, name: 'MT-LF' }]);
-    expect(pre.replacing).toEqual({ nodes: 3, routes: 1 });
+    expect(pre.removed).toEqual([{ deptId: dup, name: 'MT-LF', sent: [] }]);
+    expect(pre.replacing).toEqual({ nodes: 2, routes: 1 }); // Old Manager and the MT-LF Head; MT stays
     const r = await api('POST', '/admin/hierarchy/sync/apply', admin, { rows, workspace: 'ops', replace: true });
     expect(r.status, await r.clone().text()).toBe(200);
     expect(await all(env.DB, `SELECT n.name, n.manager_user_id AS u FROM nodes n ORDER BY n.id`)).toEqual([
@@ -170,6 +170,67 @@ describe('Hierarchy replace and delete', () => {
     expect(await one(env.DB, `SELECT ops_dept_id AS o FROM departments WHERE id = ?`, ka)).toEqual({ o: null });
     expect(await json(await api('POST', '/admin/hierarchy/delete-all', admin, { workspace: 'ka' }))).toEqual({ heads: 1 });
     expect(await one(env.DB, `SELECT COUNT(*) AS n FROM departments`)).toEqual({ n: 0 });
+  });
+});
+
+describe('Hierarchy upload: add new only, update and add, start over', () => {
+  let admin = ''; let mt = 0; let other = 0; let adminId = 0;
+  const id: Record<string, number> = {};
+  const row = (manager: string, supervisor: string, route: string, head = 'MT') => ({ head, manager, supervisor, route, ds: '' });
+  const apply = (mode: string, rows: unknown[], extra = {}) => api('POST', '/admin/hierarchy/sync/apply', admin, { rows, workspace: 'ops', mode, ...extra });
+  const where = () => all<{ r: string; n: string }>(env.DB, `SELECT l.route_code AS r, n.name AS n FROM leaves l JOIN nodes n ON n.id = l.node_id ORDER BY 1`);
+  beforeEach(async () => {
+    for (const t of ['notifications', 'head_approvals', 'cycles', 'audit', 'dept_channels', 'month_leaves', 'month_files', 'month_nodes', 'month_depts', 'months',
+      'leaves', 'nodes', 'departments', 'sessions', 'login_failures', 'user_roles', 'users']) await run(env.DB, `DELETE FROM ${t}`);
+    adminId = await addUser('admin', 'admin');
+    admin = await login('admin');
+    mt = (await run(env.DB, `INSERT INTO departments(code, name, workspace) VALUES ('MT', 'MT', 'ops')`)).lastRowId;
+    other = (await run(env.DB, `INSERT INTO departments(code, name, workspace) VALUES ('NR', 'NR', 'ops')`)).lastRowId;
+    await run(env.DB, `INSERT INTO nodes(dept_id, parent_id, name) VALUES (?, NULL, 'NR')`, other);
+    const node = async (name: string, parent: number | null) => { id[name] = (await run(env.DB, `INSERT INTO nodes(dept_id, parent_id, name, manager_user_id) VALUES (?, ?, ?, ?)`, mt, parent, name, adminId)).lastRowId; };
+    await node('MT', null); await node('M1', id.MT!); await node('M2', id.MT!); await node('S1', id.M1!); await node('S2', id.M2!);
+    for (const [r, n] of [['R1', 'S1'], ['R2', 'S1'], ['R3', 'S2']] as const) await run(env.DB, `INSERT INTO leaves(dept_id, delivery_system, route_code, node_id, label) VALUES (?, 'MT', ?, ?, ?)`, mt, r, id[n]!, r);
+    await run(env.DB, `INSERT INTO months(id, period, packs_json, created_at) VALUES (1, '2027-01', '[]', 'x')`);
+    await run(env.DB, `INSERT INTO month_depts(month_id, dept_id, state) VALUES (1, ?, 'running'), (1, ?, 'running')`, mt, other);
+  });
+
+  it('add new only: new people and routes join, nothing moves; it says which targets are already sent', async () => {
+    const rows = [row('M2', 'S1', 'R1'), row('M1', 'S1', 'R4'), row('M1', 'S9', 'R5')].map((r, i) => (i === 1 ? { ...r, manager: 'M2' } : r));
+    const pre = await json(await api('POST', '/admin/hierarchy/sync/preview', admin, { rows, workspace: 'ops', mode: 'add' }));
+    expect(pre.problems).toEqual([]);
+    expect(pre.stay).toBe(1); // S1, which the file puts under M2
+    expect(pre.sent).toEqual([{ name: 'MT', period: '2027-01' }]);
+    const r = await apply('add', rows);
+    expect(r.status, await r.clone().text()).toBe(200);
+    expect(await where()).toEqual([{ r: 'R1', n: 'S1' }, { r: 'R2', n: 'S1' }, { r: 'R3', n: 'S2' }, { r: 'R4', n: 'S1' }, { r: 'R5', n: 'S9' }]);
+    expect(await one(env.DB, `SELECT parent_id AS p FROM nodes WHERE name = 'S1'`)).toEqual({ p: id.M1 });
+  });
+
+  it('update and add: also moves; nothing is deleted', async () => {
+    const r = await apply('update', [row('M2', 'S1', 'R1'), row('M2', 'S1', 'R4')]);
+    expect(r.status, await r.clone().text()).toBe(200);
+    expect(await one(env.DB, `SELECT parent_id AS p FROM nodes WHERE name = 'S1'`)).toEqual({ p: id.M2 });
+    expect((await where()).map((x) => x.r)).toEqual(['R1', 'R2', 'R3', 'R4']);
+  });
+
+  it('start over: only the file stays, the same names keep their id and account; a Head with a sent target needs a clear yes', async () => {
+    // M1 and S2 go. S1 stays under the new M9, M2 is now a supervisor.
+    const rows = [row('M9', 'S1', 'R1'), row('M9', 'M2', 'R3'), row('M9', 'M2', 'R7')];
+    const pre = await json(await api('POST', '/admin/hierarchy/sync/preview', admin, { rows, workspace: 'ops', mode: 'replace' }));
+    expect(pre.problems).toEqual([]);
+    expect(pre.removed).toEqual([{ deptId: other, name: 'NR', sent: ['2027-01'] }]);
+    expect(pre.replacing).toEqual({ nodes: 3, routes: 1 });
+    expect((await apply('replace', rows)).status).toBe(409);
+    expect((await where()).length).toBe(3); // nothing changed yet
+    const r = await apply('replace', rows, { confirmLoss: true });
+    expect(r.status, await r.clone().text()).toBe(200);
+    expect(await where()).toEqual([{ r: 'R1', n: 'S1' }, { r: 'R3', n: 'M2' }, { r: 'R7', n: 'M2' }]);
+    const nodes = await all<{ id: number; name: string; u: number | null; parent: string | null }>(env.DB, `SELECT n.id, n.name, n.manager_user_id AS u, p.name AS parent FROM nodes n LEFT JOIN nodes p ON p.id = n.parent_id ORDER BY n.id`);
+    expect(nodes.filter((n) => n.name !== 'M9')).toEqual([
+      { id: id.MT, name: 'MT', u: adminId, parent: null }, { id: id.M2, name: 'M2', u: adminId, parent: 'M9' }, { id: id.S1, name: 'S1', u: adminId, parent: 'M9' },
+    ]);
+    expect(await all(env.DB, `SELECT id FROM departments`)).toEqual([{ id: mt }]);
+    expect(await one(env.DB, `SELECT COUNT(*) AS n FROM month_depts WHERE dept_id = ?`, mt)).toEqual({ n: 1 });
   });
 });
 

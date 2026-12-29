@@ -1,9 +1,8 @@
 // The whole sales hierarchy from one file (Hierarchy.xlsx: Channel Head,
 // Sales Manager, Sales Supervisor, Route Code). Each Channel Head is one
 // department (the department's top node); managers go under it, supervisors
-// under their manager and routes under their supervisor. Nothing is deleted:
-// what the file does not mention stays, and is counted so Admin can tidy it
-// on the Hierarchy page.
+// under their manager and routes under their supervisor. The admin chooses
+// what the file does (SyncMode): add new only, update and add, or start over.
 //
 // A preview (`apply: false`) returns the plan and every problem. Applying
 // re-checks and refuses while any problem remains; the writes then go through
@@ -14,6 +13,7 @@ import { all, one } from '../db';
 import { bulkMapLeaves, createNode, updateNode } from './hierarchy';
 import { ApiError, bad, createDepartment, writeBatch, type Obj } from './masters';
 import { auditStatement } from './audit';
+import { conflict } from './distribution';
 import type { TreeChangeResult } from './flow';
 
 export const SYNC_MAX_ROWS = 20000;
@@ -38,11 +38,31 @@ export type SyncHead = {
 };
 export type SyncPlan = {
   heads: SyncHead[]; problems: SyncProblem[]; rows: number;
-  /** Replace mode: the workspace's Heads that are not in the file (deleted on apply). */
-  removed?: { deptId: number; name: string }[];
-  /** Replace mode: people and routes in the portal now (all taken out first, then the file is loaded). */
+  /** Start over: the workspace's Heads that are not in the file (deleted on apply); `sent`: the months whose target they already have. */
+  removed?: { deptId: number; name: string; sent: string[] }[];
+  /** Start over: how many people and routes are taken out because the file does not have them. */
   replacing?: { nodes: number; routes: number };
+  /** Add new only: people and routes that the file puts somewhere else; they stay where they are. */
+  stay?: number;
+  /** Heads of the file whose target of a month is already sent and not final: new routes are not in it. */
+  sent: { name: string; period: string }[];
 };
+
+/**
+ * What the file does to what is already there:
+ * - 'add': only new people and routes are added, nothing moves;
+ * - 'update' (default): new ones are added, and existing ones move to where the file has them;
+ * - 'replace' (start over): like update, and whatever is not in the file is taken out.
+ */
+export type SyncMode = 'add' | 'update' | 'replace';
+const modeOf = (body: Obj): SyncMode => {
+  if (body.replace === true || body.mode === 'replace') return 'replace';
+  if (body.mode === undefined || body.mode === 'update') return 'update';
+  if (body.mode === 'add') return 'add';
+  throw bad('mode must be add, update or replace');
+};
+/** Start over: what goes, and where the people and routes that stay but lose their parent wait until the file places them. */
+type Prune = { nodes: number[]; leaves: number[]; nodesUp: { id: number; to: number }[]; leavesUp: { id: number; to: number }[]; roots: { id: number; name: string }[] };
 
 const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
@@ -84,7 +104,8 @@ function pathOf(r: SyncRow): string[] {
   return out;
 }
 
-async function plan(db: D1Database, body: Obj): Promise<{ plan: SyncPlan; rows: SyncRow[]; deptOf: Map<string, number>; nodes: NodeRow[]; leaves: LeafRow[]; channels: Map<number, string> }> {
+async function plan(db: D1Database, body: Obj): Promise<{ plan: SyncPlan; rows: SyncRow[]; deptOf: Map<string, number>; nodes: NodeRow[]; leaves: LeafRow[]; channels: Map<number, string>; prune: Prune | null }> {
+  const mode = modeOf(body);
   const parsed = parseRows(body.rows);
   const problems = parsed.problems;
   // Key Account ends at the KAM: the KAE is the name on the route (KAE ID), not a person with a team.
@@ -92,21 +113,20 @@ async function plan(db: D1Database, body: Obj): Promise<{ plan: SyncPlan; rows: 
   const given = (body.depts && typeof body.depts === 'object' && !Array.isArray(body.depts) ? body.depts : {}) as Obj;
   // One workspace at a time: an Operation file never matches Key Account departments, and the other way round.
   const ws = body.workspace === 'ka' ? 'ka' : 'ops';
-  let [depts, nodes, leaves, chans] = await Promise.all([
+  let [depts, nodes, leaves, chans, sentRows] = await Promise.all([
     all<DeptRow>(db, `SELECT id, code, name FROM departments WHERE workspace = ? ORDER BY id`, ws),
     all<NodeRow>(db, `SELECT n.id, n.dept_id, n.parent_id, n.name FROM nodes n JOIN departments d ON d.id = n.dept_id WHERE d.workspace = ?`, ws),
     all<LeafRow>(db, `SELECT l.id, l.dept_id, l.delivery_system, l.route_code, l.node_id FROM leaves l JOIN departments d ON d.id = l.dept_id WHERE d.workspace = ?`, ws),
     all<{ dept_id: number; channel: string }>(db, `SELECT dept_id, channel FROM dept_channels ORDER BY dept_id, sort, channel`),
+    all<{ dept_id: number; period: string; state: string }>(db,
+      `SELECT md.dept_id, m.period, md.state FROM month_depts md JOIN months m ON m.id = md.month_id JOIN departments d ON d.id = md.dept_id
+       WHERE d.workspace = ? AND md.state IN ('running', 'complete') ORDER BY m.period`, ws),
   ]);
   const channels = new Map<number, string>();
   for (const c of chans) if (!channels.has(c.dept_id)) channels.set(c.dept_id, c.channel);
   const deptIds = new Set(depts.map((d) => d.id));
   const rootOf = new Map(nodes.filter((n) => n.parent_id === null).map((n) => [n.dept_id, n]));
-  // Replace: the file is the whole hierarchy. Heads still match their department, but the
-  // people and routes start empty (taken out on apply), so old names do not stay.
-  const replace = body.replace === true;
-  const replacing = replace ? { nodes: nodes.length, routes: leaves.length } : undefined;
-  if (replace) { nodes = []; leaves = []; }
+  const replace = mode === 'replace';
 
   // Channel Head -> department.
   const heads = [...new Map(rows.map((r) => [norm(r.head), r.head])).values()];
@@ -135,6 +155,61 @@ async function plan(db: D1Database, body: Obj): Promise<{ plan: SyncPlan; rows: 
   for (const h of out) if (h.deptId !== null) twice.set(h.deptId, [...(twice.get(h.deptId) ?? []), h.head]);
   for (const [, hs] of twice) if (hs.length > 1) problems.push({ line: null, detail: `${hs.join(' and ')} point to the same department` });
 
+  // Start over: the names and routes the file has keep their place in the portal (and their id, so accounts and a
+  // target that is already sent stay linked to them); the rest is taken out first.
+  const removed = replace ? depts.filter((d) => !out.some((h) => h.deptId === d.id))
+    .map((d) => ({ deptId: d.id, name: d.name, sent: sentRows.filter((x) => x.dept_id === d.id).map((x) => x.period) })) : undefined;
+  let prune: Prune | null = null;
+  let replacing: SyncPlan['replacing'];
+  if (replace) {
+    const headOf = new Map(out.filter((h) => h.deptId !== null).map((h) => [h.deptId!, h.head]));
+    const names = new Map<number, Set<string>>();
+    const routes = new Map<string, { deptId: number; ds: string | null }>();
+    for (const row of rows) {
+      const deptId = deptOf.get(norm(row.head));
+      if (deptId === undefined) continue;
+      routes.set(row.route, { deptId, ds: row.ds });
+      const set = names.get(deptId) ?? names.set(deptId, new Set()).get(deptId)!;
+      for (const n of pathOf(row)) set.add(norm(n));
+    }
+    const taken = new Set<string>();
+    const stays = new Set(nodes.filter((n) => {
+      if (!headOf.has(n.dept_id)) return false;
+      if (n.parent_id === null) return true;
+      const key = `${n.dept_id}|${norm(n.name)}`;
+      if (!names.get(n.dept_id)?.has(norm(n.name)) || taken.has(key)) return false;
+      taken.add(key);
+      return true;
+    }).map((n) => n.id));
+    const before = { nodes, leaves };
+    const leafStays = (l: LeafRow) => {
+      const w = routes.get(l.route_code);
+      return w?.deptId === l.dept_id && (!w.ds || w.ds === l.delivery_system);
+    };
+    const topId = (deptId: number) => rootOf.get(deptId)!.id;
+    nodes = nodes.filter((n) => stays.has(n.id)).map((n) => ({
+      ...n,
+      name: n.parent_id === null ? headOf.get(n.dept_id)! : n.name,
+      parent_id: n.parent_id === null || stays.has(n.parent_id) ? n.parent_id : topId(n.dept_id),
+    }));
+    leaves = leaves.filter(leafStays).map((l) => ({ ...l, node_id: stays.has(l.node_id) ? l.node_id : topId(l.dept_id) }));
+    const oldNode = new Map(before.nodes.map((n) => [n.id, n]));
+    const oldLeaf = new Map(before.leaves.map((l) => [l.id, l]));
+    const keptLeaves = new Set(leaves.map((l) => l.id));
+    // The people and routes of the Heads that are deleted go with their Head.
+    prune = {
+      nodes: before.nodes.filter((n) => headOf.has(n.dept_id) && !stays.has(n.id)).map((n) => n.id),
+      leaves: before.leaves.filter((l) => headOf.has(l.dept_id) && !keptLeaves.has(l.id)).map((l) => l.id),
+      nodesUp: nodes.filter((n) => n.parent_id !== null && oldNode.get(n.id)!.parent_id !== n.parent_id).map((n) => ({ id: n.id, to: n.parent_id! })),
+      leavesUp: leaves.filter((l) => oldLeaf.get(l.id)!.node_id !== l.node_id).map((l) => ({ id: l.id, to: l.node_id })),
+      roots: nodes.filter((n) => n.parent_id === null && oldNode.get(n.id)!.name !== n.name).map((n) => ({ id: n.id, name: n.name })),
+    };
+    rootOf.clear();
+    for (const n of nodes) if (n.parent_id === null) rootOf.set(n.dept_id, n);
+    replacing = { nodes: before.nodes.length - nodes.length, routes: before.leaves.length - leaves.length };
+  }
+  let stay = 0;
+
   // Per department: the wanted parent of every node, then the routes.
   const leafByRoute = new Map(leaves.map((l) => [l.route_code, l]));
   for (const h of out) {
@@ -149,7 +224,8 @@ async function plan(db: D1Database, body: Obj): Promise<{ plan: SyncPlan; rows: 
       h.newNodes = 1 + names.size;
       h.routes = mine.length;
       for (const r of mine) {
-        if (leafByRoute.has(r.route)) problems.push({ line: r.line, detail: `route ${r.route} belongs to another department; move or delete it there first` });
+        if (leafByRoute.has(r.route) && mode === 'add') stay++;
+        else if (leafByRoute.has(r.route)) problems.push({ line: r.line, detail: `route ${r.route} belongs to another department; move or delete it there first` });
         else h.newRoutes++;
       }
       continue;
@@ -178,7 +254,7 @@ async function plan(db: D1Database, body: Obj): Promise<{ plan: SyncPlan; rows: 
       if (!ex) { h.newNodes++; continue; }
       if (ex.parent_id === null) { problems.push({ line: null, detail: `${ex.name} is the top node of the department; it cannot also be a manager or supervisor` }); continue; }
       const wantParent = parent === '' ? root?.id : existing.get(parent)?.id;
-      if (wantParent === undefined || ex.parent_id !== wantParent) h.movedNodes++;
+      if (wantParent === undefined || ex.parent_id !== wantParent) { if (mode === 'add') stay++; else h.movedNodes++; }
     }
     const inFile = new Set<string>();
     for (const r of mine) {
@@ -186,18 +262,22 @@ async function plan(db: D1Database, body: Obj): Promise<{ plan: SyncPlan; rows: 
       const l = leafByRoute.get(r.route);
       if (!l) { h.newRoutes++; continue; }
       if (l.dept_id !== h.deptId) {
+        if (mode === 'add') { stay++; continue; }
         problems.push({ line: r.line, detail: `route ${r.route} belongs to another department; move or delete it there first` });
         continue;
       }
       const p = pathOf(r);
       const want = p.length ? existing.get(norm(p[p.length - 1]!))?.id : root?.id;
-      if (want === undefined || l.node_id !== want) h.movedRoutes++;
+      if (want === undefined || l.node_id !== want) { if (mode === 'add') stay++; else h.movedRoutes++; }
     }
     h.routes = inFile.size;
     h.notInFile = leaves.filter((l) => l.dept_id === h.deptId && !inFile.has(l.route_code)).length;
   }
-  const removed = replace ? depts.filter((d) => !out.some((h) => h.deptId === d.id)).map((d) => ({ deptId: d.id, name: d.name })) : undefined;
-  return { plan: { heads: out, problems, rows: rows.length, ...(replace ? { removed, replacing } : {}) }, rows, deptOf, nodes, leaves, channels };
+  const sent = out.flatMap((h) => sentRows.filter((x) => x.dept_id === h.deptId && x.state === 'running').map((x) => ({ name: h.head, period: x.period })));
+  return {
+    plan: { heads: out, problems, rows: rows.length, sent, ...(replace ? { removed, replacing } : {}), ...(mode === 'add' ? { stay } : {}) },
+    rows, deptOf, nodes, leaves, channels, prune,
+  };
 }
 
 export async function previewHierarchySync(db: D1Database, body: Obj): Promise<SyncPlan> {
@@ -211,20 +291,19 @@ export async function applyHierarchySync(
   if (p.plan.problems.length) {
     throw new ApiError(400, { error: 'invalid_request', detail: `${p.plan.problems.length} problem(s); nothing was saved: ${p.plan.problems.slice(0, 5).map((x) => x.detail).join('; ')}` });
   }
-  // Replace: keep who manages each name, take out the workspace's people and routes and the Heads not in the file.
-  const ws: Workspace = body.workspace === 'ka' ? 'ka' : 'ops';
-  let managers: Map<string, number> | null = null;
-  if (body.replace === true) {
-    const had = await all<{ dept_id: number; name: string; u: number }>(db,
-      `SELECT n.dept_id, n.name, n.manager_user_id AS u FROM nodes n JOIN departments d ON d.id = n.dept_id
-       WHERE d.workspace = ? AND n.manager_user_id IS NOT NULL`, ws);
-    managers = new Map(had.map((n) => [`${n.dept_id}|${norm(n.name)}`, n.u]));
-    // Pin every matched Head to its department: after the clear the top-node names are gone.
+  const mode = modeOf(body);
+  if (mode === 'replace') {
+    // A Head that is not in the file is deleted with the months it has: only after a clear yes.
+    const lost = (p.plan.removed ?? []).filter((x) => x.sent.length);
+    if (lost.length && body.confirmLoss !== true) throw conflict(`these Heads are not in the file and already have a target: ${lost.map((x) => x.name).join(', ')}`);
+    // Pin every matched Head to its department.
     const pinned = { ...((body.depts ?? {}) as Obj) };
     for (const h of p.plan.heads) if (h.deptId !== null) pinned[h.head] = h.deptId;
-    body = { ...body, depts: pinned };
-    for (const r of p.plan.removed ?? []) await deleteHead(db, actorId, r.deptId);
-    await clearTrees(db, actorId, ws);
+    for (const x of p.plan.removed ?? []) await deleteHead(db, actorId, x.deptId);
+    await pruneTrees(db, actorId, body.workspace === 'ka' ? 'ka' : 'ops', p.prune!);
+    // From here on it is an update: what is left is in the file.
+    body = { ...body, depts: pinned, replace: false, mode: 'update' };
+    p = await plan(db, body);
   }
   // New departments first (named after the Channel Head, with a free code), then plan again with their ids.
   const news = p.plan.heads.filter((h) => h.match === 'new');
@@ -272,7 +351,7 @@ export async function applyHierarchySync(
     if (!root) {
       const made = await createNode(db, actorId, { deptId, parentId: null, name: h.head });
       root = { ...made, dept_id: deptId };
-    } else if (root.name !== h.head) {
+    } else if (root.name !== h.head && mode !== 'add') {
       await updateNode(db, actorId, root.id, { name: h.head });
     }
     byName.set(norm(h.head), root.id);
@@ -291,44 +370,30 @@ export async function applyHierarchySync(
           byName.set(norm(n), made.id);
         } else {
           const cur = p.nodes.find((x) => x.id === id);
-          if (cur && cur.parent_id !== parentId) keep((await updateNode(db, actorId, id, { parentId })).treeChange);
+          if (cur && cur.parent_id !== parentId && mode !== 'add') keep((await updateNode(db, actorId, id, { parentId })).treeChange);
         }
       }
     }
     // 3. Routes: one bulk mapping per department (new routes get the department's first channel).
     const leafOf = new Map(p.leaves.filter((l) => l.dept_id === deptId).map((l) => [l.route_code, l]));
     const fallbackDs = p.channels.get(deptId) ?? h.head;
-    const nameOf = new Map([...byName.entries()].map(([k, v]) => [v, k]));
-    const original = new Map<string, string>();
-    for (const r of mine) for (const n of [r.head, ...pathOf(r)]) original.set(norm(n), n);
-    const rows = mine.map((r) => {
+    // bulkMapLeaves matches nodes by their exact name: read them back once.
+    const nameOf = new Map((await all<{ id: number; name: string }>(db, `SELECT id, name FROM nodes WHERE dept_id = ?`, deptId)).map((n) => [n.id, n.name]));
+    const known = new Set(p.leaves.map((l) => l.route_code));
+    const rows = mine.filter((r) => mode !== 'add' || !known.has(r.route)).map((r) => {
       const path = pathOf(r);
       const target = path.length ? path[path.length - 1]! : h.head;
-      const id = byName.get(norm(target))!;
       return {
         deliverySystem: leafOf.get(r.route)?.delivery_system ?? r.ds ?? fallbackDs,
         routeCode: r.route,
-        nodeName: original.get(nameOf.get(id)!) ?? target,
+        nodeName: nameOf.get(byName.get(norm(target))!) ?? target,
         ...(r.label ? { label: r.label } : {}),
       };
     });
-    // bulkMapLeaves matches nodes by their exact name: read them back once.
-    const live = await all<{ id: number; name: string }>(db, `SELECT id, name FROM nodes WHERE dept_id = ?`, deptId);
-    const exact = new Map(live.map((n) => [norm(n.name), n.name]));
-    for (const row of rows) row.nodeName = exact.get(norm(row.nodeName)) ?? row.nodeName;
+    if (!rows.length) continue;
     keep((await bulkMapLeaves(db, actorId, { deptId, rows })).treeChange);
   }
-  if (managers && managers.size) {
-    // The same person keeps their account on the new tree (matched by Head and name).
-    const now = await all<{ id: number; dept_id: number; name: string }>(db,
-      `SELECT n.id, n.dept_id, n.name FROM nodes n JOIN departments d ON d.id = n.dept_id WHERE d.workspace = ? AND n.manager_user_id IS NULL`, ws);
-    const sets = now.flatMap((n) => { const u = managers!.get(`${n.dept_id}|${norm(n.name)}`); return u ? [{ id: n.id, u }] : []; });
-    if (sets.length) {
-      await db.prepare(`UPDATE nodes SET manager_user_id = (SELECT json_extract(value, '$.u') FROM json_each(?1) WHERE json_extract(value, '$.id') = nodes.id)
-        WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`).bind(JSON.stringify(sets)).run();
-    }
-  }
-  const fresh = await previewHierarchySync(db, { ...body, replace: false });
+  const fresh = await previewHierarchySync(db, body);
   const merged: TreeChangeResult | null = changes.length
     ? {
       appliedMonths: [...new Set(changes.flatMap((c) => c.appliedMonths))],
@@ -364,17 +429,20 @@ export async function deleteHead(db: D1Database, actorId: number, deptId: number
   ], 'conflict');
 }
 
-/** Takes out every person and route of a workspace; the Heads (departments) and their channels stay. */
-async function clearTrees(db: D1Database, actorId: number, ws: Workspace): Promise<{ nodes: number; routes: number }> {
-  const inWs = `SELECT id FROM departments WHERE workspace = ?`;
-  const res = await writeBatch(db, [
-    db.prepare(`DELETE FROM leaves WHERE dept_id IN (${inWs})`).bind(ws),
-    db.prepare(`DELETE FROM nodes WHERE dept_id IN (${inWs})`).bind(ws),
+/** Start over: takes out the people and routes that are not in the file. The Heads (departments) and their channels stay. */
+async function pruneTrees(db: D1Database, actorId: number, ws: Workspace, x: Prune): Promise<void> {
+  const up = (table: 'nodes' | 'leaves', col: 'parent_id' | 'node_id', rows: { id: number; to: number }[]) => db.prepare(
+    `UPDATE ${table} SET ${col} = j.t FROM (SELECT json_extract(value, '$.id') AS i, json_extract(value, '$.to') AS t FROM json_each(?)) j WHERE ${table}.id = j.i`,
+  ).bind(JSON.stringify(rows));
+  await writeBatch(db, [
+    up('nodes', 'parent_id', x.nodesUp),
+    up('leaves', 'node_id', x.leavesUp),
+    db.prepare(`DELETE FROM leaves WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(x.leaves)),
+    db.prepare(`DELETE FROM nodes WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(x.nodes)),
+    db.prepare(`UPDATE nodes SET name = j.n FROM (SELECT json_extract(value, '$.id') AS i, json_extract(value, '$.name') AS n FROM json_each(?)) j WHERE nodes.id = j.i`)
+      .bind(JSON.stringify(x.roots)),
+    auditStatement(db, actorId, 'hierarchy.clear', {}, { ws, nodes: x.nodes.length, routes: x.leaves.length }),
   ], 'conflict');
-  const out = { routes: res[0]!.meta.changes ?? 0, nodes: res[1]!.meta.changes ?? 0 };
-  await db.prepare(`INSERT INTO audit(at, user_id, action, month_id, node_id, detail_json) VALUES (?, ?, 'hierarchy.clear', NULL, NULL, ?)`)
-    .bind(new Date().toISOString(), actorId, JSON.stringify({ ws, ...out })).run();
-  return out;
 }
 
 /** Deletes a whole workspace hierarchy: every Head with its people and routes. */

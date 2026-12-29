@@ -63,7 +63,14 @@ test('hierarchy from one file, then every person gets an account with a first pa
   await page.getByTestId('hier-file').setInputFiles(await file('hierarchy.xlsx',
     ['Channel Head', 'Sales Manager', 'Sales Supervisor', 'Route Code', 'Delivery System'],
     [[head, `Imp Mgr ${SFX}`, `Imp Sup ${SFX}`, `IR1${SFX}`, 'Presell'], [head, `Imp Mgr ${SFX}`, `Imp Sup ${SFX}`, `IR2${SFX}`, 'Presell']]));
+  // The file is read, then it asks what to do; nothing is chosen for the admin.
   const plan = page.getByTestId('hier-plan');
+  await expect(page.getByTestId('hier-modes')).toBeVisible();
+  await expect(plan).toHaveCount(0);
+  await page.getByTestId('hier-mode-replace').check();
+  await expect(page.getByTestId('hier-replacing')).toBeVisible();
+  await page.getByTestId('hier-mode-update').check();
+  await expect(page.getByTestId('hier-replacing')).toHaveCount(0);
   await expect(plan).toBeVisible();
   await plan.getByLabel(`Department ${head}`).selectOption('new');
   await expect(page.getByTestId('hier-problems')).toHaveCount(0);
