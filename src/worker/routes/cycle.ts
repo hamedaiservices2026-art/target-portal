@@ -24,6 +24,7 @@ import { getApprovalTemplate, getBrand, setApprovalTemplate, setBrand } from '..
 import { getPackPlace, setPackPlace } from '../services/packPlace';
 import { syncPackSort, syncPackSortOnce } from '../services/packOrder';
 import { mergePacksOnce } from '../services/packMerge';
+import { removeMailServer, setMailServer, testMailServer } from '../services/mailServer';
 import { mailStatus, setMailOn, setUserEmails } from '../services/mailSettings';
 
 const cycle = new Hono<AppEnv>();
@@ -49,6 +50,9 @@ cycle.get('/api/admin/rules', h(async (c, db) => c.json(await getRules(db))));
 cycle.put('/api/admin/rules', h(async (c, db, me, body) => c.json(await setRules(db, me, await body()))));
 cycle.get('/api/admin/mail', h(async (c, db) => c.json(await mailStatus(db, c.env))));
 cycle.put('/api/admin/mail', h(async (c, db, me, body) => c.json(await setMailOn(db, me, await body()))));
+cycle.put('/api/admin/mail/server', h(async (c, db, me, body) => c.json(await setMailServer(db, c.env, me, await body()))));
+cycle.delete('/api/admin/mail/server', h(async (c, db, me) => c.json(await removeMailServer(db, me))));
+cycle.post('/api/admin/mail/test', h(async (c, _db, _me, body) => c.json(await testMailServer(c.env, await body()))));
 cycle.get('/api/admin/route-groups/:ws', h(async (c, db) => c.json(await readRouteGroups(db, ws(c)))));
 cycle.put('/api/admin/route-groups/:ws', h(async (c, db, me, body) => c.json(await saveRouteGroups(db, me, ws(c), undefined, await body()))));
 cycle.get('/api/admin/route-groups/:ws/:period', h(async (c, db) => c.json(await readRouteGroups(db, ws(c), month(c.req.param('period'))))));

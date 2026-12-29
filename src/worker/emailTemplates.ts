@@ -93,6 +93,13 @@ export function errorAlert(i: ErrorAlertInfo): Mail {
     }, i.link);
 }
 
+/** The test email of Cycle setup › Target emails. */
+export function testMail(portal: string): Mail {
+  return compose('en',
+    { subject: `Test email (${portal})`, lines: ['This is a test. The portal can send emails from this mailbox.'], linkLabel: '' },
+    { subject: `رسالة تجريبية (${portal})`, lines: ['هذه رسالة تجريبية. يمكن للبوابة إرسال البريد من هذا الصندوق.'], linkLabel: '' }, null);
+}
+
 export type DeptInfo = { period: string; deptName: string; link: string | null; lang?: Lang };
 
 export function departmentComplete(i: DeptInfo): Mail {

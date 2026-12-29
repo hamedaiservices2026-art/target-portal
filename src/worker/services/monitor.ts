@@ -119,7 +119,7 @@ async function alertAdmins(env: Env, source: ErrorSource | 'test', place: string
   // An email that failed is not reported by email.
   if (source === 'email') return;
   const to = await alertEmails(env.DB);
-  if (!to.length || !mailReady(env)) return;
+  if (!to.length || !(await mailReady(env))) return;
   const base = env.APP_URL?.replace(/\/+$/, '');
   const portal = base ? new URL(base).host : 'Target Management';
   const langs = await all<{ email: string; lang: Lang }>(env.DB,
@@ -138,15 +138,16 @@ export type ErrorRow = {
 export type ErrorsDto = { rows: ErrorRow[]; open: number; emails: string[]; mailReady: boolean };
 
 export async function listErrors(env: Env): Promise<ErrorsDto> {
-  const [rows, open, emails] = await Promise.all([
+  const [rows, open, emails, ready] = await Promise.all([
     all<ErrorRow>(env.DB,
       `SELECT e.id, e.source, e.place, e.message, e.count, e.first_at AS firstAt, e.last_at AS lastAt, u.name AS userName, e.fixed_at AS fixedAt
          FROM error_log e LEFT JOIN users u ON u.id = e.user_id
         ORDER BY (e.fixed_at IS NOT NULL), e.last_at DESC LIMIT 200`),
     one<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM error_log WHERE fixed_at IS NULL`),
     alertEmails(env.DB),
+    mailReady(env),
   ]);
-  return { rows, open: open?.n ?? 0, emails, mailReady: mailReady(env) };
+  return { rows, open: open?.n ?? 0, emails, mailReady: ready };
 }
 
 export async function markErrorFixed(db: D1Database, actorId: number, id: number): Promise<{ ok: true }> {

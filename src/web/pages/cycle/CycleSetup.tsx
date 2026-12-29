@@ -6,7 +6,7 @@ import type { Workspace } from '../../../worker/auth';
 import type { OrgDto, SetupChange } from '../../../worker/services/cycleData';
 import type { DepartmentDto, UserDto } from '../../../worker/services/masters';
 import type { RulesSettings } from '../../../worker/services/rulesSettings';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { ConfirmButton, errText, PageHead, useResource } from '../../components/AdminBits';
 import { fmtDateTime } from '../../format';
 import { useLang } from '../../i18n';
@@ -369,7 +369,89 @@ function TemplateForm() {
   );
 }
 
-type MailDto = { on: boolean; configured: boolean; appUrl: boolean; withEmail: number; accounts: number };
+type MailServer = { host: string; port: number; address: string };
+type MailDto = { on: boolean; configured: boolean; appUrl: boolean; withEmail: number; accounts: number; server: MailServer | null };
+
+const MAIL_ERRORS = ['mail_host', 'mail_port', 'mail_address', 'mail_password', 'mail_secret', 'mail_to', 'mail_none'] as const;
+/** The server answers with a code: said in plain words. */
+function mailErr(x: unknown): string {
+  const code = x instanceof ApiError ? MAIL_ERRORS.find((e) => e === x.body.detail) : undefined;
+  return code ? tc(code) : errText(x);
+}
+/** Why a test email was not sent. */
+function testReason(reason: string | null): string {
+  switch (reason) {
+    case 'connect': return tc('mailFail_connect');
+    case 'tls': return tc('mailFail_tls');
+    case 'timeout': return tc('mailFail_timeout');
+    case 'auth': return tc('mailFail_auth');
+    case 'password': return tc('mailFail_password');
+    default: return tc('mailFail_code', { code: reason ?? '' });
+  }
+}
+
+/** The mailbox the portal sends from (SMTP). The saved password is never sent back to the page. */
+function MailServerForm({ saved, onChange }: { saved: MailServer | null; onChange: () => void }) {
+  useLang();
+  const [host, setHost] = useState(saved?.host ?? '');
+  const [port, setPort] = useState(saved?.port ?? 465);
+  const [address, setAddress] = useState(saved?.address ?? '');
+  const [password, setPassword] = useState('');
+  const [to, setTo] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const same = !!saved && saved.host === host.trim().toLowerCase() && saved.address === address.trim();
+  const dirty = !same || saved.port !== port || password !== '';
+  async function act(work: () => Promise<string>) {
+    setBusy(true); setErr(null); setMsg(null);
+    try { setMsg(await work()); } catch (x) { setErr(mailErr(x)); } finally { setBusy(false); }
+  }
+  const save = () => act(async () => {
+    await api('PUT', '/api/admin/mail/server', { host, port, address, ...(password ? { password } : {}) });
+    setPassword('');
+    onChange();
+    return tc('mailSrvSaved');
+  });
+  const remove = () => act(async () => {
+    await api('DELETE', '/api/admin/mail/server', {});
+    setHost(''); setPort(465); setAddress(''); setPassword('');
+    onChange();
+    return tc('mailSrvRemoved');
+  });
+  const test = () => act(async () => {
+    const r = await api<{ sent: boolean; reason: string | null }>('POST', '/api/admin/mail/test', { to });
+    if (!r.sent) throw new Error(testReason(r.reason));
+    return tc('mailTestSent', { to: to.trim() });
+  });
+  return (
+    <div class="mail-server" data-testid="mail-server">
+      <h3>{tc('mailSrvTitle')}</h3>
+      <p class="muted small">{tc('mailSrvHelp')}</p>
+      <form class="mail-server-grid" autocomplete="off" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <label>{tc('mailSrvHost')}<input type="text" dir="ltr" value={host} placeholder="mail.example.com" data-testid="smtp-host" onInput={(e) => setHost(e.currentTarget.value)} /></label>
+        <label>{tc('mailSrvPort')}
+          <select value={port} data-testid="smtp-port" onChange={(e) => setPort(Number(e.currentTarget.value))}>
+            <option value={465}>465 (SSL/TLS)</option><option value={587}>587 (STARTTLS)</option><option value={2525}>2525 (STARTTLS)</option>
+          </select>
+        </label>
+        <label>{tc('mailSrvAddress')}<input type="email" dir="ltr" value={address} placeholder="targets@example.com" data-testid="smtp-address" onInput={(e) => setAddress(e.currentTarget.value)} /></label>
+        <label>{tc('mailSrvPassword')}<input type="password" dir="ltr" autocomplete="new-password" value={password} placeholder={same ? tc('mailSrvKeep') : ''} data-testid="smtp-password" onInput={(e) => setPassword(e.currentTarget.value)} /></label>
+        <div class="toolbar">
+          <button type="submit" class="btn primary" data-testid="smtp-save" disabled={busy || !dirty || !host.trim() || !address.trim() || (!same && !password)}>{tc('save')}</button>
+          {saved && <ConfirmButton label={tc('mailSrvRemove')} question={tc('mailSrvRemoveAsk')} yesLabel={tc('mailSrvRemove')} testId="smtp-remove" disabled={busy} onConfirm={() => void remove()} />}
+        </div>
+      </form>
+      {saved && (
+        <form class="toolbar" onSubmit={(e) => { e.preventDefault(); void test(); }}>
+          <label>{tc('mailTestTo')} <input type="email" dir="ltr" value={to} data-testid="smtp-test-to" onInput={(e) => setTo(e.currentTarget.value)} /></label>
+          <button type="submit" class="btn" data-testid="smtp-test" disabled={busy || dirty || !to.trim()}>{tc('mailTestBtn')}</button>
+        </form>
+      )}
+      <Saver busy={busy} err={err} msg={msg} />
+    </div>
+  );
+}
 
 /** Target emails: on/off, whether the mail service is set up, and each person's email from an Excel file. */
 function MailForm() {
@@ -424,6 +506,7 @@ function MailForm() {
           </ul>
           <label class="btn">{tc('mailRead')}<input type="file" accept=".xlsx,.xlsm" hidden data-testid="mail-file" onChange={(e) => { void readEmails(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} /></label>
           <span class="muted small"> {tc('mailReadHelp')}</span>
+          <MailServerForm saved={m.server} onChange={res.reload} />
         </div>
       )}
       <Saver busy={busy} err={err ?? res.error} msg={msg} />

@@ -743,3 +743,9 @@ td :is(.toolbar, .field) :is(input, select) { min-block-size: 32px; padding: 4px
 .cd-how-note > summary { cursor: pointer; }
 .cd-how-note > summary > b { color: var(--brand); text-decoration: underline; }
 .cd-how-note > p { margin-block: 6px 0; }
+/* The mail server form of Cycle setup. */
+.mail-server { margin-block-start: 16px; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+.mail-server h3 { margin: 0 0 4px; }
+.mail-server-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 14px; align-items: end; margin-block: 10px; }
+.mail-server-grid label { display: grid; gap: 4px; font-size: 13px; }
+.mail-server-grid input, .mail-server-grid select { inline-size: 100%; }
